@@ -144,6 +144,8 @@ checkexit t_exit 3 $'before'
 checkexit t_exit0 0 $'before'
 checkclean t_fields  $'2\n2\nstuff'
 checkclean t_alias   $'xy\nxy\n2\n3'
+# a borrowed field handed back by a getter, and a value handed to a setter
+checkclean t_borrow  $'air q1\nrarara q2\n2\nrarara q2'
 
 echo
 # program arguments: anything after -- reaches args() inside main()

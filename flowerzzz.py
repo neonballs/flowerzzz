@@ -953,6 +953,7 @@ class Compiler:
         self.release = False    # --release compiles contracts out
         self.result_slot = None # (type, c-name) of the value being returned
         self.curfile = fname    # file of the item being compiled
+        self._copy_ok = {}      # skeleton name -> can be deep-copied
 
     # ---- infrastructure
     def emit(self, line):
@@ -991,8 +992,13 @@ class Compiler:
         self.emit('%s %s = %s;' % (ctype(t), tmp, c))
         return tmp
 
-    def copy_of(self, c, t):
-        """an expression that makes an independent copy of an owned value"""
+    def copy_of(self, c, t, skel=False):
+        """an expression that makes an independent copy of an owned value.
+
+        `skel` allows a deep skeleton copy. Only a return turns a borrow into
+        an owned value, so only a return passes it: a container still moves a
+        skeleton rather than duplicating a whole object graph behind your back.
+        """
         if t == ('string',):
             return 'fz_str_copy(%s)' % c
         if t[0] == 'array':
@@ -1000,7 +1006,77 @@ class Compiler:
             kind = {'string': 'str', 'int': 'int', 'float': 'float', 'bool': 'bool'}.get(ek[0])
             if kind:
                 return 'fz_%sarr_copy(%s)' % (kind, c)
+            if skel and ek[0] == 'class' and self.copyable(ek[1]):
+                return 'fz_ptrarr_copy_%s(%s)' % (ek[1], c)
+        if skel and t[0] == 'class' and self.copyable(t[1]):
+            return '%s_copy(%s)' % (t[1], c)
         return None
+
+    # ---- deep copy of skeletons -------------------------------------------
+    # A parameter is borrowed and a field is owned, so handing one to the other
+    # needs a real copy. Strings and primitive arrays already had one; a
+    # skeleton did not, which is why `my.hand = ite` stored a pointer the caller
+    # still owned and `return my.hand` handed out the field itself. Both then
+    # freed memory somebody else was still using.
+    def copyable(self, name, _seen=None):
+        """true when a skeleton's field graph is finite (no cycles, all copyable)"""
+        if name in self._copy_ok:
+            return self._copy_ok[name]
+        seen = set() if _seen is None else _seen
+        if name in seen:
+            return False
+        seen.add(name)
+        s = self.sk.get(name)
+        if s is None:
+            return False
+        ok = True
+        for f in s['fields']:
+            t = f['type']
+            if t == ('string',) or t[0] in ('int', 'bool', 'float'):
+                continue
+            if t[0] == 'array':
+                ek = t[1]
+                if ek[0] in ('int', 'bool', 'float', 'string'):
+                    continue
+                if ek[0] == 'class' and self.copyable(ek[1], seen):
+                    continue
+                ok = False
+                break
+            if t[0] == 'class':
+                if self.copyable(t[1], seen):
+                    continue
+                ok = False
+                break
+            ok = False
+            break
+        seen.discard(name)
+        self._copy_ok[name] = ok
+        return ok
+
+    def skel_copy_def(self, s):
+        n = s['name']
+        out = ['static %s *%s_copy(%s *my) {' % (n, n, n),
+               '    if (!my) return NULL;',
+               '    %s *cp = (%s *)fz_alloc(sizeof(%s), "%s");' % (n, n, n, n)]
+        for f in s['fields']:
+            t, fn = f['type'], f['name']
+            src = 'my->f_%s' % fn
+            if t == ('string',):
+                out.append('    cp->f_%s = fz_str_copy(%s);' % (fn, src))
+            elif t[0] in ('int', 'bool', 'float'):
+                out.append('    cp->f_%s = %s;' % (fn, src))
+            elif t[0] == 'array':
+                ek = t[1]
+                kind = {'string': 'str', 'int': 'int', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+                if kind:
+                    out.append('    cp->f_%s = fz_%sarr_copy(%s);' % (fn, kind, src))
+                else:
+                    out.append('    cp->f_%s = fz_ptrarr_copy_%s(%s);' % (fn, ek[1], src))
+            elif t[0] == 'class':
+                out.append('    cp->f_%s = %s_copy(%s);' % (fn, t[1], src))
+        out.append('    return cp;')
+        out.append('}')
+        return out
 
     def elem_into(self, node, et, where, ln, env):
         """hand one value to a container: copy it if we can, otherwise move it.
@@ -1341,6 +1417,7 @@ class Compiler:
         self.items = self.norm_types(self.items)
         for it in self.items:
             if it['t'] == 'Skeleton': it['fields'] = it['fields']
+        self.analyze_consumes()
         body = []
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
         self.queue = [f for f in self.fn.values() if not self.is_generic(f)]
@@ -1377,6 +1454,12 @@ class Compiler:
             head.append('static void fz_ptrarr_freeelem_%s(void *p) '
                         '{ fz_ptrarr_free((FzPtrArr *)p, fz_freeelem_%s); }'
                         % (s['name'], s['name']))
+            if self.copyable(s['name']):
+                head.append('static FzPtrArr *fz_ptrarr_copy_%s(FzPtrArr *a) {'
+                            ' FzPtrArr *n = fz_ptrarr_new(); if (!a) return n;'
+                            ' for (int i = 0; i < a->len; i++)'
+                            ' fz_ptrarr_push(n, %s_copy((%s *)a->d[i]));'
+                            ' return n; }' % (s['name'], s['name'], s['name']))
         head.append('')
         return '\n'.join(head + body) + '\n'
 
@@ -1415,10 +1498,101 @@ class Compiler:
         ps = ', '.join('%s v_%s' % (ctype(t), nm) for t, nm, _ in self.ctor_params(s)) or 'void'
         out = ['static %s *%s_new(%s);' % (n, n, ps),
                'static void %s_free(%s *my);' % (n, n)]
+        if self.copyable(n):
+            out.append('static %s *%s_copy(%s *my);' % (n, n, n))
         for m in s['methods']:
             mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in m['params']])
             out.append('static %s %s_%s(%s);' % (ctype(m['ret']), n, m['name'], mp))
         return out
+
+    # ---- which parameters does a method take ownership of? ----------------
+    # A parameter is borrowed. If the body stores it (into a field or a
+    # container) the callee now owns it, so the *caller* must stop freeing the
+    # argument. Computing this before emission keeps it independent of the
+    # order skeletons happen to be compiled in.
+    def analyze_consumes(self):
+        def pnames(params):
+            return [nm for _, nm, _ in params]
+
+        def walk(n, hit):
+            if isinstance(n, dict):
+                if n.get('t') == 'Assign' and isinstance(n.get('target'), dict) \
+                        and n['target'].get('t') == 'Field' \
+                        and isinstance(n.get('value'), dict) \
+                        and n['value'].get('t') == 'Var':
+                    hit.add(n['value']['name'])
+                for v in n.values():
+                    walk(v, hit)
+            elif isinstance(n, list):
+                for v in n:
+                    walk(v, hit)
+
+        sigs = {}       # (skel, method) -> param names
+        hits = {}       # (skel, method) -> consumed names
+        for sn, sk in self.sk.items():
+            meths = [('<init>', self.ctor_params(sk), sk.get('body') or [])]
+            for m in sk.get('methods') or []:
+                meths.append((m['name'], m.get('params') or [], m.get('body') or []))
+            for mn, params, body in meths:
+                sigs[(sn, mn)] = pnames(params)
+                hit = set()
+                walk(body, hit)
+                # only a value with no copy is actually taken over; a string
+                # or a primitive array is duplicated into the field, so the
+                # caller still owns and frees its own copy.
+                owned = set(nm for t, nm, _ in params if t[0] in ('class', 'map', 'choice'))
+                hits[(sn, mn)] = hit & owned
+        # call graph: a parameter handed on to a method that stores it is
+        # consumed just the same, so run to a fixpoint
+        edges = []
+        for sn, sk in self.sk.items():
+            meths = [('<init>', sk.get('body') or [])] + \
+                    [(m['name'], m.get('body') or []) for m in (sk.get('methods') or [])]
+            for mn, body in meths:
+                found = []
+                def w(n):
+                    if isinstance(n, dict):
+                        if n.get('t') == 'Call' and n.get('args'):
+                            found.append((n['name'], [a.get('name') if isinstance(a, dict) and a.get('t') == 'Var' else None for a in n['args']]))
+                        for v in n.values(): w(v)
+                    elif isinstance(n, list):
+                        for v in n: w(v)
+                w(body)
+                for callee, args in found:
+                    edges.append((sn, mn, callee, args))
+
+        changed = True
+        while changed:
+            changed = False
+            for csn, cmn, callee, args in edges:
+                ps = sigs.get((csn, cmn)) or []
+                for key in [(k) for k in sigs if k[1] == callee]:
+                    cparams = sigs[key]
+                    chits = hits[key]
+                    for i, a in enumerate(args):
+                        if a is None or a not in ps:
+                            continue
+                        if i < len(cparams) and cparams[i] in chits:
+                            if a not in hits[(csn, cmn)]:
+                                hits[(csn, cmn)].add(a)
+                                changed = True
+        self.consumes = hits
+
+    def consumes_arg(self, skel, method, idx):
+        h = getattr(self, 'consumes', None)
+        if not h:
+            return False
+        key = (skel, method)
+        if key not in h:
+            return False
+        sk = self.sk.get(skel)
+        if sk is None:
+            return False
+        params = self.ctor_params(sk) if method == '<init>' else \
+                 next((m.get('params') or [] for m in (sk.get('methods') or []) if m['name'] == method), [])
+        if idx >= len(params):
+            return False
+        return params[idx][1] in h[key]
 
     def skel_bodies(self, s):
         out, n = [], s['name']
@@ -1489,6 +1663,8 @@ class Compiler:
         out.append('    fz_untrack(my);')
         out.append('    free(my);')
         out.append('}')
+        if self.copyable(n):
+            out.extend(self.skel_copy_def(s))
         self.ctx = None
         return out
 
@@ -1848,10 +2024,12 @@ class Compiler:
                                   % (tname(self.ret), tname(ct)), node['line'])
                 if tmp:
                     self.escape(tmp)
-                elif is_owned(ct) and node['e']['t'] == 'Var' and node['e']['name'] in self.params:
-                    # a parameter is borrowed: hand the caller its own copy so
-                    # that freeing the argument and the result is not a double free
-                    dup = self.copy_of(c, ct)
+                elif is_owned(ct) and (
+                        (node['e']['t'] == 'Var' and node['e']['name'] in self.params)
+                        or node['e']['t'] == 'Field'):
+                    # a parameter and a field are both borrowed: hand the caller
+                    # its own copy, or freeing the result frees what my owns
+                    dup = self.copy_of(c, ct, skel=True)
                     if dup is not None:
                         cp = self.newtmp('cp')
                         self.emit('%s %s = %s;' % (ctype(ct), cp, dup))
@@ -2356,16 +2534,23 @@ class Compiler:
                 raise FzError("'%s' takes %d argument(s), you gave %d"
                               % (nm, len(m['params']), len(node['args'])), node['line'])
             argv = []
-            for a, (pt, pn, _) in zip(node['args'], m['params']):
+            for i, (a, (pt, pn, _)) in enumerate(zip(node['args'], m['params'])):
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
                 if not assignable(pt, t):
                     raise FzError("parameter '%s' of '%s' is %s, not %s"
                                   % (pn, nm, tname(pt), tname(t)), node['line'])
                 argv.append((widen(c, t, pt), tmp))
+                # a parameter is borrowed, so the caller normally keeps its
+                # argument and frees it after the call. When the body stores
+                # the parameter, though, the callee owns it: hand it over
+                # instead of freeing memory it is still pointing at.
+                if self.consumes_arg(ot[1], nm, i):
+                    if tmp is not None:
+                        self.escape(tmp)
+                    elif isinstance(a, dict) and a.get('t') == 'Var':
+                        self.mark_moved(a['name'], ot[1], node['line'])
             call = '%s_%s(%s)' % (ot[1], nm, ', '.join([o] + [c for c, _ in argv]))
-            # parameters are borrowed, not retained: the argument temp
-            # stays registered and the statement flush frees it after the call
 
             if m['ret'] == ('void',):
                 self.emit('%s;' % call)
@@ -2756,7 +2941,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.5.0'
+VERSION = '2.6.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

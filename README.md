@@ -292,6 +292,22 @@ moved instead, and the compiler refuses the second `free` rather than letting it
 crash at run time. Same rule for `push`, `insert`, `set`, a field, and a plain
 `exists b = a;`.
 
+**A procedure that returns a field hands you a copy.** A parameter is borrowed;
+a field is owned. So a getter cannot lend you what it does not own:
+
+```java
+skeleton Bag {
+    hermetic Item slot;
+    get_slot() : Item { return my.slot; }   // returns a deep copy of slot
+    set_slot(Item it) : void { my.slot = it; }  // takes it over - do not free it
+}
+```
+
+`b.get_slot()` gives you an `Item` you own and must free. `b.set_slot(x)` gives
+`x` to the bag: the compiler will not let you free it afterwards. A skeleton is
+only deep-copied at a `return` — containers still move, so nothing silently
+duplicates a whole object graph when you fill an array.
+
 ## Standard library
 
 Built in, always in scope, no declaration needed. If you define a procedure with

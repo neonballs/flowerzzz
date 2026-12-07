@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.6.0 — borrowing: getters and setters stop freeing what they don't own
+
+A getter that returned a field handed out the field itself, and the caller
+freed it. A setter that stored its argument left the caller still owning it,
+and the caller freed it too. Both freed memory somebody else was using, so the
+next read returned stale data on a lucky machine and crashed on an unlucky one.
+
+* **A procedure that returns a field returns a deep copy.** `return my.slot;`
+  now copies. A returned *parameter* does the same — it was previously handed
+  back raw, which was a double free waiting to happen.
+* **A parameter the body stores is taken over.** `my.slot = it;` moves `it` out
+  of the caller, so the call site no longer frees the argument afterwards. The
+  analysis runs before codegen and follows chains, so a parameter passed on to
+  another storing method is taken over too.
+* **Skeletons gain a generated `_copy`** (and `fz_ptrarr_copy_<Skel>`), emitted
+  only when the field graph is finite — a self-referential skeleton stays
+  move-only rather than recursing forever at run time.
+* Containers still move rather than copy, so filling an array with skeletons
+  does not silently duplicate a whole object graph.
+
+Found by a getter/setter program that printed the old value after setting a new
+one. `tests/t_borrow.fz` locks it down.
+
 ## 2.5.0 — to_string: printing a skeleton
 
 `print`, `println` and the builtin `to_string(x)` now accept a skeleton and
