@@ -1,0 +1,97 @@
+// m3.fz — Mandelbrot, 100 balanced tiles, fanned out two levels deep.
+//   fz m3.fz --run --threads 20
+//
+// Lesson from m2: one tile near the real axis cost as much as fifty elsewhere,
+// so the whole render waited on that tile. Fine-grained tiles fix it.
+
+cap() : int { return 600; }
+
+escapes(float cr, float ci, int c) : int {
+    exists float zr = 0.0;
+    exists float zi = 0.0;
+    exists int n = 0;
+    while (n < c) {
+        exists float a = zr * zr;
+        exists float b = zi * zi;
+        if (a + b > 4.0) { return n; }
+        zi = 2.0 * zr * zi + ci;
+        zr = a - b + cr;
+        n = n + 1;
+    }
+    return c;
+}
+
+// rows [y0,y1) as PPM body text; pixel strings are batched 32 at a time so the
+// allocator is not hit 480k times
+strip(int W, int y0, int y1, float x0, float dx, float yy0, float dy, int c) : string {
+    exists string[] rows = [""];
+    rows.pop();
+    exists int y = y0;
+    while (y < y1) {
+        exists string[] chunks = [""];
+        chunks.pop();
+        exists string buf = "";
+        exists int pend = 0;
+        exists float ci = yy0 + dy * to_float(y);
+        exists int x = 0;
+        while (x < W) {
+            exists int n = escapes(x0 + dx * to_float(x), ci, c);
+            if (n >= c) { buf = buf + "4 6 24\n"; }
+            else {
+                if (n > c / 2) { buf = buf + "255 200 40\n"; }
+                else { buf = buf + to_string((n * 7) % 256) + " " + to_string((n * 3) % 256) + " " + to_string((255 - n * 2) % 256) + "\n"; }
+            }
+            pend = pend + 1;
+            if (pend == 32) { chunks.push(buf); buf = ""; pend = 0; }
+            x = x + 1;
+        }
+        if (pend > 0) { chunks.push(buf); free(buf); }
+        exists string row = join(chunks, "");
+        if (row.len > 0) { rows.push(row); free(row); }
+        free(chunks);
+        y = y + 1;
+    }
+    exists string out = join(rows, "");
+    free(rows);
+    return out;
+}
+
+// one quarter: 25 tiles launched together, collected together
+quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : string {
+    exists string[] parts = [""];
+    parts.pop();
+    forall k in range(0, tiles) {
+        exists int band = q * tiles + k;
+        exists int y0 = band * H / (tiles * 4);
+        exists int y1 = (band + 1) * H / (tiles * 4);
+        exists task t = horseback strip(W, y0, y1, x0, dx, yy0, dy, c);
+        parts.push(wait(t));
+    }
+    exists string out = join(parts, "");
+    free(parts);
+    return out;
+}
+
+main() : void {
+    exists int W = 800;
+    exists int H = 600;
+    exists int tiles = 25;
+    exists int c = cap();
+    exists float x0 = -2.2;
+    exists float x1 = 0.8;
+    exists float yy0 = -1.1;
+    exists float yy1 = 1.1;
+    exists float dx = (x1 - x0) / to_float(W);
+    exists float dy = (yy1 - yy0) / to_float(H);
+
+    exists task q0 = horseback quarter(W, H, 0, tiles, x0, dx, yy0, dy, c);
+    exists task q1 = horseback quarter(W, H, 1, tiles, x0, dx, yy0, dy, c);
+    exists task q2 = horseback quarter(W, H, 2, tiles, x0, dx, yy0, dy, c);
+    exists task q3 = horseback quarter(W, H, 3, tiles, x0, dx, yy0, dy, c);
+
+    exists string body = wait(q0) + wait(q1) + wait(q2) + wait(q3);
+    exists string head = "P3\n" + to_string(W) + " " + to_string(H) + "\n255\n";
+    exists string whole = head + body;
+    println("wrote " + to_string(write_file("/tmp/crunch/m3.ppm", whole)) + " bytes");
+    free(whole); free(head); free(body);
+}
