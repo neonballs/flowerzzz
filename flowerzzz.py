@@ -449,6 +449,7 @@ def ctype(t):
     if t[0] == 'array':
         e = t[1]
         if e[0] == 'class': return 'FzPtrArr *'
+        if e[0] == 'array': return 'FzArrArr *'
         return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
                 'float': 'FzFloatArr *'}[e[0]]
     if t[0] == 'class': return t[1] + ' *'
@@ -457,7 +458,32 @@ def ctype(t):
 
 def arr_kind(t):
     e = t[1]
-    return 'ptr' if e[0] == 'class' else AK[e[0]]
+    if e[0] == 'class': return 'ptr'
+    if e[0] == 'array': return 'arr'
+    return AK[e[0]]
+
+
+def elem_free_fn(t):
+    """C function that frees ONE element of the array whose type is t.
+
+    For a nested array the element is itself an array, so pick the freer that
+    matches the element's own element type - int[][] holds int[], not int[][].
+    """
+    e = t[1]                      # the element type
+    if e[0] == 'class': return 'fz_freeelem_%s' % e[1]
+    inner = e[1] if e[0] == 'array' else e
+    if inner[0] == 'class': return 'fz_ptrarr_freeelem_%s' % inner[1]
+    if inner[0] == 'array': return 'fz_arrarr_freeelem'
+    return {'int': 'fz_intarr_freeelem', 'string': 'fz_strarr_freeelem',
+            'bool': 'fz_boolarr_freeelem', 'float': 'fz_floatarr_freeelem'}[inner[0]]
+
+
+def arr_new(t, tv):
+    """C statement that makes a fresh empty array of type t into tv."""
+    if arr_kind(t) == 'arr':
+        return '%s %s = fz_arrarr_new(%d, %s, "%s");' % (
+            ctype(t), tv, 5, elem_free_fn(t), tname(t))
+    return '%s %s = fz_%sarr_new();' % (ctype(t), tv, arr_kind(t))
 
 
 STDLIB = {
@@ -533,7 +559,7 @@ def is_owned(t):
 
 
 def elem_cast(t):
-    return '(%s)' % ctype(t) if t[0] == 'class' else ''
+    return '(%s)' % ctype(t) if t[0] in ('class', 'array') else ''
 
 
 def free_stmt(name, t):
@@ -541,6 +567,8 @@ def free_stmt(name, t):
     if t[0] == 'array':
         if t[1][0] == 'class':
             return 'fz_ptrarr_free(%s, fz_freeelem_%s);' % (name, t[1][1])
+        if t[1][0] == 'array':
+            return 'fz_arrarr_free(%s);' % name
         return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
     if t[0] == 'class': return '%s_free(%s);' % (t[1], name)
     return '/* nothing to free */'
@@ -712,6 +740,9 @@ class Compiler:
         for s in self.sk.values():
             head.append('static void fz_freeelem_%s(void *p) { %s_free((%s *)p); }'
                         % (s['name'], s['name'], s['name']))
+            head.append('static void fz_ptrarr_freeelem_%s(void *p) '
+                        '{ fz_ptrarr_free((FzPtrArr *)p, fz_freeelem_%s); }'
+                        % (s['name'], s['name']))
         head.append('')
         return '\n'.join(head + body) + '\n'
 
@@ -1238,12 +1269,9 @@ class Compiler:
             first = self.expr(node['elems'][0], env)
             self.need(first[0], node['elems'][0])
             elem = first[1]
-            if elem[0] == 'array':
-                raise FzError('arrays of arrays are not supported in flowerzzz - '
-                              'nest a skeleton instead', node['line'])
             at = ('array', elem)
             tv = self.newtmp('a')
-            self.emit('%s %s = fz_%sarr_new();' % (ctype(at), tv, arr_kind(at)))
+            self.emit(arr_new(at, tv))
             for i, el in enumerate(node['elems']):
                 c, t, tmp = first if i == 0 else self.expr(el, env)
                 if i != 0:
@@ -1251,7 +1279,10 @@ class Compiler:
                 if t != elem:
                     raise FzError('this array is %s but element %d is %s'
                                   % (tname(elem), i, tname(t)), node['line'])
-                self.emit('fz_%sarr_push(%s, %s);' % (arr_kind(at), tv, c))
+                if arr_kind(at) == 'arr':
+                    self.emit('fz_arrarr_push(%s, (void *)%s);' % (tv, c))
+                else:
+                    self.emit('fz_%sarr_push(%s, %s);' % (arr_kind(at), tv, c))
                 if tmp: self.escape(tmp)
             self.add_temp(tv, at)
             return (tv, at, tv)

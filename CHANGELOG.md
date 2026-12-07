@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.0 — multidimensional arrays
+
+**Nested arrays.** `int[][]`, `string[][]`, `Dog[][]`, and `int[][][]` now
+compile and run. `parse_type` already nested, so the work was in the back end:
+a new runtime container `FzArrArr` holds `void *` children plus a function
+pointer that knows how to free one of them, which makes the nesting recursive
+and the element type irrelevant to the container. `fz_arrarr_free` frees every
+child, so `free(grid)` on a `Dog[][]` frees the outer array, every inner array,
+and every dog in them.
+
+The free function is chosen by the *element's* type, not the container's — a
+`int[][]` holds `int[]`, so its element freer is `fz_intarr_freeelem`, not the
+nested one. Getting that wrong was the one bug in the first cut, and it
+segfaulted on `free()` rather than at compile time.
+
+Indexing chains as you'd expect (`g[1][2]`, `cube[0][1][0]`), `forall` walks
+inner rows (`forall row in g { forall v in row { ... } }`), and the full array
+API works on nested arrays: `len push pop insert remove clear reverse
+contains index_of`. `sort()` and `print()` still refuse a nested array — there
+is no defensible order or rendering for a 2D array, and guessing would be worse
+than saying so.
+
 ## 1.3.0 — floats and the shell
 
 **Floats.** A real second numeric type. `3.0` is a float, `3` is an int, and

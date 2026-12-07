@@ -875,4 +875,72 @@ static int fz_write_file(FzString *path, FzString *text) {
     fclose(fp);
     return (int)wr;
 }
+
+/* ---------------- multidimensional arrays ---------------- */
+/* One generic container holds arrays of arrays. Each child is a void* that
+   points at an array of the element kind, and elem_free knows how to free it,
+   so int[][], string[][], Dog[][] and int[][][] all work with the same struct. */
+
+typedef struct FzArrArr { void **d; int len; int cap; int kind; void (*elem_free)(void *); } FzArrArr;
+
+static void fz_arrarr_free(FzArrArr *a);   /* forward: the recursive case */
+
+static void fz_intarr_freeelem(void *p)   { fz_intarr_free((FzIntArr *)p); }
+static void fz_boolarr_freeelem(void *p)  { fz_boolarr_free((FzBoolArr *)p); }
+static void fz_strarr_freeelem(void *p)   { fz_strarr_free((FzStrArr *)p); }
+static void fz_floatarr_freeelem(void *p) { fz_floatarr_free((FzFloatArr *)p); }
+static void fz_arrarr_freeelem(void *p)   { fz_arrarr_free((FzArrArr *)p); }
+
+static FzArrArr *fz_arrarr_new(int kind, void (*elem_free)(void *), const char *label) {
+    FzArrArr *a = (FzArrArr *)fz_alloc(sizeof(FzArrArr), label);
+    a->cap = 4; a->len = 0; a->kind = kind; a->elem_free = elem_free;
+    a->d = (void **)fz_alloc(sizeof(void *) * 4, label);
+    return a;
+}
+static void fz_arrarr_push(FzArrArr *a, void *v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (void **)fz_realloc(a->d, sizeof(void *) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static void *fz_arrarr_pop(FzArrArr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty array", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_arrarr_insert(FzArrArr *a, int i, void *v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (void **)fz_realloc(a->d, sizeof(void *) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static void *fz_arrarr_remove(FzArrArr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    void *v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_arrarr_clear(FzArrArr *a) { a->len = 0; }
+static void fz_arrarr_reverse(FzArrArr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { void *t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_arrarr_has(FzArrArr *a, void *v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_arrarr_find(FzArrArr *a, void *v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+/* freeing a nested array frees every child array, recursively */
+static void fz_arrarr_free(FzArrArr *a) {
+    if (!a) return;
+    if (a->elem_free) for (int i = 0; i < a->len; i++) a->elem_free(a->d[i]);
+    fz_untrack(a->d); free(a->d);
+    fz_untrack(a); free(a);
+}
+
 #endif /* FZ_RUNTIME_H */

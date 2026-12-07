@@ -362,7 +362,9 @@ and any skeleton name. Arrays may hold
 .BR bool ,
 .B string
 or a skeleton type. An array of skeletons owns every skeleton in it: freeing the
-array frees them all. Arrays of arrays are not supported.
+array frees them all. Multidimensional arrays are supported to any depth:
+\fBint[][]\fR, \fBstring[][]\fR, \fBDog[][]\fR and \fBint[][][]\fR all work.
+Freeing the outer array frees every inner array recursively.
 .SS Floats
 A float literal always has a fractional part:
 .B 3.0
@@ -605,7 +607,7 @@ The last line should report zero leaks and zero errors. That is not a boast; it
 is a test, and it is how the runtime was verified.
 .SH LIMITATIONS
 No inheritance; compose instead. No generics; arrays are of the three scalars
-and of skeleton types, and arrays of arrays are refused. No exceptions; the
+and of skeleton types, including nested arrays to any depth. No exceptions; the
 runtime aborts. No modules; one file in, one file out.
 No
 .B exists(x, type)

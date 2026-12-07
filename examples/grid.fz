@@ -1,0 +1,40 @@
+/* multidimensional arrays: int[][], string[][], Dog[][], int[][][] */
+skeleton P {
+    whory int x;
+    P(int v) { my.x = v; }
+}
+
+exists int[][] g = [[1, 2, 3], [4, 5, 6]];
+exists int sum = 0;
+forall row in g {
+    forall v in row {
+        sum = sum + v;
+    }
+}
+print(sum);          /* 21 */
+print(g[1][2]);      /* 6 */
+print(g.len);        /* 2 */
+print(g[0].len);     /* 3 */
+
+exists string[][] names = [["ann", "bob"], ["cy", "dee"]];
+print(names[0][1]);  /* bob */
+print(names[1][0]);  /* cy */
+
+exists P[][] ps = [[new P(7), new P(8)], [new P(9)]];
+print(ps[0][1].x);   /* 8 */
+print(ps[1][0].x);   /* 9 */
+
+exists int[][][] cube = [[[1, 2], [3]], [[4]]];
+print(cube[0][1][0]); /* 3 */
+print(cube[1][0][0]); /* 4 */
+
+g.push([7, 8, 9]);
+print(g.len);         /* 3 */
+print(g[2][1]);       /* 8 */
+g.reverse();
+print(g[0][0]);       /* 7 */
+
+free(g);
+free(names);
+free(ps);
+free(cube);

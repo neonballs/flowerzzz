@@ -82,6 +82,7 @@ checkerr e_stdargs    "takes 1 argument"
 checkclean t_float    $'4.75\n2.25\n4.375\n2.8\n-3.5\ntrue\ntrue\n4.5\n4.5\n6\n3\n3.5\n1.4142135623731\n2.5\n1\n1\n1.4142135623731\n1.5\n3.5!\n0\n0\n5'
 checkclean t_floatarr $'3\n1.5\n4\n11.5\n2.875\n1.5\n4.5\n4.5\n3'
 checkclean t_exec     $'hello\nworld\n\n0\n---\n3\n2\na\ntrue\nwritten by flowerzzz\n0'
+checkclean t_multidim $'21\n6\n2\n3\nbob\ncy\n8\n9\n3\n4\n3\n8\n7'
 checkerr e_floatmod   "use fmod"
 checkerr e_narrow     "exists as int, but you gave it float"
 

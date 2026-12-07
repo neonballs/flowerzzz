@@ -221,7 +221,8 @@ flowerzzz: index 5 out of bounds for length 1
 ## What's not in v1
 
 No inheritance (composition only). No generics — an array's element type is
-fixed at its declaration. No arrays of arrays. No `exists(x, type)` runtime
+fixed at its declaration. Multidimensional arrays (`int[][]`, `int[][][]`) are
+built from a generic nested container. No `exists(x, type)` runtime
 test: types are static, so asking "is this an int" is a question the compiler
 already answered, and a feature that always returns true is not a feature.
 
