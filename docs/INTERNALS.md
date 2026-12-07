@@ -276,6 +276,63 @@ So the abort message points at the indexing expression, not at the allocation an
 not at `main`. This is the difference between a stack trace you can use and one
 you cannot.
 
+**The map is the one piece with a real algorithm in it.** Open addressing,
+linear probing, power-of-two capacity, grow at load factor 0.7. `hash == 0`
+means "this slot has never been used", so every hash is forced odd with `| 1`
+before it is stored — that single bit is the whole empty/occupied distinction,
+and it costs nothing.
+
+The slot is a fixed 40 bytes with two payload words:
+
+```c
+typedef struct FzMapSlot {
+    unsigned long hash;   /* 0 = never used */
+    long ikey;            /* int keys live here */
+    FzString *skey;       /* string keys live here */
+    long ival;            /* int / bool / float values live here */
+    void *pval;           /* string values live here */
+} FzMapSlot;
+```
+
+There are no templates, so `kkind` and `vkind` are tagged integers on the map and
+the compiler picks `fz_map_set_s_i` or `fz_map_set_i_f` at emit time. Twelve
+one-line wrappers funnel into one `fz_map_put`. That is the price of no generics,
+and it is a small price: the C stays greppable, and the whole map is 220 lines.
+
+Floats ride in the `long` by `memcpy`, guarded by a `_Static_assert` that the two
+are the same width. No union, no aliasing violation, no strict-aliasing flag.
+
+`remove` is the part people get wrong. You cannot just zero the slot — that
+breaks the probe chain for everything after it in the cluster. So the slot is
+cleared and every following occupied slot in the run is re-inserted:
+
+```c
+fz_map_slot_drop(m, &m->slots[i]);
+m->len--;
+int j = (i + 1) & mask;
+while (m->slots[j].hash != 0) {
+    FzMapSlot tmp = m->slots[j];
+    m->slots[j].hash = 0;
+    int home = fz_map_probe(m, tmp.hash, tmp.ikey, tmp.skey);
+    m->slots[home] = tmp;
+    j = (j + 1) & mask;
+}
+```
+
+**A map copies strings.** This was a bug before it was a design decision. The
+first cut took the pointer, like `arr.push` does, and a `tally[word] = ...` loop
+then double-freed every word that the `string[]` still owned. The rule now: an
+array *takes* the pointer (pushing a temp transfers it, which is why `push` is
+the one array procedure the emitter marks `own=True`), and a **map copies**.
+Different containers, different contract, both stated in the README.
+
+**Only procedures that keep the pointer get to swallow a temporary.** The
+emitter's `want(..., own=False)` argument decides whether a temporary argument is
+`escape`d from the temp list. `push` and `insert` set it; `contains`, `count`,
+`fill` and the string procedures do not, so the temp is freed at the end of the
+statement as usual. Getting this wrong is invisible until a leak report shows it,
+which is exactly why the leak report exists.
+
 ---
 
 ## Things worth stealing for your own compiler

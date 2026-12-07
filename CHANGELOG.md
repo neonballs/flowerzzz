@@ -1,5 +1,66 @@
 # Changelog
 
+## 2.1.0 — maps, and a deeper string and array toolbox
+
+Same rule as before: nothing hides control flow, and `--emit-c` still prints C a
+person can read. A map is a container like an array — it has a `len`, you `free`
+it, and the C it becomes is the C you would have written.
+
+**`map[K, V]`.** Keys are `int` or `string`, values are `int`, `bool`, `float` or
+`string`. Open addressing with linear probing, power-of-two capacity, grows at a
+load factor of 0.7. Numeric keys and values ride in a `long` inside the slot, so
+there is no boxing on the common path; floats are bit-copied. A string key or
+value is copied into the map, which means **the string you passed in is still
+yours** and still has to be freed by you. `remove` rehashes the cluster it
+leaves behind, so probing stays correct.
+
+```
+exists map[string, int] tally;
+tally["the"] = tally["the"] + 1;
+print(tally["the"]);        // 1
+print(tally.get_or("a", 0)); // 0
+forall k in tally.keys() { print(k); }
+free(tally);
+```
+
+Procedures: `set`, `get`, `get_or`, `has`, `remove`, `clear`, `keys`, `values`,
+plus the field `len`. `get` on a missing key is the zero value (`0`, `false`,
+`0.0`, `""`) — check with `has` when it matters. `keys()` and `values()` return
+fresh arrays you own. `m[k]` reads and `m[k] = v` writes are sugar over
+`get`/`set`.
+
+**String.** `split`, `count`, `last_index_of`, `replace`, `replace_first`,
+`strip_prefix`, `strip_suffix`, `chars`, `lines`, `words`, `reverse`,
+`capitalize`, `is_empty`, `is_digit`, `is_alpha`, `is_space`. `split`, `join`,
+`replace` and the rest also work as methods now, not only as free functions.
+
+**Array.** `first`, `last`, `slice`, `count`, `concat`, `copy`, `fill`,
+`unique`, `shuffle`, `binary_search`, `sum`, `avg`, `min`, `max`, `join`.
+`first`/`last`/`min`/`max` panic on empty, which is the honest thing to do.
+`slice`, `concat` and `copy` refuse an array of skeletons: copying the pointers
+would give you two owners of one object, and the compiler would rather say no.
+
+**Fixed.** `s.contains(t)` and the other read-only procedure calls used to drop a
+temporary argument on the floor instead of freeing it at the end of the
+statement; ownership is now transferred only to the procedures that actually
+keep the pointer. `copy()` was doubling the array.
+
+**The C you emit is portable now.** It used to say
+`#include "/home/you/Downloads/flowerzzz/runtime/fz_runtime.h"`, which is fine on
+the machine that emitted it and useless everywhere else. It now says
+`#include "fz_runtime.h"`, and `fz` passes `-I` at compile time. Copy the `.c`
+and the header next to each other and it builds with a plain `gcc`, no paths.
+
+**`--audit` told the truth again.** It reset its scope for every top-level
+statement, so a variable declared in one statement and used in the next was
+reported as "declared but never used" — which is to say, it reported every
+program. Top-level statements now share one scope for the file. It also crashed
+on any program containing an array literal (`KeyError: 'items'`), and it only
+noticed a dropped owner when the owner came from a free function — `.upper()`
+thrown away was silent. All three are fixed, and every file in `examples/` now
+audits with no notes.
+
+
 ## 2.0.0 — defer, contracts, modules, traits, sum types, spans, audit
 
 Six features, one rule kept throughout: nothing hides control flow, and

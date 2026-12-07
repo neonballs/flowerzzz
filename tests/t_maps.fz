@@ -1,0 +1,207 @@
+skeleton Point {
+    whory int x;
+    whory int y;
+
+    Point(int a, int b) {
+        my.x = a;
+        my.y = b;
+    }
+}
+
+// ---------------- maps ----------------
+exists map[string, int] ages;
+ages.set("ada", 36);
+ages.set("bob", 41);
+ages.set("cy", 29);
+print(ages.len);
+print(ages["ada"]);
+print(ages.get("bob"));
+print(ages.get("nobody"));
+print(ages.has("cy"));
+print(ages.get_or("nobody", -1));
+print(ages.remove("cy"));
+print(ages.len);
+
+ages["ada"] = 37;
+print(ages["ada"]);
+
+exists string[] names = ages.keys();
+print(names.len);
+forall k in names {
+    print(k);
+}
+free(names);
+
+exists map[int, string] nums;
+nums.set(1, "one");
+nums.set(2, "two");
+print(nums[2]);
+print(nums.get_or(3, "many"));
+print(nums.len);
+
+exists map[string, bool] flags;
+flags.set("on", true);
+flags.set("off", false);
+print(flags["on"]);
+print(flags.get_or("nope", true));
+
+exists map[int, float] temps;
+temps.set(1, 36.6);
+temps.set(2, 37.2);
+print(temps[1]);
+print(temps.len);
+
+// grow past the first resize and read everything back
+exists map[int, int] big;
+forall i in range(0, 200) {
+    big[i] = i * i;
+}
+print(big.len);
+print(big[17]);
+print(big[199]);
+
+exists int[] vals = big.values();
+print(vals.len);
+free(vals);
+
+big.clear();
+print(big.len);
+print(big[17]);
+
+free(ages);
+free(nums);
+free(flags);
+free(temps);
+free(big);
+
+// ---------------- strings ----------------
+exists string s = "  Hello, World  ";
+print(s.trim());
+print(s.trim().len);
+print(s.trim().upper());
+print(s.trim().lower());
+print(s.trim().reverse());
+print(s.trim().capitalize());
+print(s.contains("World"));
+print(s.index_of("World"));
+print(s.last_index_of("l"));
+print(s.count("l"));
+print(s.starts_with("  He"));
+print(s.ends_with("  "));
+print(s.is_empty());
+print(s.trim().replace("World", "there"));
+print("aaa".replace_first("a", "b"));
+print("prefix-body".strip_prefix("prefix-"));
+print("body.txt".strip_suffix(".txt"));
+print("ab".repeat(3));
+print("42".to_int() + 1);
+print("7".is_digit());
+print("abc".is_alpha());
+print("  ".is_space());
+print("x".is_digit());
+print(s.substr(2, 7));
+print(s[2]);
+
+exists string[] cs = "abc".chars();
+print(cs.len);
+print(cs[1]);
+free(cs);
+
+exists string[] ws = "  one two   three ".words();
+print(ws.len);
+print(ws[2]);
+free(ws);
+
+exists string[] ls = "a\nbb\nccc".lines();
+print(ls.len);
+print(ls[1]);
+free(ls);
+
+exists string[] parts = "a,b,c".split(",");
+print(parts.len);
+print(parts.join("-"));
+free(parts);
+
+// ---------------- arrays ----------------
+exists int[] a = [5, 3, 9, 1, 3];
+print(a.len);
+print(a.first());
+print(a.last());
+print(a.count(3));
+print(a.contains(9));
+print(a.index_of(9));
+
+exists int[] mid = a.slice(1, 4);
+print(mid.len);
+print(mid[0]);
+print(mid[2]);
+free(mid);
+
+exists int[] cp = a.copy();
+cp.push(99);
+print(cp.len);
+print(a.len);
+free(cp);
+
+exists int[] both = a.concat(a);
+print(both.len);
+free(both);
+
+exists int[] u = [1, 2, 2, 3, 1, 4].unique();
+print(u.len);
+print(u[1]);
+free(u);
+
+a.sort();
+print(a[0]);
+print(a[4]);
+print(a.binary_search(9));
+print(a.binary_search(7) < 0);
+
+a.fill(0);
+print(a[0]);
+print(a.sum());
+free(a);
+
+exists int[] w = [1, 2, 3, 4];
+w.shuffle();
+print(w.len);
+print(w.sum());
+free(w);
+
+exists string[] words2 = ["bb", "aa", "bb"];
+print(words2.count("bb"));
+exists string[] uw = words2.unique();
+print(uw.len);
+print(uw[1]);
+free(uw);
+free(words2);
+
+exists float[] f = [1.5, 2.5];
+print(f.first());
+print(f.sum());
+free(f);
+
+exists bool[] b = [true, false, true];
+print(b.count(true));
+print(b.last());
+free(b);
+
+// ---------------- a small real use ----------------
+exists string text = "the cat sat on the mat the end";
+exists map[string, int] tally;
+exists string[] tokens = text.words();
+forall t in tokens {
+    tally[t] = tally.get(t) + 1;
+}
+print(tally.len);
+print(tally["the"]);
+print(tally["cat"]);
+free(tokens);
+free(tally);
+
+// ---------------- skeleton still works ----------------
+exists Point p = new Point(3, 4);
+print(p.x);
+print(p.y);
+free(p);

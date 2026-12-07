@@ -1,15 +1,15 @@
 # generated C — the compiler emits these next to every .fz
 *.c
 
-# compiled binaries — extensionless files next to test/example sources
+# compiled binaries — extensionless files next to test/example sources.
+# Every example compiles to a binary named after its source, so ignore them all
+# by extension: an ELF in examples/ is never source.
 tests/t_*
 tests/e_*
 !tests/*.fz
 !tests/*.sh
-examples/hello
-examples/dog
-examples/loops
-examples/strings
+examples/*
+!examples/*.fz
 
 # python
 __pycache__/
@@ -26,6 +26,3 @@ dist/
 .DS_Store
 man/*.gz
 
-# build outputs
-examples/tour
-examples/grid

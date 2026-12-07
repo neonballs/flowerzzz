@@ -1,0 +1,57 @@
+// maps, and the string procedures that feed them.
+//
+//   fz maps.fz --run
+//   fz maps.fz --emit-c      <- the hash table you get is the one in the header
+
+exists string text = "the quick brown fox jumps over the lazy dog the fox";
+
+// words() hands you a string[] you own; count with a map
+exists map[string, int] tally;
+exists string[] words = text.words();
+
+forall w in words {
+    tally[w] = tally.get(w) + 1;
+}
+
+print(tally.len);           // 8
+print(tally["the"]);        // 3
+print(tally["fox"]);        // 2
+print(tally.get("cat"));    // 0    - a missing key is the zero value
+print(tally.has("dog"));    // true
+
+// walk the keys: keys() is a fresh array, so free it when you are done
+exists string[] ks = tally.keys();
+forall k in ks {
+    print(k + " x" + to_string(tally[k]));
+}
+free(ks);
+
+// m[k] = v and m[k] are sugar for set and get
+exists map[int, string] rank;
+rank[1] = "gold";
+rank[2] = "silver";
+rank[3] = "bronze";
+print(rank[2]);             // silver
+print(rank.get_or(9, "-")); // -
+
+// a map of bools and a map of floats
+exists map[string, bool] seen;
+seen.set("fox", true);
+print(seen.get_or("wolf", false));  // false
+
+exists map[int, float] price;
+price.set(1, 4.5);
+price.set(2, 12.25);
+print(price[1] + price[2]);         // 16.75
+
+// remove and clear
+print(tally.remove("dog"));  // true
+print(tally.len);            // 7
+tally.clear();
+print(tally.len);            // 0
+
+free(tally);
+free(words);
+free(rank);
+free(seen);
+free(price);

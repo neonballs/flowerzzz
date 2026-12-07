@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.0.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.1.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -24,8 +24,8 @@ form and obvious in structure: what you wrote is what appears, one statement per
 line, with every allocation visible.
 .PP
 The language is statically typed and small on purpose. It has one object model
-(skeletons), one collection type (growable arrays), three scalar types, and
-manual memory with a leak checker that tells the truth at exit.
+(skeletons), two collection types (growable arrays and maps), four scalar types,
+and manual memory with a leak checker that tells the truth at exit.
 .PP
 Compilation happens in four passes: lex, parse, check, emit. The checker and the
 emitter are fused: types are resolved while C is being written. That is why a
@@ -211,11 +211,75 @@ lb lb lb
 l l l.
 Name	Signature	Meaning
 _
+first	T first(T[])	first; aborts if empty
+last	T last(T[])	last; aborts if empty
+slice	T[] slice(T[], int, int)	elements [a, b) copied
+count	int count(T[], T)	how many equal it
+concat	T[] concat(T[], T[])	both, as a fresh array
+copy	T[] copy(T[])	a fresh array, same elements
+fill	void fill(T[], T)	set every element
+unique	T[] unique(T[])	first wins, order kept
+shuffle	void shuffle(T[])	reorder in place
+binary_search	int binary_search(int[], int)	index, or \-(insertion)\-1
+join	string join(string[], string)	join with a separator
 sum	int sum(int[])	total
 avg	int avg(int[])	mean, truncated; 0 for an empty array
 min_of	int min_of(int[])	smallest; 0 for an empty array
 max_of	int max_of(int[])	largest; 0 for an empty array
 .TE
+.PP
+.BR slice ,
+.B concat
+and
+.B copy
+are refused on an array of skeletons: copying the pointers would leave two
+owners of one object.
+.SS Maps
+A map is
+.BR "map[K, V]" .
+The key is
+.B int
+or
+.BR string ;
+the value is
+.BR int ,
+.BR bool ,
+.BR float
+or
+.BR string .
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+set	void set(K, V)	insert or replace
+get	V get(K)	the value, or the zero value if absent
+get_or	V get_or(K, V)	the value, or the fallback
+has	bool has(K)	whether the key is there
+remove	bool remove(K)	delete it; true if it was there
+clear	void clear()	drop every entry
+keys	K[] keys()	a fresh array of the keys
+values	V[] values()	a fresh array of the values
+len	int len	how many entries
+.TE
+.PP
+.B "m[k]"
+reads and
+.B "m[k] = v"
+writes; both are sugar for
+.B get
+and
+.BR set .
+A map copies any string it is handed, so the string you passed in is still
+yours and still has to be freed by you.
+.BR keys()
+and
+.BR values()
+return fresh arrays that you own.
+.PP
+Underneath: open addressing with linear probing, power-of-two capacity, growing
+at a load factor of 0.7. Numeric keys and values ride in a long inside the slot,
+so there is no boxing on the common path.
 .SS Input
 .TS
 lb lb lb
@@ -271,7 +335,9 @@ and
 which default to zero and false. A
 .B string
 or an array or a skeleton must be given a value when it exists, because there is
-no such thing as an empty one and the compiler refuses to invent one.
+no such thing as an empty one and the compiler refuses to invent one. A
+.B map
+is the exception: it may be declared with no value and starts empty.
 .SS Assignment and Increment
 Plain
 .B =

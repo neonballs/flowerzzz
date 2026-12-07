@@ -943,4 +943,523 @@ static void fz_arrarr_free(FzArrArr *a) {
     fz_untrack(a); free(a);
 }
 
+/* ---------------- hashmap ---------------- */
+/* Open addressing with linear probing, power-of-two capacity, load factor 0.7.
+   There are no templates, so the key and value kinds are tagged integers and
+   the numeric payload rides in a `long` (floats are bit-copied). Strings are
+   stored as pointers and owned by the map, exactly like an array element. */
+
+#define FZ_MK_INT 0
+#define FZ_MK_STR 1
+#define FZ_MV_INT 0
+#define FZ_MV_BOOL 1
+#define FZ_MV_FLOAT 2
+#define FZ_MV_STR 3
+
+typedef struct FzMapSlot {
+    unsigned long hash;     /* 0 means the slot has never been occupied */
+    long ikey;
+    FzString *skey;
+    long ival;
+    void *pval;
+} FzMapSlot;
+
+typedef struct FzMap {
+    FzMapSlot *slots;
+    int cap;
+    int len;
+    int kkind;
+    int vkind;
+} FzMap;
+
+_Static_assert(sizeof(double) == sizeof(long), "map stores floats in a long");
+
+static long fz_f2l(double d) { long l; memcpy(&l, &d, sizeof l); return l; }
+static double fz_l2f(long l) { double d; memcpy(&d, &l, sizeof d); return d; }
+
+/* splitmix64 finaliser - cheap and spreads well */
+static unsigned long fz_map_h_int(long v) {
+    unsigned long x = (unsigned long)v + 0x9e3779b97f4a7c15UL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9UL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebUL;
+    x ^= x >> 31;
+    return x | 1UL;
+}
+
+/* FNV-1a */
+static unsigned long fz_map_h_str(FzString *s) {
+    unsigned long h = 1469598103934665603UL;
+    for (int i = 0; i < s->len; i++) {
+        h ^= (unsigned char)s->data[i];
+        h *= 1099511628211UL;
+    }
+    return h | 1UL;
+}
+
+static FzMap *fz_map_new(int kkind, int vkind) {
+    FzMap *m = (FzMap *)fz_alloc(sizeof(FzMap), "map");
+    m->cap = 8;
+    m->len = 0;
+    m->kkind = kkind;
+    m->vkind = vkind;
+    m->slots = (FzMapSlot *)fz_alloc((size_t)m->cap * sizeof(FzMapSlot), "map.slots");
+    return m;
+}
+
+/* first slot that is either empty or already holds this key */
+static int fz_map_probe(FzMap *m, unsigned long h, long ik, FzString *sk) {
+    int mask = m->cap - 1;
+    int i = (int)(h & (unsigned long)mask);
+    for (;;) {
+        FzMapSlot *s = &m->slots[i];
+        if (s->hash == 0) return i;
+        if (s->hash == h) {
+            if (m->kkind == FZ_MK_INT) {
+                if (s->ikey == ik) return i;
+            } else if (fz_str_eq(s->skey, sk)) {
+                return i;
+            }
+        }
+        i = (i + 1) & mask;
+    }
+}
+
+static void fz_map_slot_drop(FzMap *m, FzMapSlot *s) {
+    if (m->kkind == FZ_MK_STR && s->skey) fz_str_free(s->skey);
+    if (m->vkind == FZ_MV_STR && s->pval) fz_str_free((FzString *)s->pval);
+    s->hash = 0; s->ikey = 0; s->skey = NULL; s->ival = 0; s->pval = NULL;
+}
+
+static void fz_map_grow(FzMap *m) {
+    int oldcap = m->cap;
+    FzMapSlot *old = m->slots;
+    m->cap = oldcap * 2;
+    m->slots = (FzMapSlot *)fz_alloc((size_t)m->cap * sizeof(FzMapSlot), "map.slots");
+    for (int j = 0; j < oldcap; j++) {
+        if (old[j].hash == 0) continue;
+        int i = fz_map_probe(m, old[j].hash, old[j].ikey, old[j].skey);
+        m->slots[i] = old[j];
+    }
+    fz_untrack(old);
+    free(old);
+}
+
+/* The one place a key meets a value; every set_* wrapper lands here.
+   The map keeps its OWN copy of any string it is handed, so the string you
+   passed in is still yours and still has to be freed by you. */
+static void fz_map_put(FzMap *m, unsigned long h, long ik, FzString *sk, long iv, void *pv) {
+    if ((m->len + 1) * 10 >= m->cap * 7) fz_map_grow(m);
+    int i = fz_map_probe(m, h, ik, sk);
+    FzMapSlot *s = &m->slots[i];
+    if (s->hash == 0) {
+        m->len++;
+        s->hash = h;
+        s->ikey = ik;
+        s->skey = (m->kkind == FZ_MK_STR) ? fz_str_copy(sk) : NULL;
+    } else {
+        /* replacing: drop the copies the map already owns */
+        if (m->kkind == FZ_MK_STR && s->skey) fz_str_free(s->skey);
+        if (m->vkind == FZ_MV_STR && s->pval) fz_str_free((FzString *)s->pval);
+        s->skey = (m->kkind == FZ_MK_STR) ? fz_str_copy(sk) : NULL;
+    }
+    s->ival = iv;
+    s->pval = (m->vkind == FZ_MV_STR) ? fz_str_copy((FzString *)pv) : pv;
+}
+
+static FzMapSlot *fz_map_slot_of(FzMap *m, long ik, FzString *sk, int *found) {
+    unsigned long h = m->kkind == FZ_MK_INT ? fz_map_h_int(ik) : fz_map_h_str(sk);
+    int i = fz_map_probe(m, h, ik, sk);
+    *found = m->slots[i].hash != 0;
+    return &m->slots[i];
+}
+
+/* ---- set: 2 key kinds x 4 value kinds ---- */
+static void fz_map_set_i_i(FzMap *m, long k, long v) { fz_map_put(m, fz_map_h_int(k), k, NULL, v, NULL); }
+static void fz_map_set_i_b(FzMap *m, long k, int v)  { fz_map_put(m, fz_map_h_int(k), k, NULL, v ? 1 : 0, NULL); }
+static void fz_map_set_i_f(FzMap *m, long k, double v){ fz_map_put(m, fz_map_h_int(k), k, NULL, fz_f2l(v), NULL); }
+static void fz_map_set_i_s(FzMap *m, long k, FzString *v) { fz_map_put(m, fz_map_h_int(k), k, NULL, 0, v); }
+static void fz_map_set_s_i(FzMap *m, FzString *k, long v) { fz_map_put(m, fz_map_h_str(k), 0, k, v, NULL); }
+static void fz_map_set_s_b(FzMap *m, FzString *k, int v)  { fz_map_put(m, fz_map_h_str(k), 0, k, v ? 1 : 0, NULL); }
+static void fz_map_set_s_f(FzMap *m, FzString *k, double v){ fz_map_put(m, fz_map_h_str(k), 0, k, fz_f2l(v), NULL); }
+static void fz_map_set_s_s(FzMap *m, FzString *k, FzString *v) { fz_map_put(m, fz_map_h_str(k), 0, k, 0, v); }
+
+/* ---- has / get ---- */
+static int fz_map_has_i(FzMap *m, long k) { int f; fz_map_slot_of(m, k, NULL, &f); return f; }
+static int fz_map_has_s(FzMap *m, FzString *k) { int f; fz_map_slot_of(m, 0, k, &f); return f; }
+
+static long fz_map_get_i_i(FzMap *m, long k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, k, NULL, &f);
+    return f ? s->ival : 0;
+}
+static long fz_map_get_s_i(FzMap *m, FzString *k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, 0, k, &f);
+    return f ? s->ival : 0;
+}
+static int fz_map_get_i_b(FzMap *m, long k) { return (int)fz_map_get_i_i(m, k); }
+static int fz_map_get_s_b(FzMap *m, FzString *k) { return (int)fz_map_get_s_i(m, k); }
+static double fz_map_get_i_f(FzMap *m, long k) { return fz_l2f(fz_map_get_i_i(m, k)); }
+static double fz_map_get_s_f(FzMap *m, FzString *k) { return fz_l2f(fz_map_get_s_i(m, k)); }
+
+/* a string value comes back as a copy you own; a missing key gives "" */
+static FzString *fz_map_get_i_s(FzMap *m, long k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, k, NULL, &f);
+    if (!f || !s->pval) return fz_str_new("", 0);
+    return fz_str_copy((FzString *)s->pval);
+}
+static FzString *fz_map_get_s_s(FzMap *m, FzString *k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, 0, k, &f);
+    if (!f || !s->pval) return fz_str_new("", 0);
+    return fz_str_copy((FzString *)s->pval);
+}
+
+/* ---- remove ---- */
+static int fz_map_remove_i(FzMap *m, long k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, k, NULL, &f);
+    if (!f) return 0;
+    int mask = m->cap - 1;
+    int i = (int)(s - m->slots);
+    fz_map_slot_drop(m, &m->slots[i]);
+    m->len--;
+    int j = (i + 1) & mask;
+    while (m->slots[j].hash != 0) {
+        FzMapSlot tmp = m->slots[j];
+        m->slots[j].hash = 0;
+        int home = fz_map_probe(m, tmp.hash, tmp.ikey, tmp.skey);
+        m->slots[home] = tmp;
+        j = (j + 1) & mask;
+    }
+    return 1;
+}
+static int fz_map_remove_s(FzMap *m, FzString *k) {
+    int f; FzMapSlot *s = fz_map_slot_of(m, 0, k, &f);
+    if (!f) return 0;
+    int mask = m->cap - 1;
+    int i = (int)(s - m->slots);
+    fz_map_slot_drop(m, &m->slots[i]);
+    m->len--;
+    int j = (i + 1) & mask;
+    while (m->slots[j].hash != 0) {
+        FzMapSlot tmp = m->slots[j];
+        m->slots[j].hash = 0;
+        int home = fz_map_probe(m, tmp.hash, tmp.ikey, tmp.skey);
+        m->slots[home] = tmp;
+        j = (j + 1) & mask;
+    }
+    return 1;
+}
+
+static void fz_map_clear(FzMap *m) {
+    for (int i = 0; i < m->cap; i++) if (m->slots[i].hash) fz_map_slot_drop(m, &m->slots[i]);
+    m->len = 0;
+}
+
+static void fz_map_free(FzMap *m) {
+    if (!m) return;
+    fz_map_clear(m);
+    fz_untrack(m->slots); free(m->slots);
+    fz_untrack(m); free(m);
+}
+
+/* ---- keys() and values() ---- */
+static FzIntArr *fz_map_keys_i(FzMap *m) {
+    FzIntArr *a = fz_intarr_new();
+    for (int i = 0; i < m->cap; i++) if (m->slots[i].hash) fz_intarr_push(a, (int)m->slots[i].ikey);
+    return a;
+}
+static FzStrArr *fz_map_keys_s(FzMap *m) {
+    FzStrArr *a = fz_strarr_new();
+    for (int i = 0; i < m->cap; i++)
+        if (m->slots[i].hash) fz_strarr_push(a, fz_str_copy(m->slots[i].skey));
+    return a;
+}
+static FzIntArr *fz_map_vals_i(FzMap *m) {
+    FzIntArr *a = fz_intarr_new();
+    for (int i = 0; i < m->cap; i++) if (m->slots[i].hash) fz_intarr_push(a, (int)m->slots[i].ival);
+    return a;
+}
+static FzBoolArr *fz_map_vals_b(FzMap *m) {
+    FzBoolArr *a = fz_boolarr_new();
+    for (int i = 0; i < m->cap; i++) if (m->slots[i].hash) fz_boolarr_push(a, (int)m->slots[i].ival);
+    return a;
+}
+static FzFloatArr *fz_map_vals_f(FzMap *m) {
+    FzFloatArr *a = fz_floatarr_new();
+    for (int i = 0; i < m->cap; i++) if (m->slots[i].hash) fz_floatarr_push(a, fz_l2f(m->slots[i].ival));
+    return a;
+}
+static FzStrArr *fz_map_vals_s(FzMap *m) {
+    FzStrArr *a = fz_strarr_new();
+    for (int i = 0; i < m->cap; i++)
+        if (m->slots[i].hash) fz_strarr_push(a, fz_str_copy((FzString *)m->slots[i].pval));
+    return a;
+}
+
+/* ---------------- extra string procedures ---------------- */
+
+/* every character as its own owned one-character string */
+static FzStrArr *fz_str_chars(FzString *s) {
+    FzStrArr *a = fz_strarr_new();
+    for (int i = 0; i < s->len; i++) fz_strarr_push(a, fz_str_new(s->data + i, 1));
+    return a;
+}
+
+static FzStrArr *fz_str_lines(FzString *s) {
+    FzStrArr *a = fz_strarr_new();
+    int start = 0;
+    for (int i = 0; i < s->len; i++) {
+        if (s->data[i] == '\n') {
+            int end = (i > start && s->data[i - 1] == '\r') ? i - 1 : i;
+            fz_strarr_push(a, fz_str_new(s->data + start, end - start));
+            start = i + 1;
+        }
+    }
+    fz_strarr_push(a, fz_str_new(s->data + start, s->len - start));
+    return a;
+}
+
+/* split on runs of whitespace, dropping empty fields */
+static FzStrArr *fz_str_words(FzString *s) {
+    FzStrArr *a = fz_strarr_new();
+    int i = 0;
+    while (i < s->len) {
+        while (i < s->len && isspace((unsigned char)s->data[i])) i++;
+        int start = i;
+        while (i < s->len && !isspace((unsigned char)s->data[i])) i++;
+        if (i > start) fz_strarr_push(a, fz_str_new(s->data + start, i - start));
+    }
+    return a;
+}
+
+/* non-overlapping occurrences */
+static int fz_str_count(FzString *s, FzString *n) {
+    if (n->len == 0) return 0;
+    int c = 0;
+    for (int i = 0; i + n->len <= s->len; ) {
+        if (memcmp(s->data + i, n->data, (size_t)n->len) == 0) { c++; i += n->len; }
+        else i++;
+    }
+    return c;
+}
+
+static int fz_str_last_find(FzString *s, FzString *n) {
+    if (n->len == 0) return s->len;
+    for (int i = s->len - n->len; i >= 0; i--)
+        if (memcmp(s->data + i, n->data, (size_t)n->len) == 0) return i;
+    return -1;
+}
+
+/* replace only the first occurrence */
+static FzString *fz_str_replace_first(FzString *s, FzString *from, FzString *to) {
+    if (from->len == 0) return fz_str_copy(s);
+    int at = fz_str_find(s, from);
+    if (at < 0) return fz_str_copy(s);
+    int total = s->len - from->len + to->len;
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)total + 1, "string.body");
+    memcpy(buf, s->data, (size_t)at);
+    memcpy(buf + at, to->data, (size_t)to->len);
+    memcpy(buf + at + to->len, s->data + at + from->len, (size_t)(s->len - at - from->len));
+    buf[total] = 0;
+    r->data = buf; r->len = total; r->owned = 1;
+    return r;
+}
+
+static FzString *fz_str_strip_prefix(FzString *s, FzString *p) {
+    if (p->len && p->len <= s->len && memcmp(s->data, p->data, (size_t)p->len) == 0)
+        return fz_str_new(s->data + p->len, s->len - p->len);
+    return fz_str_copy(s);
+}
+
+static FzString *fz_str_strip_suffix(FzString *s, FzString *p) {
+    if (p->len && p->len <= s->len && memcmp(s->data + s->len - p->len, p->data, (size_t)p->len) == 0)
+        return fz_str_new(s->data, s->len - p->len);
+    return fz_str_copy(s);
+}
+
+static FzString *fz_str_reverse(FzString *s) {
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)s->len + 1, "string.body");
+    for (int i = 0; i < s->len; i++) buf[i] = s->data[s->len - 1 - i];
+    buf[s->len] = 0;
+    r->data = buf; r->len = s->len; r->owned = 1;
+    return r;
+}
+
+static FzString *fz_str_capitalize(FzString *s) {
+    FzString *r = fz_str_case(s, 0);
+    if (r->len > 0) r->data[0] = (char)toupper((unsigned char)r->data[0]);
+    return r;
+}
+
+static int fz_str_all(FzString *s, int (*pred)(int)) {
+    if (s->len == 0) return 0;
+    for (int i = 0; i < s->len; i++) if (!pred((unsigned char)s->data[i])) return 0;
+    return 1;
+}
+
+static int fz_pred_digit(int c) { return isdigit(c) != 0; }
+static int fz_pred_alpha(int c) { return isalpha(c) != 0; }
+static int fz_pred_space(int c) { return isspace(c) != 0; }
+
+/* ---------------- extra array procedures ---------------- */
+
+/* slice [from, to) as a fresh array. Copying is only sound for value elements,
+   so the compiler refuses it on arrays of skeletons. */
+static FzIntArr *fz_intarr_slice(FzIntArr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzIntArr *r = fz_intarr_new();
+    for (int i = lo; i < hi; i++) fz_intarr_push(r, a->d[i]);
+    return r;
+}
+static FzFloatArr *fz_floatarr_slice(FzFloatArr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzFloatArr *r = fz_floatarr_new();
+    for (int i = lo; i < hi; i++) fz_floatarr_push(r, a->d[i]);
+    return r;
+}
+static FzBoolArr *fz_boolarr_slice(FzBoolArr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzBoolArr *r = fz_boolarr_new();
+    for (int i = lo; i < hi; i++) fz_boolarr_push(r, a->d[i]);
+    return r;
+}
+static FzStrArr *fz_strarr_slice(FzStrArr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzStrArr *r = fz_strarr_new();
+    for (int i = lo; i < hi; i++) fz_strarr_push(r, fz_str_copy(a->d[i]));
+    return r;
+}
+
+/* first / last panic on empty, which is the honest thing to do */
+static int fz_intarr_first(FzIntArr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static int fz_intarr_last(FzIntArr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_boolarr_first(FzBoolArr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static int fz_boolarr_last(FzBoolArr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static double fz_floatarr_first(FzFloatArr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static double fz_floatarr_last(FzFloatArr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static FzString *fz_strarr_first(FzStrArr *a, const char *f, int ln) { return fz_str_copy(a->d[fz_check_index(0, a->len, f, ln)]); }
+static FzString *fz_strarr_last(FzStrArr *a, const char *f, int ln) { return fz_str_copy(a->d[fz_check_index(a->len - 1, a->len, f, ln)]); }
+
+/* count of a value */
+static int fz_intarr_count(FzIntArr *a, int v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static int fz_boolarr_count(FzBoolArr *a, int v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static int fz_floatarr_count(FzFloatArr *a, double v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static int fz_strarr_count(FzStrArr *a, FzString *v) { int c = 0; for (int i = 0; i < a->len; i++) if (fz_str_eq(a->d[i], v)) c++; return c; }
+
+/* concat: a fresh array holding a's elements then b's */
+static FzIntArr *fz_intarr_concat(FzIntArr *a, FzIntArr *b) {
+    FzIntArr *r = fz_intarr_new();
+    for (int i = 0; i < a->len; i++) fz_intarr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_intarr_push(r, b->d[i]);
+    return r;
+}
+static FzFloatArr *fz_floatarr_concat(FzFloatArr *a, FzFloatArr *b) {
+    FzFloatArr *r = fz_floatarr_new();
+    for (int i = 0; i < a->len; i++) fz_floatarr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_floatarr_push(r, b->d[i]);
+    return r;
+}
+static FzBoolArr *fz_boolarr_concat(FzBoolArr *a, FzBoolArr *b) {
+    FzBoolArr *r = fz_boolarr_new();
+    for (int i = 0; i < a->len; i++) fz_boolarr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_boolarr_push(r, b->d[i]);
+    return r;
+}
+static FzStrArr *fz_strarr_concat(FzStrArr *a, FzStrArr *b) {
+    FzStrArr *r = fz_strarr_new();
+    for (int i = 0; i < a->len; i++) fz_strarr_push(r, fz_str_copy(a->d[i]));
+    for (int i = 0; i < b->len; i++) fz_strarr_push(r, fz_str_copy(b->d[i]));
+    return r;
+}
+
+/* copy: a fresh array with the same elements in the same order. A string[]
+   gets fresh copies of the strings, so freeing one array never dents the other. */
+static FzIntArr *fz_intarr_copy(FzIntArr *a) {
+    FzIntArr *r = fz_intarr_new();
+    for (int i = 0; i < a->len; i++) fz_intarr_push(r, a->d[i]);
+    return r;
+}
+static FzFloatArr *fz_floatarr_copy(FzFloatArr *a) {
+    FzFloatArr *r = fz_floatarr_new();
+    for (int i = 0; i < a->len; i++) fz_floatarr_push(r, a->d[i]);
+    return r;
+}
+static FzBoolArr *fz_boolarr_copy(FzBoolArr *a) {
+    FzBoolArr *r = fz_boolarr_new();
+    for (int i = 0; i < a->len; i++) fz_boolarr_push(r, a->d[i]);
+    return r;
+}
+static FzStrArr *fz_strarr_copy(FzStrArr *a) {
+    FzStrArr *r = fz_strarr_new();
+    for (int i = 0; i < a->len; i++) fz_strarr_push(r, fz_str_copy(a->d[i]));
+    return r;
+}
+
+/* fill: every element becomes v */
+static void fz_intarr_fill(FzIntArr *a, int v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static void fz_boolarr_fill(FzBoolArr *a, int v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static void fz_floatarr_fill(FzFloatArr *a, double v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static void fz_strarr_fill(FzStrArr *a, FzString *v) {
+    for (int i = 0; i < a->len; i++) { fz_str_free(a->d[i]); a->d[i] = fz_str_copy(v); }
+}
+
+/* unique: first occurrence wins, order kept */
+static FzIntArr *fz_intarr_unique(FzIntArr *a) {
+    FzIntArr *r = fz_intarr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_intarr_has(r, a->d[i])) fz_intarr_push(r, a->d[i]);
+    return r;
+}
+static FzStrArr *fz_strarr_unique(FzStrArr *a) {
+    FzStrArr *r = fz_strarr_new();
+    for (int i = 0; i < a->len; i++)
+        if (!fz_strarr_has(r, a->d[i])) fz_strarr_push(r, fz_str_copy(a->d[i]));
+    return r;
+}
+
+/* shuffle in place with the same xorshift the rest of the runtime uses */
+static void fz_intarr_shuffle(FzIntArr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        int t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static void fz_strarr_shuffle(FzStrArr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        FzString *t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+
+static double fz_floatarr_min(FzFloatArr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("min of an empty array", f, ln);
+    double m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static double fz_floatarr_max(FzFloatArr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("max of an empty array", f, ln);
+    double m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+
+/* binary_search on a sorted int[]: index if present, -(insertion point)-1 if not */
+static int fz_intarr_bsearch(FzIntArr *a, int v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
+}
+
 #endif /* FZ_RUNTIME_H */

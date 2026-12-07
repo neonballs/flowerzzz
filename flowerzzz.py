@@ -82,6 +82,7 @@ KEYWORDS = {
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
+    'map',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
@@ -234,6 +235,18 @@ class Parser:
 
     def parse_type(self):
         t = self.tok()
+        if t[0] == 'KW' and t[1] == 'map':
+            self.adv()
+            self.expect('[')
+            k = self.parse_type()
+            self.expect(',')
+            v = self.parse_type()
+            self.expect(']')
+            if k not in (('int',), ('string',)):
+                self.err('a map key must be int or string, not %s' % tname(k))
+            if v[0] in ('array', 'map') or v == ('void',):
+                self.err('a map value cannot be %s' % tname(v))
+            return ('map', k, v)
         if t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'float', 'void'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID':
@@ -615,6 +628,7 @@ def widen(code, src, dst):
 
 
 def tname(t):
+    if t[0] == 'map': return 'map[%s, %s]' % (tname(t[1]), tname(t[2]))
     if t[0] == 'array': return tname(t[1]) + '[]'
     if t[0] == 'class': return t[1]
     if t[0] == 'choice': return t[1]
@@ -622,6 +636,7 @@ def tname(t):
 
 
 def ctype(t):
+    if t[0] == 'map': return 'FzMap *'
     if t[0] == 'array':
         e = t[1]
         if e[0] == 'class': return 'FzPtrArr *'
@@ -732,7 +747,39 @@ FSTDLIB = {
 
 def is_owned(t):
     """true when a value of this type is a pointer you have to free"""
-    return t == ('string',) or t[0] in ('array', 'class')
+    return t == ('string',) or t[0] in ('array', 'class', 'map')
+
+
+# --- map type helpers: which tagged kind the runtime slot uses -------------------
+def map_kkind(t):
+    return 'FZ_MK_INT' if t[1] == ('int',) else 'FZ_MK_STR'
+
+
+def map_vkind(t):
+    v = t[2]
+    if v == ('string',): return 'FZ_MV_STR'
+    if v == ('bool',): return 'FZ_MV_BOOL'
+    if v == ('float',): return 'FZ_MV_FLOAT'
+    return 'FZ_MV_INT'
+
+
+def map_ksuf(t):
+    return 'i' if t[1] == ('int',) else 's'
+
+
+def map_vsuf(t):
+    v = t[2]
+    if v == ('string',): return 's'
+    if v == ('bool',): return 'b'
+    if v == ('float',): return 'f'
+    return 'i'
+
+
+def zero_of(t):
+    """the C expression for 'no value here' of this type"""
+    if t == ('float',): return '0.0'
+    if t == ('string',): return 'fz_str_new("", 0)'
+    return '0'
 
 
 def elem_cast(t):
@@ -741,6 +788,7 @@ def elem_cast(t):
 
 def free_stmt(name, t):
     if t == ('string',): return 'fz_str_free(%s);' % name
+    if t[0] == 'map': return 'fz_map_free(%s);' % name
     if t[0] == 'array':
         if t[1][0] == 'class':
             return 'fz_ptrarr_free(%s, fz_freeelem_%s);' % (name, t[1][1])
@@ -863,7 +911,6 @@ class Compiler:
             self.need(c, args[0])
             if ct != t:
                 raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
-            if tmp: self.escape(tmp)
             return c
 
         if nm == 'substr':
@@ -891,8 +938,103 @@ class Compiler:
         if nm == 'to_int':
             if args: raise FzError('to_int takes no arguments', ln)
             return ('fz_str_to_int(%s, "%s", %d)' % (o, fsrc, ln), ('int',), None)
-        raise FzError('a string has no procedure %r - it has substr, index_of, contains, '
-                      'starts_with, ends_with, upper, lower, trim, repeat, copy, to_int, len' % nm, ln)
+        if nm == 'split':
+            c = one(('string',), 'string')
+            return self.hold('fz_str_split(%s, %s)' % (o, c), ('array', ('string',)))
+        if nm in ('count', 'last_index_of'):
+            c = one(('string',), 'string')
+            fn = 'fz_str_count' if nm == 'count' else 'fz_str_last_find'
+            return ('%s(%s, %s)' % (fn, o, c), ('int',), None)
+        if nm in ('strip_prefix', 'strip_suffix'):
+            c = one(('string',), 'string')
+            fn = 'fz_str_strip_prefix' if nm == 'strip_prefix' else 'fz_str_strip_suffix'
+            return self.hold('%s(%s, %s)' % (fn, o, c), ('string',))
+        if nm in ('replace', 'replace_first'):
+            if len(args) != 2:
+                raise FzError('%s takes two strings' % nm, ln)
+            two = []
+            for i in (0, 1):
+                c, ct, tmp = self.expr(args[i], env)
+                self.need(c, args[i])
+                if ct != ('string',):
+                    raise FzError('%s needs strings here, not %s' % (nm, tname(ct)), ln)
+                two.append(c)
+            fn = 'fz_str_replace' if nm == 'replace' else 'fz_str_replace_first'
+            return self.hold('%s(%s, %s, %s)' % (fn, o, two[0], two[1]), ('string',))
+        if nm in ('chars', 'lines', 'words', 'reverse', 'capitalize',
+                  'is_empty', 'is_digit', 'is_alpha', 'is_space'):
+            if args: raise FzError('%s takes no arguments' % nm, ln)
+            if nm == 'chars': return self.hold('fz_str_chars(%s)' % o, ('array', ('string',)))
+            if nm == 'lines': return self.hold('fz_str_lines(%s)' % o, ('array', ('string',)))
+            if nm == 'words': return self.hold('fz_str_words(%s)' % o, ('array', ('string',)))
+            if nm == 'reverse': return self.hold('fz_str_reverse(%s)' % o, ('string',))
+            if nm == 'capitalize': return self.hold('fz_str_capitalize(%s)' % o, ('string',))
+            if nm == 'is_empty': return ('(%s->len == 0)' % o, ('bool',), None)
+            fn = {'is_digit': 'fz_pred_digit', 'is_alpha': 'fz_pred_alpha',
+                  'is_space': 'fz_pred_space'}[nm]
+            return ('fz_str_all(%s, %s)' % (o, fn), ('bool',), None)
+        raise FzError('a string has no procedure %r - it has substr, index_of, '
+                      'last_index_of, contains, starts_with, ends_with, upper, lower, '
+                      'trim, repeat, copy, to_int, len, split, count, replace, replace_first, '
+                      'strip_prefix, strip_suffix, chars, lines, words, reverse, '
+                      'capitalize, is_empty, is_digit, is_alpha, is_space' % nm, ln)
+
+    def map_method(self, o, t, nm, node, env):
+        ln, fsrc, args = node['line'], self.srcname(), node['args']
+        ks, vs = map_ksuf(t), map_vsuf(t)
+
+        def arg(i, want, what, own=False):
+            if len(args) <= i:
+                raise FzError('%s needs a %s' % (nm, what), ln)
+            c, ct, tmp = self.expr(args[i], env)
+            self.need(c, args[i])
+            if not assignable(want, ct):
+                raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
+            if tmp and own: self.escape(tmp)
+            return widen(c, ct, want)
+
+        if nm == 'set':
+            if len(args) != 2:
+                raise FzError('set takes a key and a value', ln)
+            # the map copies strings, so it never takes what you passed
+            k = arg(0, t[1], tname(t[1]))
+            v = arg(1, t[2], tname(t[2]))
+            self.emit('fz_map_set_%s_%s(%s, %s, %s);' % (ks, vs, o, k, v))
+            return (None, ('void',), None)
+        if nm == 'get':
+            k = arg(0, t[1], tname(t[1]))
+            call = 'fz_map_get_%s_%s(%s, %s)' % (ks, vs, o, k)
+            if t[2] == ('string',):
+                return self.hold(call, ('string',))
+            return (call, t[2], None)
+        if nm == 'get_or':
+            if len(args) != 2:
+                raise FzError('get_or takes a key and a fallback', ln)
+            k = arg(0, t[1], tname(t[1]))
+            d = arg(1, t[2], tname(t[2]))
+            has = 'fz_map_has_%s(%s, %s)' % (ks, o, k)
+            got = 'fz_map_get_%s_%s(%s, %s)' % (ks, vs, o, k)
+            if t[2] == ('string',):
+                return self.hold('(%s ? %s : %s)' % (has, got, d), ('string',))
+            return ('(%s ? %s : %s)' % (has, got, d), t[2], None)
+        if nm == 'has':
+            k = arg(0, t[1], tname(t[1]))
+            return ('fz_map_has_%s(%s, %s)' % (ks, o, k), ('bool',), None)
+        if nm == 'remove':
+            k = arg(0, t[1], tname(t[1]))
+            return ('fz_map_remove_%s(%s, %s)' % (ks, o, k), ('bool',), None)
+        if nm == 'clear':
+            if args: raise FzError('clear takes no arguments', ln)
+            self.emit('fz_map_clear(%s);' % o)
+            return (None, ('void',), None)
+        if nm == 'keys':
+            if args: raise FzError('keys takes no arguments', ln)
+            return self.hold('fz_map_keys_%s(%s)' % (ks, o), ('array', t[1]))
+        if nm == 'values':
+            if args: raise FzError('values takes no arguments', ln)
+            return self.hold('fz_map_vals_%s(%s)' % (vs, o), ('array', t[2]))
+        raise FzError('a map has no procedure %r - it has set, get, get_or, has, remove, '
+                      'clear, keys, values, and the field len' % nm, ln)
 
     def need(self, c, node):
         if c is None:
@@ -1054,8 +1196,10 @@ class Compiler:
         body.extend(mainlines)
 
         self.curfile = self.fname
+        # a bare name plus -I at compile time, so the C you emit is portable:
+        # put fz_runtime.h next to it, or pass -I wherever it lives.
         head = ['/* generated by flowerzzz from %s - do not edit */' % self.srcname(),
-                '#include "%s"' % RUNTIME, '']
+                '#include "fz_runtime.h"', '']
         for s, name in self.lits:
             head.append('static FzString %s = { (char *)%s, %d, 0 };'
                         % (name, cstr(s), len(s.encode('utf-8'))))
@@ -1249,10 +1393,14 @@ class Compiler:
         elif k == 'Exists':
             t = node['type']
             if node['init'] is None:
-                if t not in (('int',), ('bool',), ('float',)):
+                if t[0] == 'map':
+                    self.emit('FzMap *v_%s = fz_map_new(%s, %s);'
+                              % (node['name'], map_kkind(t), map_vkind(t)))
+                elif t not in (('int',), ('bool',), ('float',)):
                     raise FzError("a %s must be given a value when it exists" % tname(t), node['line'])
-                self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
-                                            '0.0' if t == ('float',) else '0'))
+                else:
+                    self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
+                                                '0.0' if t == ('float',) else '0'))
             else:
                 c, ct, tmp = self.expr(node['init'], env)
                 self.need(c, node['init'])
@@ -1298,8 +1446,23 @@ class Compiler:
             elif tgt['t'] == 'Index':
                 oc, ot, otmp = self.expr(tgt['obj'], env)
                 self.need(oc, tgt['obj'])
+                if ot[0] == 'map':
+                    if not assignable(ot[2], ct):
+                        raise FzError("a %s holds %s, not %s"
+                                      % (tname(ot), tname(ot[2]), tname(ct)), node['line'])
+                    ic, it_, _ = self.expr(tgt['idx'], env)
+                    if not assignable(ot[1], it_):
+                        raise FzError("a map key is %s, not %s"
+                                      % (tname(ot[1]), tname(it_)), node['line'])
+                    o = self.materialize(oc, ot)
+                    kc = widen(ic, it_, ot[1])
+                    self.emit('fz_map_set_%s_%s(%s, %s, %s);'
+                              % (map_ksuf(ot), map_vsuf(ot), o, kc, widen(c, ct, ot[2])))
+                    if tmp: self.escape(tmp)
+                    self.flush()
+                    return
                 if ot[0] != 'array':
-                    raise FzError("only an array can be indexed", node['line'])
+                    raise FzError("only an array or a map can be indexed", node['line'])
                 if not assignable(ot[1], ct):
                     raise FzError("array holds %s, not %s" % (tname(ot[1]), tname(ct)), node['line'])
                 c = widen(c, ct, ot[1])
@@ -1691,6 +1854,10 @@ class Compiler:
                     return ('%s->len' % o, ('int',), None)
                 raise FzError('an array has no field %r (did you mean len?)'
                               % node['name'], node['line'])
+            if ot[0] == 'map':
+                if node['name'] == 'len':
+                    return ('%s->len' % self.materialize(oc, ot), ('int',), None)
+                raise FzError('a map has no field %r - only len' % node['name'], node['line'])
             if ot[0] != 'class':
                 raise FzError('%s has no fields' % tname(ot), node['line'])
             f = self.field_of(ot[1], node['name'], node['line'])
@@ -1701,8 +1868,19 @@ class Compiler:
         if k == 'Index':
             oc, ot, _ = self.expr(node['obj'], env)
             self.need(oc, node['obj'])
+            if ot[0] == 'map':
+                ic, it_, _ = self.expr(node['idx'], env)
+                if not assignable(ot[1], it_):
+                    raise FzError('a map key is %s, not %s' % (tname(ot[1]), tname(it_)), node['line'])
+                o = self.materialize(oc, ot)
+                kc = widen(ic, it_, ot[1])
+                call = 'fz_map_get_%s_%s(%s, %s)' % (map_ksuf(ot), map_vsuf(ot), o, kc)
+                if ot[2] == ('string',):
+                    return self.hold(call, ('string',))
+                return (call, ot[2], None)
             if ot[0] not in ('array', 'string'):
-                raise FzError('only an array or a string can be indexed, not %s' % tname(ot), node['line'])
+                raise FzError('only an array, a string or a map can be indexed, not %s'
+                              % tname(ot), node['line'])
             ic, it_, _ = self.expr(node['idx'], env)
             if it_ != ('int',):
                 raise FzError('an index must be int, not %s' % tname(it_), node['line'])
@@ -1772,32 +1950,36 @@ class Compiler:
             ln, fsrc = node['line'], self.srcname()
             if ot == ('string',):
                 return self.str_method(o, nm, node, env)
+            if ot[0] == 'map':
+                return self.map_method(o, ot, nm, node, env)
             if ot[0] == 'array':
                 kind, et = arr_kind(ot), ot[1]
                 cast = elem_cast(et)
                 args = node['args']
 
-                def want(i, t, what):
+                def want(i, t, what, own=False):
                     if len(args) <= i:
                         raise FzError('%s needs a %s' % (nm, what), ln)
                     c, ct, tmp = self.expr(args[i], env)
                     self.need(c, args[i])
                     if not assignable(t, ct):
                         raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
-                    if tmp: self.escape(tmp)
+                    # own=True means the callee takes the pointer, so keep it alive;
+                    # otherwise the temp is freed at the end of the statement as usual.
+                    if tmp and own: self.escape(tmp)
                     return widen(c, ct, t)
 
                 if nm == 'push':
                     if len(args) != 1:
                         raise FzError('push takes exactly one value', ln)
-                    c = want(0, et, tname(et))
+                    c = want(0, et, tname(et), own=is_owned(et))
                     self.emit('fz_%sarr_push(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)
                 if nm == 'insert':
                     if len(args) != 2:
                         raise FzError('insert takes an index and a value', ln)
                     ic = want(0, ('int',), 'int index')
-                    c = want(1, et, tname(et))
+                    c = want(1, et, tname(et), own=is_owned(et))
                     self.emit('fz_%sarr_insert(%s, %s, %s, "%s", %d);' % (kind, o, ic, c, fsrc, ln))
                     return (None, ('void',), None)
                 if nm == 'pop':
@@ -1828,8 +2010,75 @@ class Compiler:
                                       % tname(ot), ln)
                     self.emit('fz_%sarr_sort(%s);' % (arr_kind(ot), o))
                     return (None, ('void',), None)
+                if nm in ('sum', 'avg', 'min', 'max'):
+                    if args: raise FzError('%s takes no arguments' % nm, ln)
+                    if kind == 'int':
+                        rt = ('int',)
+                        call = 'fz_intarr_%s(%s)' % (nm, o)
+                    elif kind == 'float':
+                        rt = ('float',)
+                        call = 'fz_floatarr_%s(%s)' % (nm, o)
+                    else:
+                        raise FzError('%s() needs an int[] or a float[], not %s'
+                                      % (nm, tname(ot)), ln)
+                    if nm in ('min', 'max'):
+                        call = 'fz_%sarr_%s(%s, "%s", %d)' % (kind, nm, o, fsrc, ln)
+                    return (call, rt, None)
+                if nm == 'join' and kind == 'str':
+                    c = want(0, ('string',), 'string separator')
+                    return self.hold('fz_str_join(%s, %s)' % (o, c), ('string',))
+                if nm in ('first', 'last'):
+                    if args: raise FzError('%s takes no arguments' % nm, ln)
+                    if kind == 'ptr':
+                        raise FzError('%s() needs a value element - a skeleton element would '
+                                      'come back borrowed' % nm, ln)
+                    return self.hold('%sfz_%sarr_%s(%s, "%s", %d)'
+                                     % (cast, kind, nm, o, fsrc, ln), et)
+                if nm == 'slice':
+                    if kind == 'ptr':
+                        raise FzError('slice() needs a value element - a skeleton element would '
+                                      'come back shared', ln)
+                    lo = want(0, ('int',), 'int start')
+                    hi = want(1, ('int',), 'int end')
+                    return self.hold('fz_%sarr_slice(%s, %s, %s, "%s", %d)'
+                                     % (kind, o, lo, hi, fsrc, ln), ot)
+                if nm == 'count':
+                    c = want(0, et, tname(et))
+                    return ('fz_%sarr_count(%s, %s)' % (kind, o, c), ('int',), None)
+                if nm == 'concat':
+                    if kind == 'ptr':
+                        raise FzError('concat() needs a value element - a skeleton element '
+                                      'would come back shared', ln)
+                    c = want(0, ot, tname(ot))
+                    return self.hold('fz_%sarr_concat(%s, %s)' % (kind, o, c), ot)
+                if nm == 'copy':
+                    if kind == 'ptr':
+                        raise FzError('copy() needs a value element - a skeleton element '
+                                      'would come back shared', ln)
+                    if args: raise FzError('copy takes no arguments', ln)
+                    return self.hold('fz_%sarr_copy(%s)' % (kind, o), ot)
+                if nm == 'fill':
+                    c = want(0, et, tname(et))
+                    self.emit('fz_%sarr_fill(%s, %s);' % (kind, o, c))
+                    return (None, ('void',), None)
+                if nm == 'unique':
+                    if kind not in ('int', 'str'):
+                        raise FzError('unique() needs an int[] or a string[], not %s' % tname(ot), ln)
+                    return self.hold('fz_%sarr_unique(%s)' % (kind, o), ot)
+                if nm == 'shuffle':
+                    if kind not in ('int', 'str'):
+                        raise FzError('shuffle() needs an int[] or a string[], not %s' % tname(ot), ln)
+                    self.emit('fz_%sarr_shuffle(%s);' % (kind, o))
+                    return (None, ('void',), None)
+                if nm == 'binary_search':
+                    if kind != 'int':
+                        raise FzError('binary_search() needs a sorted int[], not %s' % tname(ot), ln)
+                    c = want(0, ('int',), 'int')
+                    return ('fz_intarr_bsearch(%s, %s)' % (o, c), ('int',), None)
                 raise FzError('an array has no procedure %r - it has push, pop, insert, '
-                              'remove, clear, reverse, contains, index_of, sort, len' % nm, ln)
+                              'remove, clear, reverse, contains, index_of, sort, len, '
+                              'first, last, slice, count, concat, copy, fill, unique, '
+                              'shuffle, binary_search, join, sum, avg, min, max' % nm, ln)
             if ot[0] != 'class':
                 raise FzError('%s has no procedures' % tname(ot), node['line'])
             m = self.method_of(ot[1], nm, node['line'])
@@ -1887,9 +2136,9 @@ class Compiler:
                                   "the loop still needs the array" % a['name'], node['line'])
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t[0] not in ('array', 'class') and t != ('string',):
-                    raise FzError('free() only works on a string, an array or a skeleton - '
-                                  '%s is not owned by anything' % tname(t), node['line'])
+                if t[0] not in ('array', 'class', 'map') and t != ('string',):
+                    raise FzError('free() only works on a string, an array, a map or a '
+                                  'skeleton - %s is not owned by anything' % tname(t), node['line'])
                 self.emit(free_stmt(c, t))
                 if tmp: self.escape(tmp)
                 return (None, ('void',), None)
@@ -2023,19 +2272,23 @@ class Auditor:
         self.notes.append((kind, line, col or 0, msg, self.curfile))
 
     def run(self):
+        # Top-level statements share ONE scope for the whole file. Resetting it
+        # per statement made every variable look unused to every later statement.
+        self.scopes = [{}]
         for it in self.items:
+            self.curfile = it.get('file', self.fname)
             if it['t'] == 'Function':
-                self.curfile = it.get('file', self.fname)
+                saved = self.scopes
                 self.walk_block(it['body'], params=[p[1] for p in it['params']])
+                self.scopes = saved
             elif it['t'] == 'Skeleton':
-                self.curfile = it.get('file', self.fname)
+                saved = self.scopes
                 for m in it['methods']:
                     self.walk_block(m['body'], params=[p[1] for p in m['params']])
+                self.scopes = saved
             elif it['t'] == 'Stmt':
-                self.curfile = it.get('file', self.fname)
-                self.scopes = [{}]
                 self.walk_stmt(it['node'])
-                self.close_scope(0)
+        self.close_scope(0)
         return self.notes
 
     def close_scope(self, line=0):
@@ -2127,13 +2380,29 @@ class Auditor:
         elif k == 'Free':
             self.walk_expr(n['e'])
 
+    # free functions that hand back memory you have to free
+    OWNS_CALL = {'split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line',
+                 'to_string', 'concat'}
+    # procedures that hand back memory you have to free
+    OWNS_METHOD = {'substr', 'upper', 'lower', 'trim', 'repeat', 'copy',
+                   'replace', 'replace_first', 'strip_prefix', 'strip_suffix',
+                   'capitalize', 'chars', 'lines', 'words', 'split',
+                   'slice', 'unique', 'keys', 'values'}
+    # note: 'reverse' is deliberately absent - it returns a new string but mutates
+    # an array in place, and this pass has no types to tell the two apart
+
     def dropped(self, e):
         """a call that hands back memory, thrown away, is a leak waiting to happen"""
-        if e is None or e.get('t') != 'Call':
+        if e is None:
             return
-        if e['name'] in ('split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line'):
+        k = e.get('t')
+        if k == 'Call' and e['name'] in self.OWNS_CALL:
             self.note('warn', e.get('line', 0), e.get('col', 0),
                       "the result of '%s' is thrown away - it is owned, so free it"
+                      % e['name'])
+        elif k == 'MethodCall' and e['name'] in self.OWNS_METHOD:
+            self.note('warn', e.get('line', 0), e.get('col', 0),
+                      "the result of .%s() is thrown away - it is owned, so free it"
                       % e['name'])
 
     def walk_expr(self, e):
@@ -2163,7 +2432,7 @@ class Auditor:
             self.walk_expr(e['obj'])
             self.walk_expr(e['idx'])
         elif k == 'ArrayLit':
-            for x in e['items']:
+            for x in e['elems']:
                 self.walk_expr(x)
 
 
@@ -2174,7 +2443,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.0.0'
+VERSION = '2.1.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -2420,6 +2689,7 @@ def main():
     r = subprocess.run(['gcc', '-O2', '-std=c11', '-Wall', '-Wextra',
                         '-Wno-unused-parameter', '-Wno-unused-variable',
                         '-Wno-unused-but-set-variable', '-Wno-unused-function',
+                        '-I', os.path.dirname(RUNTIME),
                         '-o', binp, cpath], capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)

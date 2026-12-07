@@ -89,13 +89,55 @@ return one, so it can't silently drift).
 
 ## Types
 
-`int` · `float` · `bool` · `string` · `void` · `T[]` · any `skeleton`.
+`int` · `float` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · any `skeleton`.
 
 Arrays are always growable and may hold any type, including skeletons
 (`Dog[]`). `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
 `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.contains(v)`,
 `arr.index_of(v)`, and `arr.sort()` on `int[]` and `float[]`. Bounds are
 checked at runtime and the program aborts with a file and line.
+
+Also `arr.first()`, `arr.last()`, `arr.slice(a, b)`, `arr.count(v)`,
+`arr.concat(other)`, `arr.copy()`, `arr.fill(v)`, `arr.unique()`,
+`arr.shuffle()`, `arr.binary_search(v)` on a sorted `int[]`, and
+`arr.sum()`/`arr.avg()`/`arr.min()`/`arr.max()` on `int[]` and `float[]`.
+`first`, `last`, `min` and `max` abort on an empty array. `slice`, `concat` and
+`copy` are refused on an array of skeletons — copying the pointers would give
+you two owners of one object.
+
+## Maps
+
+A map is a container, not a language feature with a life of its own. It has a
+`len`, you `free` it, and it becomes C you could have written.
+
+```java
+exists map[string, int] tally;   // no initialiser: an empty map
+tally.set("the", 1);
+tally["cat"] = 3;                // m[k] = v is sugar for set
+print(tally["the"]);             // 1
+print(tally.get("nope"));        // 0     - zero value, not an error
+print(tally.get_or("nope", -1)); // -1
+print(tally.has("cat"));         // true
+print(tally.len);                // 2
+
+forall k in tally.keys() {       // keys() is a fresh string[] you own
+    print(k + " -> " + tally[k]);
+}
+free(tally);
+```
+
+Keys are `int` or `string`. Values are `int`, `bool`, `float` or `string`.
+Procedures: `set`, `get`, `get_or`, `has`, `remove`, `clear`, `keys`, `values`,
+plus the field `len`.
+
+`get` on a missing key gives the zero value — `0`, `false`, `0.0`, `""` — so
+check with `has` when it matters. A string key or value is **copied into the
+map**: the map owns its copy, you still own yours, and you still have to free
+yours. `keys()` and `values()` hand you fresh arrays that you own and free.
+
+Underneath it is open addressing with linear probing and power-of-two capacity,
+growing at a load factor of 0.7. Numeric keys and values live in a `long` inside
+the slot, so there is no boxing on the common path.
 
 ## Floats
 
@@ -128,9 +170,28 @@ print("ready: " + true);   // ready: true
 `==` and `!=` compare contents, not pointers.
 
 `s.len`, `s[i]` (one character, as a string), `s.substr(a, b)`,
-`s.index_of(sub)`, `s.contains(sub)`, `s.starts_with(sub)`, `s.ends_with(sub)`,
-`s.upper()`, `s.lower()`, `s.trim()`, `s.repeat(n)`, `s.to_int()`, and the free
-function `to_string(x)` for int, bool and string.
+`s.index_of(sub)`, `s.last_index_of(sub)`, `s.contains(sub)`, `s.starts_with(sub)`,
+`s.ends_with(sub)`, `s.upper()`, `s.lower()`, `s.trim()`, `s.repeat(n)`,
+`s.to_int()`, and the free function `to_string(x)` for int, bool and string.
+
+More, all as procedures on the string:
+
+| procedure | gives you |
+|---|---|
+| `s.split(sep)` | `string[]` you own |
+| `s.words()` | `string[]`, split on runs of whitespace |
+| `s.lines()` | `string[]`, split on newlines (handles `\r\n`) |
+| `s.chars()` | `string[]`, one character per element |
+| `s.count(sub)` | how many non-overlapping times `sub` appears |
+| `s.replace(a, b)` / `s.replace_first(a, b)` | every / the first occurrence |
+| `s.strip_prefix(p)` / `s.strip_suffix(p)` | the string without `p` if it is there |
+| `s.reverse()` / `s.capitalize()` | a new string |
+| `s.is_empty()`, `s.is_digit()`, `s.is_alpha()`, `s.is_space()` | `bool` |
+
+`split`, `join`, `replace`, `pad_left` and `pad_right` are also free functions;
+the method form is sugar, and `string[].join(sep)` joins. `is_digit`,
+`is_alpha` and `is_space` are true only when the string is non-empty and every
+character passes.
 
 ## Memory
 
@@ -334,16 +395,21 @@ refuses to compile if a variant is missing:
 error[FZ0005]: match on 'C' does not handle: B
 ```
 
-## What's not in v1
+## What's not in v2
 
-No inheritance (composition only). No generics — an array's element type is
-fixed at its declaration. Multidimensional arrays (`int[][]`, `int[][][]`) are
-built from a generic nested container. No `exists(x, type)` runtime
-test: types are static, so asking "is this an int" is a question the compiler
-already answered, and a feature that always returns true is not a feature.
+No inheritance (composition only). No generics — an array's element type and a
+map's key and value types are fixed at the declaration. Multidimensional arrays
+(`int[][]`, `int[][][]`) are built from a generic nested container. No
+`exists(x, type)` runtime test: types are static, so asking "is this an int" is
+a question the compiler already answered, and a feature that always returns
+true is not a feature.
 
-No floats, therefore no `sqrt` returning a fraction. No closures, so no `map` or
-`filter` — `forall` plus an accumulator does the same job and says what it means.
+No closures, so no `map` or `filter` on a collection — `forall` plus an
+accumulator does the same job and says what it means. (`map` the type is a
+container; `map` the verb is not a feature.) A map value cannot be an array or
+another map: nesting containers means a nested free order, and the type tree
+that `free` walks is deliberately flat. If you need that, put the array in a
+skeleton and store the skeleton.
 No inheritance: `trait` gives you the shared vocabulary without the vtable, the
 slicing, or the destructor question. No generic *types* — a trait parameter is
 monomorphised per concrete skeleton, but you cannot write `Box<T>`. No dynamic
@@ -353,10 +419,12 @@ dispatch anywhere: every call in the generated C is a direct call.
 
 ```
 flowerzzz.py          the compiler (lexer → parser → checker → C emitter)
-runtime/fz_runtime.h  the C runtime: strings, arrays, alloc registry, aborts
-examples/             hello, loops, dog, strings
-tests/run_tests.sh    37 tests: 31 behavioural, 6 that must be rejected
+runtime/fz_runtime.h  the C runtime: strings, arrays, maps, alloc registry, aborts
+examples/             hello, loops, dog, strings, maps, tour
+tests/run_tests.sh    41 tests: 26 behavioural (14 with leak checks), 14 rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
+playground/           index.html, one self-contained page with a JS interpreter
+playground/server.py  optional local server for the same page
 fz                    wrapper script, symlinked into ~/.local/bin
 ```

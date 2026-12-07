@@ -1,0 +1,2 @@
+exists map[string, int[]] m;
+free(m);
