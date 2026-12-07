@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.8.0 — horseback: one thread, unless you ask for another
+
+flowerzzz has had no concurrency at all. This adds exactly one word of it, and
+nothing else in the language becomes concurrent.
+
+```java
+work(int n) : void { println("finished " + to_string(n)); }
+
+println("before");
+horseback work(1);
+horseback work(2);
+println("after");        // prints without waiting for either
+```
+
+`horseback` copies the call's arguments into a job and hands it to a pool of
+`nproc` workers; whichever worker is free first takes it. `FZ_THREADS=4` or
+`--threads 4` caps the pool. The pool is created on the first `horseback`, so a
+program that never says the word never starts a thread and never pays for one.
+
+`horseback` is fire-and-forget: there is no handle, and a returned owned value is
+freed by the job. At the end of `main` the runtime drains the queue and joins the
+workers before printing the leak report, so no job is dropped and the leak count
+stays honest.
+
+Arguments are **deep-copied**, never shared. A job cannot see an object the
+caller still owns, and two jobs cannot see the same object, so there is no lock
+to write in user code and no race to express. The cost is one copy per call.
+
+### Two runtime bugs this exposed
+
+Neither could be left alone once a second thread existed:
+
+- `fz_alloc`, `fz_untrack` and `fz_realloc` walked the global allocation list
+  with no lock. Two threads registering an allocation at the same moment
+  corrupted the list, and the leak report at exit either lied or crashed. All
+  three now take a mutex.
+- `print` and `println` wrote to stdout with no lock, so a line from a job could
+  land in the middle of another thread's line. Each call now holds an io lock for
+  the whole write, and `println` flushes under it.
+
+### Rejected on purpose
+
+- `horseback print("x")` — only procedures you wrote may be sent. Wrap the
+  builtin in a one-liner.
+- No `await`, no task handle, no shared mutable state. Isolated calls only; the
+  point is that the safe thing is the only thing.
+
+Verified with ThreadSanitizer on the string, skeleton and `exec` paths, plus a
+200-job allocation stress, all clean.
+
+
 ## 2.7.1 — borrowing, part two: an array element is borrowed as well
 
 2.6.0 taught a getter to hand out a copy and a setter to take its argument

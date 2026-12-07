@@ -1,0 +1,21 @@
+// a horseback argument is copied in, so the caller keeps its own value
+skeleton Pet {
+    whory string name;
+    Pet(string n) { my.name = n; }
+}
+
+show(string s) : void {
+    println("copy: " + s);
+}
+
+meet(Pet p) : void {
+    println("skel: " + p.name);
+}
+
+exists string local = "hello";
+horseback show(local);
+exists Pet amy = new Pet("amy");
+horseback meet(amy);
+println("main kept: " + local);
+free(local);
+free(amy);

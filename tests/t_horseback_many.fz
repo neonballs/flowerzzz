@@ -1,0 +1,8 @@
+// eight jobs, one line each; the pool runs them all before main returns
+tick(int n) : void {
+    println(to_string(n));
+}
+
+forall i in range(0, 8) {
+    horseback tick(i);
+}

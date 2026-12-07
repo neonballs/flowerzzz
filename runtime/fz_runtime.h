@@ -10,6 +10,17 @@
 #include <math.h>
 #include <sys/wait.h>
 #include <ctype.h>
+#include <unistd.h>
+#include <pthread.h>
+
+/* ---------------- locks ----------------
+   Two things in this runtime are global and touched from more than one
+   thread: the allocation registry and stdout. Both get a lock. Without the
+   first, two threads registering an allocation at the same time corrupt the
+   leak list and the report at exit lies or crashes. Without the second, a
+   println from a horseback job lands in the middle of another one's line. */
+static pthread_mutex_t fz_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t fz_io_lock  = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------------- allocation registry ---------------- */
 
@@ -31,32 +42,39 @@ static void *fz_alloc(size_t n, const char *label) {
     if (!a) fz_oom();
     a->ptr = p;
     a->label = label;
+    pthread_mutex_lock(&fz_mem_lock);
     a->next = fz_allocs;
     fz_allocs = a;
     fz_live++;
     fz_total++;
+    pthread_mutex_unlock(&fz_mem_lock);
     return p;
 }
 
 static void fz_untrack(void *p) {
+    pthread_mutex_lock(&fz_mem_lock);
     for (FzAlloc **pp = &fz_allocs; *pp; pp = &(*pp)->next) {
         if ((*pp)->ptr == p) {
             FzAlloc *dead = *pp;
             *pp = dead->next;
             free(dead);
             fz_live--;
+            pthread_mutex_unlock(&fz_mem_lock);
             return;
         }
     }
+    pthread_mutex_unlock(&fz_mem_lock);
 }
 
 static void *fz_realloc(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
     if (!q) fz_oom();
     if (q != p) {
+        pthread_mutex_lock(&fz_mem_lock);
         for (FzAlloc *a = fz_allocs; a; a = a->next) {
             if (a->ptr == p) { a->ptr = q; break; }
         }
+        pthread_mutex_unlock(&fz_mem_lock);
     }
     return q;
 }
@@ -146,11 +164,20 @@ static int fz_str_eq(FzString *a, FzString *b) {
     return a->len == b->len && (a->len == 0 || memcmp(a->data, b->data, (size_t)a->len) == 0);
 }
 
-static void fz_print_int(int v) { printf("%d", v); }
-static void fz_print_bool(int v) { fputs(v ? "true" : "false", stdout); }
+/* print and println each take the io lock for the whole write, so a line
+   produced by a horseback job never lands inside another thread's line. */
+static void fz_print_int(int v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%d", v); pthread_mutex_unlock(&fz_io_lock);
+}
+static void fz_print_bool(int v) {
+    pthread_mutex_lock(&fz_io_lock); fputs(v ? "true" : "false", stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
 static void fz_print_str(FzString *s) {
     if (!s) fz_panic("print() was given a null string", "?", 0);
+    pthread_mutex_lock(&fz_io_lock);
     fwrite(s->data, 1, (size_t)s->len, stdout);
+    pthread_mutex_unlock(&fz_io_lock);
 }
 
 /* ---------------- arrays ---------------- */
@@ -679,13 +706,30 @@ static int fz_read_int(void) {
 
 /* ---------------- float ---------------- */
 
-static void fz_print_float(double v) { printf("%.15g", v); }
+static void fz_print_float(double v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%.15g", v); pthread_mutex_unlock(&fz_io_lock);
+}
 
 /* println() - print() followed by a newline */
-static void fz_println_str(FzString *s)  { fz_print_str(s);  fputc('\n', stdout); }
-static void fz_println_int(int v)        { fz_print_int(v);  fputc('\n', stdout); }
-static void fz_println_bool(int v)       { fz_print_bool(v); fputc('\n', stdout); }
-static void fz_println_float(double v)   { fz_print_float(v);fputc('\n', stdout); }
+static void fz_println_str(FzString *s) {
+    if (!s) fz_panic("println() was given a null string", "?", 0);
+    pthread_mutex_lock(&fz_io_lock);
+    fwrite(s->data, 1, (size_t)s->len, stdout); fputc('\n', stdout);
+    fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
+static void fz_println_int(int v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%d\n", v); fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
+static void fz_println_bool(int v) {
+    pthread_mutex_lock(&fz_io_lock); fputs(v ? "true\n" : "false\n", stdout); fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
+static void fz_println_float(double v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%.15g\n", v); fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
 
 static FzString *fz_str_of_float(double v) {
     char buf[64];
@@ -1487,5 +1531,121 @@ static int fz_intarr_bsearch(FzIntArr *a, int v) {
     }
     return -(lo + 1);
 }
+
+/* ---------------- horseback: a shared work queue ----------------
+   `horseback f(x);` submits f(x) to this queue and carries on. The queue is
+   one FIFO guarded by a mutex; whichever worker reaches it first takes the
+   job, so a job always runs on a thread that is free rather than on a thread
+   picked in advance. The pool is created on the first submit, so a program
+   that never says horseback never starts a second thread and never pays for
+   one. fz_pool_drain() is called at the end of main so no job is silently
+   dropped; after that the workers are joined and the leak report is honest.
+   Arguments are copied into the job before it is queued, so a job never
+   reads a local that main has already left. */
+
+typedef void (*fz_job_fn)(void *);
+typedef struct FzJob { fz_job_fn fn; void *arg; struct FzJob *next; } FzJob;
+
+static FzJob *fz_q_head = NULL;
+static FzJob *fz_q_tail = NULL;
+static pthread_mutex_t fz_q_lock  = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  fz_q_ready = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t  fz_q_idle  = PTHREAD_COND_INITIALIZER;
+static long fz_q_pending = 0;
+static int  fz_q_quit = 0;
+static int  fz_pool_started = 0;
+static int  fz_pool_n = 0;
+#define FZ_MAX_THREADS 256
+static pthread_t fz_pool[FZ_MAX_THREADS];
+
+static int fz_thread_want(void) {
+    const char *e = getenv("FZ_THREADS");
+    if (e && *e) {
+        int v = atoi(e);
+        if (v < 1) v = 1;
+        if (v > FZ_MAX_THREADS) v = FZ_MAX_THREADS;
+        return v;
+    }
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) n = 1;
+    if (n > FZ_MAX_THREADS) n = FZ_MAX_THREADS;
+    return (int)n;
+}
+
+static void *fz_worker(void *ignored) {
+    (void)ignored;
+    for (;;) {
+        pthread_mutex_lock(&fz_q_lock);
+        while (!fz_q_head && !fz_q_quit)
+            pthread_cond_wait(&fz_q_ready, &fz_q_lock);
+        if (!fz_q_head) {              /* quit, and nothing left to do */
+            pthread_mutex_unlock(&fz_q_lock);
+            return NULL;
+        }
+        FzJob *j = fz_q_head;
+        fz_q_head = j->next;
+        if (!fz_q_head) fz_q_tail = NULL;
+        pthread_mutex_unlock(&fz_q_lock);
+        j->fn(j->arg);
+        free(j);
+        pthread_mutex_lock(&fz_q_lock);
+        fz_q_pending--;
+        if (fz_q_pending == 0) pthread_cond_broadcast(&fz_q_idle);
+        pthread_mutex_unlock(&fz_q_lock);
+    }
+}
+
+static void fz_pool_start(void) {
+    if (fz_pool_started) return;
+    fz_pool_started = 1;
+    fz_pool_n = fz_thread_want();
+    for (int i = 0; i < fz_pool_n; i++) {
+        if (pthread_create(&fz_pool[i], NULL, fz_worker, NULL) != 0) {
+            fz_pool_n = i;
+            break;
+        }
+    }
+    if (fz_pool_n == 0) {
+        fprintf(stderr, "flowerzzz: could not start a worker thread\n");
+        exit(70);
+    }
+}
+
+static void fz_pool_submit(fz_job_fn fn, void *arg) {
+    fz_pool_start();
+    FzJob *j = (FzJob *)malloc(sizeof(FzJob));
+    if (!j) fz_oom();
+    j->fn = fn; j->arg = arg; j->next = NULL;
+    pthread_mutex_lock(&fz_q_lock);
+    fz_q_pending++;
+    if (fz_q_tail) fz_q_tail->next = j; else fz_q_head = j;
+    fz_q_tail = j;
+    pthread_cond_signal(&fz_q_ready);
+    pthread_mutex_unlock(&fz_q_lock);
+}
+
+/* wait until every submitted job has finished */
+static void fz_pool_drain(void) {
+    if (!fz_pool_started) return;
+    pthread_mutex_lock(&fz_q_lock);
+    while (fz_q_pending > 0)
+        pthread_cond_wait(&fz_q_idle, &fz_q_lock);
+    pthread_mutex_unlock(&fz_q_lock);
+}
+
+/* drain, then tell the workers to go home and wait for them */
+static void fz_pool_shutdown(void) {
+    if (!fz_pool_started) return;
+    fz_pool_drain();
+    pthread_mutex_lock(&fz_q_lock);
+    fz_q_quit = 1;
+    pthread_cond_broadcast(&fz_q_ready);
+    pthread_mutex_unlock(&fz_q_lock);
+    for (int i = 0; i < fz_pool_n; i++) pthread_join(fz_pool[i], NULL);
+    fz_pool_started = 0;
+    fz_pool_n = 0;
+}
+
+static int fz_pool_threads(void) { return fz_pool_started ? fz_pool_n : 0; }
 
 #endif /* FZ_RUNTIME_H */

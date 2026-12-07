@@ -1,0 +1,8 @@
+// horseback hands a call to the pool and does not wait for it
+work() : void {
+    println("from the worker");
+}
+
+println("before");
+horseback work();
+println("after");

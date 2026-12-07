@@ -107,6 +107,7 @@ See `editor/README.md` for the full key map.
 | loop over a collection | `forall x in ...` |
 | counting loop | `forall i in range(a, b)` → `a … b-1` |
 | run code on the way out | `defer { ... }` |
+| run a call on a worker thread | `horseback f(x);` |
 | precondition / postcondition | `require e;` / `ensure e;` |
 | import a file | `use "path.fz";` |
 | interface | `trait Name { sig; }` |
@@ -448,6 +449,43 @@ Runtime:
 flowerzzz: index 5 out of bounds for length 1
   at a.fz:3
 ```
+
+## Threads: horseback
+
+`horseback` is the one word in the language that asks for a second thread, and
+you have to say it. Everything you do not mark with it runs exactly as it did
+before: on one thread, in order.
+
+```
+work(int n) : void { println("finished " + n); }
+
+println("before");
+horseback work(1);
+horseback work(2);
+println("after");
+```
+
+`after` prints without waiting. The call is copied into a job and handed to a
+pool of `nproc` workers; whichever worker is free first takes it. `FZ_THREADS=4`
+(or `fz --threads 4`) caps the pool. A program that never says `horseback`
+never starts a thread and never pays for one — the pool is created on the first
+job.
+
+**Arguments are copied, never shared.** A `string`, an array, a map or a
+skeleton is deep-copied into the job, so the caller keeps its own value and the
+job owns its own. That is why there is no lock in user code and no race to
+write: two jobs cannot see the same object. The cost is one copy per call.
+
+**Results are discarded.** `horseback` is fire-and-forget; there is no handle to
+wait on. If the procedure returns something owned, the job frees it. If you want
+the value back, do not use `horseback`.
+
+**Nothing is dropped.** At the end of `main` the runtime waits for every job
+still queued, joins the workers, and only then prints the leak report — so a
+`horseback` call is never silently lost and the leak count stays honest.
+
+`horseback` takes a procedure you wrote, not a builtin. `horseback print("x")`
+is rejected; wrap it in a one-line procedure.
 
 ## Cleanup: defer
 

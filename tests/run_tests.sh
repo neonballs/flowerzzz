@@ -52,6 +52,36 @@ checkclean() {
     fail=$((fail+1))
   fi
 }
+# horseback jobs finish in whatever order the pool feels like, so compare the
+# lines as a set rather than as a sequence
+checkset() {
+  local name="$1" expect="$2" got
+  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null | sort)
+  if [ "$got" = "$(printf '%s\n' "$expect" | sort)" ]; then
+    echo "  PASS  $name"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected (any order): $(echo "$expect" | tr '\n' '|')"
+    echo "        got:                  $(echo "$got" | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
+# ...and it must also be leak-free
+checksetclean() {
+  local name="$1" expect="$2" got err
+  err=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1 >/tmp/fz_set_out)
+  got=$(sort /tmp/fz_set_out)
+  if [ "$got" = "$(printf '%s\n' "$expect" | sort)" ] && [ -z "$err" ]; then
+    echo "  PASS  $name (no leaks)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected (any order): $(echo "$expect" | tr '\n' '|')"
+    echo "        got:                  $(echo "$got" | tr '\n' '|')"
+    [ -n "$err" ] && echo "        stderr:   $(echo "$err" | head -3 | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
+
 # runs with stdin piped in
 # runs the program and checks the exit status as well as stdout
 checkexit() {
@@ -190,6 +220,14 @@ checksum upper "upper-cased"
 checksum push "append"
 checksum zfc "use \"zfc.fz\";"
 checkaudit
+
+# ---- horseback: fire a call at the pool and keep going
+checksetclean t_horseback $'before\nafter\nfrom the worker'
+checksetclean t_horseback_args $'copy: hello\nskel: amy\nmain kept: hello'
+checksetclean t_horseback_trait $'box 7\nend'
+checksetclean t_horseback_many $'0\n1\n2\n3\n4\n5\n6\n7'
+checkerr e_horseback_builtin "horseback can only send a procedure you wrote"
+checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
 
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

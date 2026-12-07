@@ -152,7 +152,7 @@ KEYWORDS = {
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
-    'map',
+    'map', 'horseback',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
@@ -508,6 +508,13 @@ class Parser:
                 self.adv(); init = self.parse_expr()
             self.expect(';')
             return {'t': 'Exists', 'type': ty, 'name': nm, 'init': init, 'line': line}
+        if v == 'horseback':
+            self.adv()
+            e = self.parse_expr()
+            self.expect(';')
+            if e['t'] != 'Call':
+                self.err('horseback needs a procedure call, like horseback work(x);')
+            return {'t': 'Horseback', 'call': e, 'line': line}
         if v == 'forall':
             self.adv()
             if self.tok()[0] != 'ID': self.err('expected a loop variable after forall')
@@ -1071,6 +1078,8 @@ class Compiler:
         self.result_slot = None # (type, c-name) of the value being returned
         self.curfile = fname    # file of the item being compiled
         self._copy_ok = {}      # skeleton name -> can be deep-copied
+        self.jobs = []          # horseback trampolines, emitted at file scope
+        self.jobn = 0
 
     # ---- infrastructure
     def emit(self, line):
@@ -1609,7 +1618,7 @@ class Compiler:
                             ' fz_ptrarr_push(n, %s_copy((%s *)a->d[i]));'
                             ' return n; }' % (s['name'], s['name'], s['name']))
         head.append('')
-        return '\n'.join(head + body) + '\n'
+        return '\n'.join(head + self.jobs + body) + '\n'
 
     # ---- skeletons
     def skel_struct(self, s):
@@ -1860,7 +1869,8 @@ class Compiler:
         out = ['static void fz_main_body(void) {']
         out.extend(self.buf)
         out.append('}')
-        out.append('int main(int argc, char **argv) { fz_set_args(argc, argv); fz_main_body(); fz_leak_report(); return 0; }')
+        out.append('int main(int argc, char **argv) { fz_set_args(argc, argv); '
+                   'fz_main_body(); fz_pool_shutdown(); fz_leak_report(); return 0; }')
         return out
 
     def _calls_main(self, node):
@@ -1939,6 +1949,75 @@ class Compiler:
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
             self.flush()
+
+        elif k == 'Horseback':
+            call = node['call']
+            nm = call['name']
+            if nm not in self.fn:
+                raise FzError("horseback can only send a procedure you wrote, and there "
+                              "is no procedure called '%s' - wrap it in one" % nm,
+                              node['line'])
+            f = self.fn[nm]
+            if len(call['args']) != len(f['params']):
+                raise FzError("'%s' takes %d argument(s), you gave %d"
+                              % (nm, len(f['params']), len(call['args'])), node['line'])
+            fields, fills, frees, argv, mapping = [], [], [], [], {}
+            for i, (a, (pt, pn, _)) in enumerate(zip(call['args'], f['params'])):
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                if self.is_trait(pt):
+                    # a trait parameter carries the concrete type across the
+                    # boundary, so that is the type the job stores and frees
+                    self.assignable_ctx(pt, t, node['line'], node.get('col', 0))
+                    mapping[pt[1]] = t[1]
+                    efft = t
+                else:
+                    if not self.assignable_ctx(pt, t, node['line'], node.get('col', 0)):
+                        raise FzError("parameter '%s' of '%s' is %s, not %s"
+                                      % (pn, nm, tname(pt), tname(t)), node['line'])
+                    c = widen(c, t, pt)
+                    efft = pt
+                if is_owned(efft):
+                    if tmp is not None and tmp == c:
+                        self.escape(tmp)        # a fresh temporary is moved, not copied
+                    else:
+                        dup = self.copy_of(c, efft, skel=True)
+                        if dup is None:
+                            raise FzError("horseback cannot copy a %s into a job - "
+                                          "give it a value it can duplicate"
+                                          % tname(efft), node['line'])
+                        c = dup
+                    frees.append('    ' + free_stmt('j->a%d' % i, efft))
+                fields.append('    %s a%d;' % (ctype(efft), i))
+                fills.append((i, c))
+                argv.append('j->a%d' % i)
+            if mapping:
+                f = self.instance_of(f, mapping, node['line'])
+            self.jobn += 1
+            jn = 'fz_job%d' % self.jobn
+            callc = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(argv))
+            jb = ['typedef struct { %s } %s;' % (' '.join(fields) or 'char empty;', jn),
+                  'static void %s_run(void *p) {' % jn,
+                  '    %s *j = (%s *)p;' % (jn, jn)]
+            rt = f['ret']
+            if rt == ('void',):
+                jb.append('    %s;' % callc)
+            elif is_owned(rt):
+                jb.append('    %s r = %s;' % (ctype(rt), callc))
+            else:
+                jb.append('    (void)%s;' % callc)
+            jb.extend(frees)
+            if rt != ('void',) and is_owned(rt):
+                jb.append('    ' + free_stmt('r', rt))
+            jb.append('    fz_untrack(j); free(j);')
+            jb.append('}')
+            self.jobs.extend(jb)
+            tv = self.newtmp('job')
+            self.emit('%s *%s = (%s *)fz_alloc(sizeof(%s), "horseback job");'
+                      % (jn, tv, jn, jn))
+            for i, c in fills:
+                self.emit('%s->a%d = %s;' % (tv, i, c))
+            self.emit('fz_pool_submit(%s_run, %s);' % (jn, tv))
 
         elif k == 'Assign':
             c, ct, tmp = self.expr(node['value'], env)
@@ -3100,13 +3179,14 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.7.1'
+VERSION = '2.8.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
 usage: fz FILE [options]
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
+      --threads N     cap the horseback worker pool (default: one per core)
       --emit-c        compile to C only; print the C path, do not invoke gcc
       --check         compile to C and type-check, but do not invoke gcc
       --run           build and immediately run the program
@@ -3290,6 +3370,8 @@ def main():
     ap.add_argument('--ast', action='store_true')
     ap.add_argument('--audit', action='store_true', help='report unused locals and dead code')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
+    ap.add_argument('--threads', type=int, default=0,
+                    help='cap the horseback worker pool (default: one per core)')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
                     help='gcc optimisation level (default: 2)')
     ap.add_argument('-h', '--help', action='store_true')
@@ -3302,6 +3384,8 @@ def main():
         _raw = _raw[:_k]
     a, _extras = ap.parse_known_args(_raw)
     progargs = _extras + _progargs
+    if a.threads:
+        os.environ['FZ_THREADS'] = str(a.threads)
 
     try:
         src = open(a.file).read()

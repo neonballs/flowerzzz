@@ -786,6 +786,39 @@ Inside
 .IR ensure ,
 .B result
 names the value being returned.
+.SH HORSEBACK: THREADS ON REQUEST
+.TP
+.BI "horseback " proc "( " args " );"
+Submits a call to a pool of worker threads and carries on without waiting.
+Nothing else in the language is concurrent: a procedure that is not reached
+through
+.B horseback
+runs on the calling thread, in order, exactly as before.
+.PP
+The pool is created on the first
+.B horseback
+and holds
+.IR nproc " workers; set " FZ_THREADS " or pass " --threads " to change it. A
+program that never says
+.B horseback
+never starts a second thread.
+.PP
+Arguments are deep-copied into the job, so a job never reads a value the caller
+still owns, and two jobs never see the same object. That removes the need for
+locks in user code and removes the possibility of a data race; it costs one copy
+per call.
+.PP
+There is no handle to wait on.
+.B horseback
+is fire-and-forget, and a returned owned value is freed by the job. At the end
+of
+.B main
+the runtime drains the queue and joins the workers before printing the leak
+report, so no job is silently dropped.
+.PP
+Only procedures you wrote may be sent. Builtins such as
+.B print
+are rejected; wrap them.
 .SH MODULES
 .TP
 .BI "use "" file "";"

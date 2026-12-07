@@ -1,0 +1,22 @@
+trait Named {
+    label() : string;
+}
+
+skeleton Box {
+    hermetic int n;
+    Box(int v) { my.n = v; }
+    label() : string { return "box" + to_string(my.n); }
+    fire() : void {
+        horseback report(my.n);
+    }
+}
+
+report(int n) : void { println("box " + to_string(n)); }
+
+describe(Named s) : string { return s.label(); }
+
+exists Box b = new Box(7);
+b.fire();
+horseback describe(b);
+println("end");
+free(b);
