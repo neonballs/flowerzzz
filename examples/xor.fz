@@ -1,0 +1,59 @@
+// examples/xor.fz - teach a 2-4-1 network XOR, by hand, in flowerzzz.
+//
+//   fz examples/xor.fz --run
+//
+// XOR is the classic because a single neuron CANNOT solve it: the two
+// classes are not linearly separable. It needs a hidden layer. When this
+// program's four outputs land near 0 1 1 0, the hidden layer is doing work.
+//
+// Unlike nn_train_xor() in the library, this keeps the weights so it can
+// print what the network actually predicts.
+
+use "../lib/nnx.fz";
+
+const_epochs() : int { return 20000; }
+const_h() : int { return 4; }
+const_lr() : float { return 4.0; }
+
+run() : void {
+    seed(7);
+
+    exists int h = const_h();
+    exists int n_in = 2;
+    exists float lr = const_lr();
+
+    // the training set
+    exists float[] x00 = [0.0, 0.0];
+    exists float[] x01 = [0.0, 1.0];
+    exists float[] x10 = [1.0, 0.0];
+    exists float[] x11 = [1.0, 1.0];
+    exists float[] t   = [0.0, 1.0, 1.0, 0.0];
+
+    // weights: W1 is h x 2 row-major, W2 is h outputs into one neuron
+    exists float[] W1 = nn_random(h * n_in, 1.0);
+    exists float[] b1 = nn_zeros(h);
+    exists float[] W2 = nn_random(h, 1.0);
+    exists float b2 = 0.0;
+
+    exists int e = 0;
+    while (e < const_epochs()) {
+        exists float s = 0.0;
+        s = s + nn_train_step(x00, t[0], W1, b1, W2, b2, h, lr);
+        s = s + nn_train_step(x01, t[1], W1, b1, W2, b2, h, lr);
+        s = s + nn_train_step(x10, t[2], W1, b1, W2, b2, h, lr);
+        s = s + nn_train_step(x11, t[3], W1, b1, W2, b2, h, lr);
+
+        if (e % 5000 == 0) {
+            println("epoch " + to_string(e) + "  loss " + to_string(s / 4.0));
+        }
+        e = e + 1;
+    }
+
+    println("");
+    println("target   : 0  1  1  0");
+    println("predicted: " + nn_xor_table(W1, b1, W2, b2, h));
+
+    free(x00); free(x01); free(x10); free(x11); free(t);
+    free(W1); free(b1); free(W2);
+}
+run();

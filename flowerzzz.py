@@ -2253,7 +2253,9 @@ class Compiler:
                 fn = 'fz_div' if op == '/' else 'fz_mod'
                 self.emit('%s = %s(%s, %s, "%s", %d);'
                           % (lv, fn, lv, c, self.srcname(), node['line']))
-            if tmp: self.escape(tmp)
+            # NOT escape(tmp): a compound assignment only READS the value
+            # (fz_concat_ss copies the bytes), so the temporary is still ours
+            # to free. Leaving it in self.temps lets flush() release it.
             self.flush()
 
         elif k == 'ExprStmt':
@@ -3292,7 +3294,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.3'
+VERSION = '2.9.4'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

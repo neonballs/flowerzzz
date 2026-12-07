@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.9.4 — nnx, and a leak in `+=`
+
+`lib/nnx.fz` — a tiny neural network. Neurons, a flat row-major layer, a
+2-layer forward pass, hand-written backprop, and `nn_train_xor()` which learns
+XOR to ~5e-06 mean loss. No tensor type and no autodiff: every gradient is
+spelled out, which is the whole point of the file. `examples/xor.fz` keeps the
+weights and prints the trained predictions.
+
+```java
+use "../lib/nnx.fz";
+seed(7);
+exists float loss = nn_train_xor(20000, 4, 4.0);   // ~5e-06
+```
+
+Compiler fix found while writing it: `s += to_string(x)` leaked the temporary
+on the right-hand side. The compound-assignment emitter called `escape(tmp)`,
+which told the statement flush "the container keeps this pointer" — but a
+compound assignment only *reads* the value, `fz_concat_ss` copies the bytes.
+The temp is now flushed like any other, so string building in a loop is clean:
+
+```java
+exists string s = "";
+s += to_string(1.5);    // used to leak one string per iteration
+```
+
+Also fixed: `man/fz.1` and `man/fzlib.7` still said 2.2.3 in the `.TH` line.
+
+New test `tests/t_nnx.fz`; suite at 77 passing, leak-clean.
+
 ## 2.9.3 — free() now forgets the pointer
 
 Assigning to an owned variable releases whatever it was holding. So this

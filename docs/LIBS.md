@@ -479,6 +479,50 @@ Do not free them separately.
 
 ---
 
+## nnx — neurons and backprop
+
+A tiny neural network. No tensor type, no autodiff: every matrix is a flat
+`float[]` and every gradient is written out by hand. That is the point.
+
+| function | result |
+|---|---|
+| `sigmoid(z)` / `dsigmoid(a)` | `1/(1+e^-z)`, and `a*(1-a)` from the output |
+| `nn_zeros(n)` / `nn_random(n, scale)` | a fresh owned `float[]` |
+| `nn_dot(x, w)` | raw weighted sum, no bias |
+| `neuron(x, w, b)` | one unit: `sigmoid(dot(x,w) + b)` |
+| `nn_layer(x, W, b, n_out)` | `n_out` neurons over one input; `W` row-major |
+| `nn_forward2(x, W1, b1, W2, b2, h)` | `n_in -> h -> 1` forward pass |
+| `nn_train_step(...)` | one SGD step, mutates the weights, returns the loss |
+| `nn_train_xor(epochs, h, lr)` | trains 2->h->1 on XOR, returns the final loss |
+| `nn_xor_table(...)` | the four XOR predictions as a string |
+
+`W` is row-major: neuron `j` owns `W[j*n_in .. j*n_in+n_in-1]`. Everything
+returned is owned — `free()` it.
+
+```java
+use "../lib/nnx.fz";
+
+seed(7);                                   // reproducible weights
+exists float loss = nn_train_xor(20000, 4, 4.0);
+println("converged: " + to_string(loss < 0.001));
+```
+
+Use `h >= 3`. With `h == 2` some seeds settle into the symmetric local minimum
+where both hidden units stay identical and the loss sticks at 0.0625 — a real
+property of the problem, not a bug in the library.
+
+`examples/xor.fz` keeps the weights and prints the trained predictions:
+
+```
+target   : 0  1  1  0
+predicted: 0.0017  0.9969  0.9962  0.0052
+```
+
+A single neuron cannot produce that pattern — XOR is not linearly separable.
+The hidden layer is doing the work.
+
+---
+
 ## The proof trio
 
 Not utilities — this is the checker, and `examples/proof.fz` is how it is used.

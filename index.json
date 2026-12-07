@@ -1,5 +1,5 @@
 {
- "version": "2.9.3",
+ "version": "2.9.4",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2587,6 +2587,116 @@
   },
   {
    "kind": "procedure",
+   "name": "dsigmoid",
+   "owner": "nnx",
+   "sig": "float dsigmoid(float a)",
+   "meaning": "If a = sigmoid(z) then sigma'(z) = a * (1 - a). You never need z again.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "neuron",
+   "owner": "nnx",
+   "sig": "float neuron(float[] x, float[] w, float b)",
+   "meaning": "A single neuron: weighted sum plus bias, squashed.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_dot",
+   "owner": "nnx",
+   "sig": "float nn_dot(float[] x, float[] w)",
+   "meaning": "z = sum(x_i * w_i). No bias, no activation - the raw weighted sum.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_forward2",
+   "owner": "nnx",
+   "sig": "float nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h)",
+   "meaning": "Forward pass. Returns the single output activation.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_layer",
+   "owner": "nnx",
+   "sig": "float[] nn_layer(float[] x, float[] W, float[] b, int n_out)",
+   "meaning": "W is flat and row-major: neuron j owns W[j*n_in .. j*n_in+n_in-1].",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_random",
+   "owner": "nnx",
+   "sig": "float[] nn_random(int n, float scale)",
+   "meaning": "fraction comes from a large integer range.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_train_xor",
+   "owner": "nnx",
+   "sig": "float nn_train_xor(int epochs, int h, float lr)",
+   "meaning": "you want to keep them.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_xor_table",
+   "owner": "nnx",
+   "sig": "string nn_xor_table(float[] W1, float[] b1, float[] W2, float b2, int h)",
+   "meaning": "Useful for a one-line check that the network actually learned.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "nn_zeros",
+   "owner": "nnx",
+   "sig": "float[] nn_zeros(int n)",
+   "meaning": "which is how every array in this language starts life.",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "sigmoid",
+   "owner": "nnx",
+   "sig": "float sigmoid(float z)",
+   "meaning": "1 / (1 + e^-z). There is no exp() in the stdlib, so e^-z is pow(2.718..., -z).",
+   "section": "nnx",
+   "file": "lib/nnx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "basename",
    "owner": "pathx",
    "sig": "string basename(string p)",
@@ -4309,6 +4419,21 @@
     "divisors",
     "is_perfect",
     "join_ints"
+   ]
+  },
+  "nnx": {
+   "desc": "library: use \"nnx.fz\";",
+   "members": [
+    "sigmoid",
+    "dsigmoid",
+    "nn_zeros",
+    "nn_random",
+    "nn_dot",
+    "neuron",
+    "nn_layer",
+    "nn_forward2",
+    "nn_train_xor",
+    "nn_xor_table"
    ]
   },
   "pathx": {
