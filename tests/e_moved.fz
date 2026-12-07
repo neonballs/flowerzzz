@@ -1,0 +1,7 @@
+skeleton Item { whory int q; Item(int k) { my.q = k; } }
+main() : void {
+    exists Item a = new Item(1);
+    exists Item[] inv = [a];
+    free(inv);
+    free(a);
+}

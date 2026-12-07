@@ -1,0 +1,17 @@
+skeleton Item { whory int q; Item(int k) { my.q = k; } }
+main() : void {
+    exists string a = "x" + "y";
+    exists string b = a;
+    println(a);
+    println(b);
+    free(a);
+    free(b);
+
+    exists int[] xs = [1, 2];
+    exists int[] ys = xs;
+    ys.push(3);
+    println(xs.len);
+    println(ys.len);
+    free(xs);
+    free(ys);
+}

@@ -453,6 +453,30 @@ exactly one constructor per skeleton, and it is optional.
 is the receiver. It is spelled like a variable and behaves like one; there is no
 .B this
 and no arrow.
+.PP
+A string, array or map field is empty but usable from the moment
+.B new
+returns, so a constructor does not have to touch it:
+.PP
+.RS 4
+.EX
+skeleton Bag {
+    whory map[string, int] counts;
+    whory int[] xs;
+    Bag() { }
+}
+exists Bag b = new Bag();
+b.counts.set("n", 1);      // the map is already there
+b.xs.push(4);
+free(b);                   // frees the array and the map too
+.EE
+.RE
+.PP
+.B free
+on a skeleton frees its string, array and map fields and any skeletons they
+hold. A value handed to an array, a map or a field is copied when a copy is
+cheap (strings, arrays) and moved otherwise (skeletons); freeing a variable
+after it was moved is a compile error rather than a double free.
 .SS Procedures
 .PP
 .RS 4

@@ -200,7 +200,9 @@ This is the point of the language. There is no garbage collector and no
 destructor that runs behind your back.
 
 * `free(x)` frees a skeleton **and everything it owns** — its string fields, its
-  array fields, nested skeletons. One call.
+  array fields, its map fields, nested skeletons. One call.
+* A skeleton's string, array and map fields start out **empty and usable**, so
+  `my.counts.set(...)` works in a constructor that never touches the map.
 * A string you get from `+`, a fresh array, and a fresh `new` are **owned by
   you**. So is anything a procedure hands back.
 * Every allocation is registered. At exit the runtime prints anything still
@@ -216,6 +218,26 @@ flowerzzz: 4 leaked allocation(s) - you forgot free():
 
 No leak report means you're clean. That's the whole memory model: you can
 always see the truth.
+
+**One value, one owner.** Handing an owned value to something else transfers or
+copies it, so you never free it twice:
+
+```java
+exists string s = "a" + "b";
+exists string[] xs = [s];   // the array takes a copy
+free(xs);
+free(s);                    // fine - s still owns its own string
+
+exists Item it = new Item(1);
+exists Item[] bag = [it];   // a skeleton has no cheap copy, so it moves
+free(bag);
+free(it);                   // error[FZ0003]: 'it' was handed to an array ...
+```
+
+Strings and arrays are copied in, because copying them is cheap. A skeleton is
+moved instead, and the compiler refuses the second `free` rather than letting it
+crash at run time. Same rule for `push`, `insert`, `set`, a field, and a plain
+`exists b = a;`.
 
 ## Standard library
 

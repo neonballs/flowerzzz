@@ -111,6 +111,8 @@ checkerr e_traitconf "cannot be used as Speaker"
 checkerr e_nonexh   "does not handle: B"
 checkerr e_usemiss  "use cannot find"
 checkclean t_maps $'3\n36\n41\n0\ntrue\n-1\ntrue\n2\n37\n2\nbob\nada\ntwo\nmany\n2\ntrue\ntrue\n36.6\n2\n200\n289\n39601\n200\n0\n0\nHello, World\n12\nHELLO, WORLD\nhello, world\ndlroW ,olleH\nHello, world\ntrue\n9\n12\n3\ntrue\ntrue\nfalse\nHello, there\nbaa\nbody\nbody\nababab\n43\ntrue\ntrue\ntrue\nfalse\nHello\nH\n3\nb\n3\nthree\n3\nbb\n3\na-b-c\n5\n5\n3\n2\ntrue\n2\n3\n3\n1\n6\n5\n10\n4\n2\n1\n9\n4\ntrue\n0\n0\n4\n10\n2\n2\naa\n1.5\n4\n2\ntrue\n6\n3\n1\n3\n4'
+checkerr e_moved   "no longer owns its value"
+checkerr e_moved2  "no longer owns its value"
 checkerr e_mapkey    "a map key must be int or string"
 checkerr e_mapval    "a map value cannot be"
 checkerr e_sliceskels "skeleton element would come back shared"
@@ -121,6 +123,8 @@ checkex proof $'1. P -> P\n   valid derivation, 5 steps\n   proved: (100 in 101 
 # the utility libraries
 check t_libs $'gcd(48,18)=6 lcm(4,6)=12\nprime(97)=true prime(91)=false\nprimes<20=2,3,5,7,11,13,17,19\nbinom(10,3)=120 modpow(2,100,1000)=376\n255 base16=ff\n1994 roman=MCMXCIV\nThe Quick Brown Fox\nhello_world_now\nhelloWorldNow\nhello-world-2026\nlevenshtein(kitten,sitting)=3\nabc...\n1,234,567\n$1,234,567.89\n3.142\n1.5 KB\n22nd\n1h 2m 5s\nemail=truefalse\nipv4=truefalse\nuuid=true\nluhn=truefalse\nurl=truefalse\nsorted=1,3,5,9\ntake2=5,3\nrot1=3,9,1,5\nmean=4.50\nstddev=3.416\nleap2024=true leap1900=false\nroundtrip=2026-12-07\nweekday=Monday\nplus30=2027-01-06\n/a/c/d\n/usr/bin\nc\naGVsbG8gd29ybGQ=\nhello world\nrand=89,30\ncsv rows=2 cell=x,y\na,b\n1,"x,y"\n+---+---+\n| k | v |\n+---+---+\n| a | 1 |\n+---+---+\njson ok=true\nname=alpha\nn=42\ntags=2\nemit={"name":"alpha","n":42,"tags":["a","b"]}\ndone'
 check t_output  $'load.. done\nx=42\nabc\n3.5\ntrue'
+checkclean t_fields  $'2\n2\nstuff'
+checkclean t_alias   $'xy\nxy\n2\n3'
 
 echo
 # program arguments: anything after -- reaches args() inside main()

@@ -691,6 +691,30 @@ def elem_free_fn(t):
             'bool': 'fz_boolarr_freeelem', 'float': 'fz_floatarr_freeelem'}[inner[0]]
 
 
+def arr_new_expr(t):
+    """C expression that makes a fresh empty array of type t (no declaration)."""
+    if arr_kind(t) == 'arr':
+        return 'fz_arrarr_new(5, %s, "%s")' % (elem_free_fn(t), tname(t))
+    return 'fz_%sarr_new()' % arr_kind(t)
+
+
+def field_zero(fname, t):
+    """C statement that gives a fresh skeleton field a usable empty value.
+
+    new() calloc's the struct, so a pointer field starts as NULL and the first
+    push/set on it would dereference NULL. Strings, arrays and maps all get a
+    real empty value here. A skeleton field is left NULL - you cannot build one
+    without arguments - and every freer is null-safe.
+    """
+    if t == ('string',):
+        return 'my->f_%s = fz_str_new("", 0);' % fname
+    if t[0] == 'map':
+        return 'my->f_%s = fz_map_new(%s, %s);' % (fname, map_kkind(t), map_vkind(t))
+    if t[0] == 'array':
+        return 'my->f_%s = %s;' % (fname, arr_new_expr(t))
+    return None
+
+
 def arr_new(t, tv):
     """C statement that makes a fresh empty array of type t into tv."""
     if arr_kind(t) == 'arr':
@@ -867,6 +891,7 @@ class Compiler:
         self.queue = []         # generic instantiations waiting to be emitted
         self.lits, self.litmap = [], {}
         self.buf, self.temps, self.tmpn = [], [], 0
+        self.moved = {}          # var name -> line it was handed to a container
         self.params = set()
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
         self.iter_names = []
@@ -924,6 +949,46 @@ class Compiler:
             if kind:
                 return 'fz_%sarr_copy(%s)' % (kind, c)
         return None
+
+    def elem_into(self, node, et, where, ln, env):
+        """hand one value to a container: copy it if we can, otherwise move it.
+
+        An array keeps the pointer it is handed, so a string[] would end up
+        owning the very string you still have a variable for - freeing both then
+        crashes. Copying keeps both alive. A skeleton has no cheap copy, so the
+        value is moved instead and a later free() of the variable is a compile
+        error rather than a double free at run time.
+        """
+        c, ct, tmp = self.expr(node, env)
+        self.need(c, node)
+        if not assignable(et, ct):
+            raise FzError('%s needs a %s here, not a %s' % (where, tname(et), tname(ct)), ln)
+        c = widen(c, ct, et)
+        borrowed = self.is_var(node)
+        dup = self.copy_of(c, et) if (is_owned(et) and borrowed) else None
+        if dup is not None:
+            return dup              # the temp, if any, is freed at end of statement
+        if tmp:
+            self.escape(tmp)        # the container keeps the pointer
+        if borrowed:
+            self.mark_moved(node, ln, 'an array')
+        return c
+
+    @staticmethod
+    def is_var(e):
+        return isinstance(e, dict) and e.get('t') == 'Var'
+
+    def mark_moved(self, e, line, into='something else'):
+        """remember that a local no longer owns its value (handed to a container)"""
+        if isinstance(e, dict) and e.get('t') == 'Var':
+            self.moved.setdefault(e['name'], (line, into))
+
+    def moved_check(self, e, line, what='free'):
+        if isinstance(e, dict) and e.get('t') == 'Var' and e['name'] in self.moved:
+            ln, into = self.moved[e['name']]
+            raise FzError(
+                "'%s' was handed to %s on line %d, so it no longer owns its value - "
+                "do not %s it (the container frees it now)" % (e['name'], into, ln, what), line)
 
     def hold(self, code, t):
         """put a freshly allocated value in a temp the statement will free"""
@@ -1293,6 +1358,7 @@ class Compiler:
 
         # constructor
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, (n, s), 0
+        self.moved = {}
         env = Env(cls=n)
         env.vars['my'] = (('class', n), 'my')
         for t, nm, _ in self.ctor_params(s):
@@ -1310,6 +1376,10 @@ class Compiler:
                 if tmp: self.escape(tmp)
             elif f['type'] in (('int',), ('bool',)):
                 self.emit('my->f_%s = 0;' % f['name'])
+            else:
+                z = field_zero(f['name'], f['type'])
+                if z is not None:
+                    self.emit(z)
         if s['ctor']:
             self.block(s['ctor']['body'], env)
         self.flush()
@@ -1322,6 +1392,7 @@ class Compiler:
         # methods
         for m in s['methods']:
             self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
+            self.moved = {}
             self.params = {nm for _, nm, _ in m['params']}
             env = Env(cls=n)
             env.vars['my'] = (('class', n), 'my')
@@ -1344,7 +1415,7 @@ class Compiler:
         out.append('    if (!my) return;')
         for f in s['fields']:
             t = f['type']
-            if t == ('string',) or t[0] in ('array', 'class'):
+            if t == ('string',) or t[0] in ('array', 'class', 'map'):
                 out.append('    ' + free_stmt('my->f_' + f['name'], t))
         out.append('    fz_untrack(my);')
         out.append('    free(my);')
@@ -1359,6 +1430,7 @@ class Compiler:
 
     def fn_body(self, f):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
+        self.moved = {}
         self.params = {nm for _, nm, _ in f['params']}
         self.ensures = []
         self.curfile = f.get('file', self.fname)
@@ -1380,6 +1452,7 @@ class Compiler:
 
     def main_body(self):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, None, 0
+        self.moved = {}
         env = Env()
         self.scopes = [[]]
         for st in self.main:
@@ -1466,7 +1539,14 @@ class Compiler:
                 if not assignable(t, ct):
                     raise FzError("'%s' exists as %s, but you gave it %s"
                                   % (node['name'], tname(t), tname(ct)), node['line'])
-                self.emit('%s v_%s = %s;' % (ctype(t), node['name'], widen(c, ct, t)))
+                c = widen(c, ct, t)
+                if is_owned(t) and self.is_var(node['init']):
+                    dup = self.copy_of(c, t)
+                    if dup is not None:
+                        c = dup                 # a borrowed value is copied
+                    else:
+                        self.mark_moved(node['init'], node['line'], 'another variable')
+                self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
             self.flush()
@@ -1491,6 +1571,8 @@ class Compiler:
                         dup = self.copy_of(widen(c, ct, tt), tt)
                         if dup is not None:
                             c = dup           # a borrowed value is copied
+                        elif self.is_var(node['value']):
+                            self.mark_moved(node['value'], node['line'])
                     self.emit(free_stmt(cn, tt))
                 self.emit('%s = %s;' % (cn, widen(c, ct, tt)))
             elif tgt['t'] == 'Field':
@@ -1512,6 +1594,8 @@ class Compiler:
                         dup = self.copy_of(c, fs['type'])
                         if dup is not None:
                             c = dup           # a borrowed value is copied
+                        elif self.is_var(node['value']):
+                            self.mark_moved(node['value'], node['line'], 'a field')
                     self.emit(free_stmt('%s->f_%s' % (o, tgt['name']), fs['type']))
                 self.emit('%s->f_%s = %s;' % (o, tgt['name'], c))
             elif tgt['t'] == 'Index':
@@ -1988,11 +2072,20 @@ class Compiler:
                 if t != elem:
                     raise FzError('this array is %s but element %d is %s'
                                   % (tname(elem), i, tname(t)), node['line'])
+                # the array keeps the pointer it is given, so a value that already
+                # has an owner must be copied in (or moved, if it cannot be copied)
+                borrowed = self.is_var(el)
+                dup = self.copy_of(c, elem) if (is_owned(elem) and borrowed) else None
+                if dup is not None:
+                    c = dup
+                elif is_owned(elem) and borrowed:
+                    if tmp: self.escape(tmp)
+                    self.mark_moved(el, node['line'], 'an array')
                 if arr_kind(at) == 'arr':
                     self.emit('fz_arrarr_push(%s, (void *)%s);' % (tv, c))
                 else:
                     self.emit('fz_%sarr_push(%s, %s);' % (arr_kind(at), tv, c))
-                if tmp: self.escape(tmp)
+                if tmp and dup is None: self.escape(tmp)
             self.add_temp(tv, at)
             return (tv, at, tv)
 
@@ -2052,14 +2145,14 @@ class Compiler:
                 if nm == 'push':
                     if len(args) != 1:
                         raise FzError('push takes exactly one value', ln)
-                    c = want(0, et, tname(et), own=is_owned(et))
+                    c = self.elem_into(args[0], et, 'push', ln, env)
                     self.emit('fz_%sarr_push(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)
                 if nm == 'insert':
                     if len(args) != 2:
                         raise FzError('insert takes an index and a value', ln)
                     ic = want(0, ('int',), 'int index')
-                    c = want(1, et, tname(et), own=is_owned(et))
+                    c = self.elem_into(args[1], et, 'insert', ln, env)
                     self.emit('fz_%sarr_insert(%s, %s, %s, "%s", %d);' % (kind, o, ic, c, fsrc, ln))
                     return (None, ('void',), None)
                 if nm == 'pop':
@@ -2234,6 +2327,7 @@ class Compiler:
                 if a['t'] == 'Var' and a['name'] in self.iter_names:
                     raise FzError("cannot free '%s' while forall is walking it - "
                                   "the loop still needs the array" % a['name'], node['line'])
+                self.moved_check(a, node['line'], 'free')
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
                 if t[0] not in ('array', 'class', 'map') and t != ('string',):
@@ -2555,7 +2649,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.4.0'
+VERSION = '2.4.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
