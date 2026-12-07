@@ -1390,9 +1390,7 @@ class Compiler:
         jb.append('    pthread_mutex_unlock(&t->m);')
         jb.append('}')
         jb.append('static %s %s_wait(%s *t) {' % (ctype(rt), jn, jn))
-        jb.append('    pthread_mutex_lock(&t->m);')
-        jb.append('    while (!t->done) pthread_cond_wait(&t->c, &t->m);')
-        jb.append('    pthread_mutex_unlock(&t->m);')
+        jb.append('    fz_pool_wait_done(&t->m, &t->c, &t->done);')
         if rt == ('void',):
             jb.append('    %s_drop(t);' % jn)
         else:
@@ -3287,7 +3285,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.0'
+VERSION = '2.9.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

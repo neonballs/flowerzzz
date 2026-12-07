@@ -1630,26 +1630,81 @@ static int fz_thread_want(void) {
     return (int)n;
 }
 
-static void *fz_worker(void *ignored) {
-    (void)ignored;
-    for (;;) {
-        pthread_mutex_lock(&fz_q_lock);
-        while (!fz_q_head && !fz_q_quit)
-            pthread_cond_wait(&fz_q_ready, &fz_q_lock);
-        if (!fz_q_head) {              /* quit, and nothing left to do */
-            pthread_mutex_unlock(&fz_q_lock);
-            return NULL;
-        }
+/* take one job off the queue, or return 0 if there is none. The caller runs it
+   and then calls fz_job_done(). Split out of the worker loop so that a thread
+   blocked inside wait() can borrow work instead of sleeping on it. */
+static int fz_pool_take(FzJob **out) {
+    int got = 0;
+    pthread_mutex_lock(&fz_q_lock);
+    if (fz_q_head) {
         FzJob *j = fz_q_head;
         fz_q_head = j->next;
         if (!fz_q_head) fz_q_tail = NULL;
-        pthread_mutex_unlock(&fz_q_lock);
-        j->fn(j->arg);
-        free(j);
+        *out = j;
+        got = 1;
+    }
+    pthread_mutex_unlock(&fz_q_lock);
+    return got;
+}
+
+static void fz_job_done(void) {
+    pthread_mutex_lock(&fz_q_lock);
+    fz_q_pending--;
+    if (fz_q_pending == 0) pthread_cond_broadcast(&fz_q_idle);
+    pthread_mutex_unlock(&fz_q_lock);
+}
+
+static void fz_job_run(FzJob *j) {
+    j->fn(j->arg);
+    free(j);
+    fz_job_done();
+}
+
+/* Run somebody else's queued job if there is one. Returns 1 if it did work.
+   A thread waiting on a task calls this in its idle time, which is what stops
+   a nested `horseback` + `wait` from deadlocking on a small pool: the job it is
+   waiting for is usually sitting in the queue behind it. */
+static int fz_pool_help(void) {
+    FzJob *j = NULL;
+    if (!fz_pool_started) return 0;
+    if (!fz_pool_take(&j)) return 0;
+    fz_job_run(j);
+    return 1;
+}
+
+static void *fz_worker(void *ignored) {
+    (void)ignored;
+    for (;;) {
+        FzJob *j = NULL;
         pthread_mutex_lock(&fz_q_lock);
-        fz_q_pending--;
-        if (fz_q_pending == 0) pthread_cond_broadcast(&fz_q_idle);
+        while (!fz_q_head && !fz_q_quit)
+            pthread_cond_wait(&fz_q_ready, &fz_q_lock);
+        int quit = (!fz_q_head && fz_q_quit);
         pthread_mutex_unlock(&fz_q_lock);
+        if (quit) return NULL;         /* quit, and nothing left to do */
+        if (fz_pool_take(&j)) fz_job_run(j);
+    }
+}
+
+/* Block until *done. While blocked, run queued jobs rather than sleep on them,
+   so a job that itself waits for a job still makes progress even when the pool
+   has a single thread. The short timed wait is the safety net for the case
+   where every other thread is also blocked in here: work that arrives after we
+   settle is picked up within a millisecond. */
+static void fz_pool_wait_done(pthread_mutex_t *m, pthread_cond_t *c, int *done) {
+    struct timespec ts;
+    for (;;) {
+        pthread_mutex_lock(m);
+        if (*done) { pthread_mutex_unlock(m); return; }
+        pthread_mutex_unlock(m);
+        if (fz_pool_help()) continue;
+        pthread_mutex_lock(m);
+        if (*done) { pthread_mutex_unlock(m); return; }
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 1000000;         /* 1 ms */
+        if (ts.tv_nsec >= 1000000000) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(c, m, &ts);
+        pthread_mutex_unlock(m);
     }
 }
 
