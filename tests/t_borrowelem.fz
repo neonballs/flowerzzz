@@ -1,0 +1,59 @@
+// an array element and a field belong to their container. Reading one only
+// borrows it: handing the read to a new owner must copy it, or both owners
+// free the same memory. Before 2.7.1 `exists Item x = xs[0]` aliased, and
+// freeing both was a double free; `return my.xs[i]` crashed the same way.
+skeleton Item {
+    whory string name;
+    Item(string name) { my.name = name; }
+    to_string() : string { return my.name; }
+}
+
+skeleton Shelf {
+    hermetic Item[] slots;
+    hermetic Item chosen;
+    Shelf() {
+        my.slots = [new Item("a"), new Item("b")];
+        my.chosen = new Item("none");
+    }
+    // a read from an array that leaves the procedure is a copy
+    take(int i) : Item { return my.slots[i]; }
+    // a read from an array that goes into a field is a copy
+    pick(int i) : void { my.chosen = my.slots[i]; }
+    // a read from an array handed to a method that stores it is a copy
+    keep(Item it) : void { my.chosen = it; }
+    chosen_name() : string { return my.chosen.name; }
+    to_string() : string { return "shelf"; }
+}
+
+main() : void {
+    exists Item[] xs = [new Item("one"), new Item("two")];
+    // element into a new variable
+    exists Item first = xs[0];
+    println(first);
+    // element into a field of a fresh array
+    exists Item[] ys = [xs[1]];
+    println(ys[0]);
+    // element pushed into another array
+    ys.push(xs[0]);
+    println(ys[1]);
+    // element read from a local array, freed, then the array freed
+    free(first);
+    free(ys);
+    free(xs);
+    // string element of a computed array, read and freed
+    exists string[] words = ["a" + "b"];
+    exists string w = words[0];
+    println(w);
+    free(w);
+    free(words);
+    // the same through a skeleton's own array
+    exists Shelf sh = new Shelf();
+    exists Item t = sh.take(1);
+    println(t);
+    free(t);
+    sh.pick(0);
+    println(sh.chosen_name());
+    sh.keep(new Item("k"));
+    println(sh.chosen_name());
+    free(sh);
+}

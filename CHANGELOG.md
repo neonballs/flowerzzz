@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.7.1 — borrowing, part two: an array element is borrowed as well
+
+2.6.0 taught a getter to hand out a copy and a setter to take its argument
+over. It missed the container: reading `xs[i]` or `my.items[i]` returned the
+element itself, and everything downstream treated it as freshly owned.
+
+```java
+exists string[] words = ["z"];
+words.push("a" + "b");
+exists string w = words[1];
+free(w);          // freed the element
+free(words);      // freed it again: "free(): invalid pointer"
+```
+
+The same hole made a method that returned an element hand the caller a pointer
+the object still owned, which crashed on the second free:
+
+```java
+take(i) : Item { return my.slots[i]; }   // used to return the element itself
+```
+
+* **An element is a borrow, like a field.** `exists T x = xs[i]`, `x = xs[i]`,
+  `my.field = xs[i]`, `xs2.push(xs[i])`, `[xs[i]]` and `return xs[i]` now copy
+  the value before handing it to a new owner. A local is still moved rather
+  than copied, so nothing that was cheap became expensive.
+* **A method that stores its argument copies an element argument** instead of
+  marking it moved: `shelf.keep(xs[0])` used to leave both the array and the
+  shelf pointing at one `Item`.
+* **`-fwrapv` on the gcc line.** `int` is 32-bit two's complement and the
+  language says it wraps, but signed overflow is undefined in C, so `-O2` was
+  free to assume a hash or an LCG never wrapped. `tests/t_libs.fz`'s
+  `state * 1664525` was the visible case under UBSan.
+* **Error codes that fell through to FZ0000** now land somewhere sensible:
+  `has no` joins FZ0002, so "skeleton 'I' has no procedure 'to_string'" is a
+  missing-name error rather than an uncategorised one.
+
+The whole `t_*` corpus now compiles clean under `-fsanitize=address,undefined`.
+One new test (`t_borrowelem`); 63 pass.
+
 ## 2.7.0 — `fz search`: the language, indexed
 
 You no longer have to remember the standard library or grep roff to find out

@@ -170,6 +170,8 @@ checkclean t_fields  $'2\n2\nstuff'
 checkclean t_alias   $'xy\nxy\n2\n3'
 # a borrowed field handed back by a getter, and a value handed to a setter
 checkclean t_borrow  $'air q1\nrarara q2\n2\nrarara q2'
+# an array element or a field is borrowed too: reading one hands out a copy
+checkclean t_borrowelem $'one\ntwo\none\nab\nb\na\nk'
 
 echo
 # program arguments: anything after -- reaches args() inside main()
@@ -186,7 +188,7 @@ checksum array "growable list"
 checksum split "cut on a separator"
 checksum upper "upper-cased"
 checksum push "append"
-checksum zfc "library: use zfc;"
+checksum zfc "use \"zfc.fz\";"
 checkaudit
 
 echo "  $pass passed, $fail failed"

@@ -64,8 +64,13 @@ def _sync_runtime_header(cpath):
                          'not be replaced (%s)\n' % (local, e.strerror))
         return
     if stale is None:
-        sys.stderr.write('fz: placed fz_runtime.h next to %s\n'
-                         % os.path.basename(cpath))
+        # Informational only, and only to a human. When stderr is a pipe or a
+        # file - a build script, a test harness - this line is noise that
+        # pollutes the captured output, so it stays quiet there. The stale
+        # header warning below is a real problem and is never suppressed.
+        if sys.stderr.isatty():
+            sys.stderr.write('fz: placed fz_runtime.h next to %s\n'
+                             % os.path.basename(cpath))
     else:
         sys.stderr.write('fz: replaced a stale fz_runtime.h in %s - it would '
                          'have been used instead of the current one\n'
@@ -100,7 +105,7 @@ class FzError(Exception):
 
 ERROR_KINDS = [
     ('FZ0001', ('expected', 'unexpected', 'unterminated', 'unknown escape', 'a trait holds')),
-    ('FZ0002', ('there exists no', 'there is no', 'is defined twice', 'is both a')),
+    ('FZ0002', ('there exists no', 'there is no', 'has no', 'is defined twice', 'is both a')),
     ('FZ0004', ('cannot be used as',)),
     ('FZ0005', ('match on', 'does not handle')),
     ('FZ0003', ('is ', 'not ', 'cannot ', 'needs ', 'takes ')),
@@ -1204,6 +1209,8 @@ class Compiler:
         if not assignable(et, ct):
             raise FzError('%s needs a %s here, not a %s' % (where, tname(et), tname(ct)), ln)
         c = widen(c, ct, et)
+        if self.is_elem(node) and tmp is None:
+            return self.unborrow(c, et, node, ln, where)
         borrowed = self.is_var(node)
         dup = self.copy_of(c, et) if (is_owned(et) and borrowed) else None
         if dup is not None:
@@ -1217,6 +1224,35 @@ class Compiler:
     @staticmethod
     def is_var(e):
         return isinstance(e, dict) and e.get('t') == 'Var'
+
+    @staticmethod
+    def is_elem(e):
+        """an array element or a field: its container owns it, and it cannot be
+        moved out from under that container the way a local can."""
+        return isinstance(e, dict) and e.get('t') in ('Index', 'Field')
+
+    def unborrow(self, c, t, src, ln, where):
+        """make `c` safe to give to a new owner.
+
+        A local is copied when a cheap copy exists, otherwise moved (a later
+        free() of it is then a compile error). An element or a field is still
+        owned by its container, so it is always copied - aliasing it means two
+        owners free the same memory, which is a double free at run time.
+        """
+        if not is_owned(t):
+            return c
+        if self.is_elem(src):
+            dup = self.copy_of(c, t, skel=True)
+            if dup is None:
+                raise FzError('%s cannot take a %s out of a container: it has no copy'
+                              % (where, tname(t)), ln)
+            return dup
+        if self.is_var(src):
+            dup = self.copy_of(c, t)
+            if dup is not None:
+                return dup
+            self.mark_moved(src, ln, where)
+        return c
 
     def mark_moved(self, e, line, into='something else'):
         """remember that a local no longer owns its value (handed to a container)"""
@@ -1897,12 +1933,8 @@ class Compiler:
                     raise FzError("'%s' exists as %s, but you gave it %s"
                                   % (node['name'], tname(t), tname(ct)), node['line'])
                 c = widen(c, ct, t)
-                if is_owned(t) and self.is_var(node['init']):
-                    dup = self.copy_of(c, t)
-                    if dup is not None:
-                        c = dup                 # a borrowed value is copied
-                    else:
-                        self.mark_moved(node['init'], node['line'], 'another variable')
+                if is_owned(t) and tmp is None:
+                    c = self.unborrow(c, t, node['init'], node['line'], 'another variable')
                 self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
@@ -1922,7 +1954,10 @@ class Compiler:
                     raise FzError("cannot put %s into %s '%s'"
                                   % (tname(ct), tname(tt), tgt['name']), node['line'])
                 if is_owned(tt) and not alias:
-                    if tmp is not None:
+                    if self.is_elem(node['value']) and tmp is None:
+                        c = self.unborrow(widen(c, ct, tt), tt, node['value'],
+                                          node['line'], 'a variable')
+                    elif tmp is not None:
                         self.escape(tmp)      # the variable now owns it
                     else:
                         dup = self.copy_of(widen(c, ct, tt), tt)
@@ -1945,7 +1980,10 @@ class Compiler:
                 c = widen(c, ct, fs['type'])
                 o = self.materialize(oc, ot)
                 if is_owned(fs['type']) and not alias:
-                    if tmp is not None:
+                    if self.is_elem(node['value']) and tmp is None:
+                        c = self.unborrow(c, fs['type'], node['value'],
+                                          node['line'], 'a field')
+                    elif tmp is not None:
                         self.escape(tmp)      # the field now owns it
                     else:
                         dup = self.copy_of(c, fs['type'])
@@ -1985,6 +2023,8 @@ class Compiler:
                 iv = self.materialize(ic, ('int',))
                 slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
                     o, iv, o, self.srcname(), node['line'])
+                if self.is_elem(node['value']) and tmp is None:
+                    c = self.unborrow(c, ot[1], node['value'], node['line'], 'an array element')
                 if is_owned(ot[1]) and not alias:
                     self.emit(free_stmt(slot, ot[1]))
                 self.emit('%s = %s;' % (slot, c))
@@ -2138,9 +2178,10 @@ class Compiler:
                     self.escape(tmp)
                 elif is_owned(ct) and (
                         (node['e']['t'] == 'Var' and node['e']['name'] in self.params)
-                        or node['e']['t'] == 'Field'):
-                    # a parameter and a field are both borrowed: hand the caller
-                    # its own copy, or freeing the result frees what my owns
+                        or node['e']['t'] in ('Field', 'Index')):
+                    # a parameter, a field and an element are all borrowed: hand
+                    # the caller its own copy, or freeing the result frees what
+                    # the callee still owns
                     dup = self.copy_of(c, ct, skel=True)
                     if dup is not None:
                         cp = self.newtmp('cp')
@@ -2460,13 +2501,16 @@ class Compiler:
                                   % (tname(elem), i, tname(t)), node['line'])
                 # the array keeps the pointer it is given, so a value that already
                 # has an owner must be copied in (or moved, if it cannot be copied)
-                borrowed = self.is_var(el)
-                dup = self.copy_of(c, elem) if (is_owned(elem) and borrowed) else None
-                if dup is not None:
-                    c = dup
-                elif is_owned(elem) and borrowed:
-                    if tmp: self.escape(tmp)
-                    self.mark_moved(el, node['line'], 'an array')
+                if self.is_elem(el) and tmp is None:
+                    c = self.unborrow(c, elem, el, node['line'], 'an array')
+                else:
+                    borrowed = self.is_var(el)
+                    dup = self.copy_of(c, elem) if (is_owned(elem) and borrowed) else None
+                    if dup is not None:
+                        c = dup
+                    elif is_owned(elem) and borrowed:
+                        if tmp: self.escape(tmp)
+                        self.mark_moved(el, node['line'], 'an array')
                 if arr_kind(at) == 'arr':
                     self.emit('fz_arrarr_push(%s, (void *)%s);' % (tv, c))
                 else:
@@ -2652,16 +2696,19 @@ class Compiler:
                 if not assignable(pt, t):
                     raise FzError("parameter '%s' of '%s' is %s, not %s"
                                   % (pn, nm, tname(pt), tname(t)), node['line'])
-                argv.append((widen(c, t, pt), tmp))
+                cw = widen(c, t, pt)
                 # a parameter is borrowed, so the caller normally keeps its
                 # argument and frees it after the call. When the body stores
                 # the parameter, though, the callee owns it: hand it over
                 # instead of freeing memory it is still pointing at.
                 if self.consumes_arg(ot[1], nm, i):
-                    if tmp is not None:
+                    if self.is_elem(a) and tmp is None:
+                        cw = self.unborrow(cw, pt, a, node['line'], 'this method')
+                    elif tmp is not None:
                         self.escape(tmp)
                     elif isinstance(a, dict) and a.get('t') == 'Var':
                         self.mark_moved(a['name'], ot[1], node['line'])
+                argv.append((cw, tmp))
             call = '%s_%s(%s)' % (ot[1], nm, ', '.join([o] + [c for c, _ in argv]))
 
             if m['ret'] == ('void',):
@@ -3053,7 +3100,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.7.0'
+VERSION = '2.7.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -3322,7 +3369,10 @@ def main():
     # runtime's fz_fsqrt/fz_fpow call into libm; -O2 used to hide that by
     # dead-stripping them, so any program that actually used them failed to link.
     optflag = '-Os' if a.opt == 's' else '-O' + a.opt
-    r = subprocess.run(['gcc', optflag, '-std=c11', '-Wall', '-Wextra',
+    # -fwrapv: the language says int is 32-bit two's complement and wraps, but
+    # signed overflow is undefined in C, so without this gcc is free to assume
+    # it never happens and delete the wrap out from under a hash or an LCG.
+    r = subprocess.run(['gcc', optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
                         '-Wno-unused-parameter', '-Wno-unused-variable',
                         '-Wno-unused-but-set-variable', '-Wno-unused-function',
                         '-I', os.path.dirname(RUNTIME),

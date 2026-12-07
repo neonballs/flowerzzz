@@ -199,7 +199,7 @@ def main():
     types['global'] = {'desc': 'always in scope, no declaration needed',
                        'members': [e['name'] for e in uniq if e['owner'] == 'global']}
     for lib, names in libs.items():
-        types[lib] = {'desc': 'library: use %s;' % lib, 'members': names}
+        types[lib] = {'desc': 'library: use "%s.fz";' % lib, 'members': names}
     types.pop('lib', None)
 
     idx = {

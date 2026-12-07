@@ -1,5 +1,5 @@
 {
- "version": "2.7.0",
+ "version": "2.7.1",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -3830,7 +3830,7 @@
    ]
   },
   "algox": {
-   "desc": "library: use algox;",
+   "desc": "library: use \"algox.fz\";",
    "members": [
     "range_arr",
     "repeat_val",
@@ -3855,7 +3855,7 @@
    ]
   },
   "b64x": {
-   "desc": "library: use b64x;",
+   "desc": "library: use \"b64x.fz\";",
    "members": [
     "TABLE",
     "ALPHABET",
@@ -3867,7 +3867,7 @@
    ]
   },
   "csvx": {
-   "desc": "library: use csvx;",
+   "desc": "library: use \"csvx.fz\";",
    "members": [
     "split_row",
     "parse",
@@ -3876,7 +3876,7 @@
    ]
   },
   "fmtx": {
-   "desc": "library: use fmtx;",
+   "desc": "library: use \"fmtx.fz\";",
    "members": [
     "pow10",
     "thousands",
@@ -3892,7 +3892,7 @@
    ]
   },
   "hilbert": {
-   "desc": "library: use hilbert;",
+   "desc": "library: use \"hilbert.fz\";",
    "members": [
     "axK",
     "axS",
@@ -3902,7 +3902,7 @@
    ]
   },
   "httpx": {
-   "desc": "library: use httpx;",
+   "desc": "library: use \"httpx.fz\";",
    "members": [
     "status",
     "headers",
@@ -3923,7 +3923,7 @@
    ]
   },
   "jsonx": {
-   "desc": "library: use jsonx;",
+   "desc": "library: use \"jsonx.fz\";",
    "members": [
     "src",
     "pos",
@@ -3961,7 +3961,7 @@
    ]
   },
   "logic": {
-   "desc": "library: use logic;",
+   "desc": "library: use \"logic.fz\";",
    "members": [
     "k",
     "a",
@@ -3987,7 +3987,7 @@
    ]
   },
   "mathx": {
-   "desc": "library: use mathx;",
+   "desc": "library: use \"mathx.fz\";",
    "members": [
     "gcd",
     "lcm",
@@ -4012,7 +4012,7 @@
    ]
   },
   "pathx": {
-   "desc": "library: use pathx;",
+   "desc": "library: use \"pathx.fz\";",
    "members": [
     "join",
     "dirname",
@@ -4026,7 +4026,7 @@
    ]
   },
   "randx": {
-   "desc": "library: use randx;",
+   "desc": "library: use \"randx.fz\";",
    "members": [
     "state",
     "step",
@@ -4039,7 +4039,7 @@
    ]
   },
   "strx": {
-   "desc": "library: use strx;",
+   "desc": "library: use \"strx.fz\";",
    "members": [
     "repeat_n",
     "center",
@@ -4066,7 +4066,7 @@
    ]
   },
   "tablex": {
-   "desc": "library: use tablex;",
+   "desc": "library: use \"tablex.fz\";",
    "members": [
     "column_width",
     "columns",
@@ -4076,7 +4076,7 @@
    ]
   },
   "timex": {
-   "desc": "library: use timex;",
+   "desc": "library: use \"timex.fz\";",
    "members": [
     "is_leap",
     "days_in_month",
@@ -4092,7 +4092,7 @@
    ]
   },
   "validx": {
-   "desc": "library: use validx;",
+   "desc": "library: use \"validx.fz\";",
    "members": [
     "is_digits_only",
     "is_hex_only",
@@ -4107,7 +4107,7 @@
    ]
   },
   "zfc": {
-   "desc": "library: use zfc;",
+   "desc": "library: use \"zfc.fz\";",
    "members": [
     "axExt",
     "axEmpty",
