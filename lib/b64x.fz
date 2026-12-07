@@ -1,0 +1,134 @@
+// lib/b64x.fz - base64, for text.
+//
+//   use "b64x.fz";
+//
+// flowerzzz has no way to read a character's code point and no bitwise
+// operators, so this works through a printable-ASCII table and arithmetic.
+// That is enough for what base64 is usually reached for here - HTTP basic
+// auth, data URLs of text - and it is honest about the limit: bytes outside
+// printable ASCII (32..126) are not encoded correctly.
+//
+// The table index i corresponds to character code 32 + i.
+
+// 95 printable characters, codes 32..126
+TABLE() : string {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+}
+
+ALPHABET() : string {
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+}
+
+// character -> code, or -1
+code_of(string c) : int {
+    exists string tbl = TABLE();
+    exists int at = tbl.index_of(c);
+    if (at < 0) { return -1; }
+    return at + 32;
+}
+
+// code -> character, or "" outside the printable range
+char_of(int code) : string {
+    if (code < 32 || code > 126) { return ""; }
+    exists string tbl = TABLE();
+    exists string r = tbl.substr(code - 32, code - 31);
+    return r;
+}
+
+encode(string s) : string {
+    exists string alpha = ALPHABET();
+    exists string out = "";
+    exists int i = 0;
+    exists int n = s.len;
+    while (i < n) {
+        exists string c1 = s.substr(i, i + 1);
+        exists int b1 = code_of(c1);
+        free(c1);
+        if (b1 < 0) { b1 = 63; }   // unrepresentable bytes become '?'
+
+        exists int b2 = 0;
+        exists int b3 = 0;
+        exists int have = 1;
+        if (i + 1 < n) {
+            exists string c2 = s.substr(i + 1, i + 2);
+            b2 = code_of(c2);
+            free(c2);
+            if (b2 < 0) { b2 = 63; }
+            have = 2;
+        }
+        if (i + 2 < n) {
+            exists string c3 = s.substr(i + 2, i + 3);
+            b3 = code_of(c3);
+            free(c3);
+            if (b3 < 0) { b3 = 63; }
+            have = 3;
+        }
+
+        exists int s1 = b1 / 4;
+        exists int s2 = (b1 % 4) * 16 + b2 / 16;
+        exists int s3 = (b2 % 16) * 4 + b3 / 64;
+        exists int s4 = b3 % 64;
+
+        exists string p1 = alpha[s1];
+        out = out + p1;
+        exists string p2 = alpha[s2];
+        out = out + p2;
+        if (have >= 2) {
+            exists string p3 = alpha[s3];
+            out = out + p3;
+        } else {
+            out = out + "=";
+        }
+        if (have >= 3) {
+            exists string p4 = alpha[s4];
+            out = out + p4;
+        } else {
+            out = out + "=";
+        }
+
+        i = i + 3;
+    }
+    return out;
+}
+
+decode(string s) : string {
+    exists string alpha = ALPHABET();
+    exists string out = "";
+    exists int i = 0;
+    exists int n = s.len;
+    while (i + 3 < n) {
+        exists string q1 = s.substr(i, i + 1);
+        exists string q2 = s.substr(i + 1, i + 2);
+        exists string q3 = s.substr(i + 2, i + 3);
+        exists string q4 = s.substr(i + 3, i + 4);
+        exists int v1 = alpha.index_of(q1);
+        exists int v2 = alpha.index_of(q2);
+        exists int v3 = alpha.index_of(q3);
+        exists int v4 = alpha.index_of(q4);
+        free(q1); free(q2); free(q3); free(q4);
+        if (v1 < 0 || v2 < 0) { i = i + 4; }
+        else {
+            exists int b1 = v1 * 4 + v2 / 16;
+            out = out + char_of(b1);
+            if (v3 >= 0) {
+                exists int b2 = (v2 % 16) * 16 + v3 / 4;
+                out = out + char_of(b2);
+            }
+            if (v4 >= 0) {
+                exists int b3 = (v3 % 4) * 64 + v4;
+                out = out + char_of(b3);
+            }
+            i = i + 4;
+        }
+    }
+    return out;
+}
+
+// "user:pass" -> the header value for basic auth
+basic_auth(string user, string pass) : string {
+    exists string raw = user + ":" + pass;
+    exists string enc = encode(raw);
+    exists string r = "Basic " + enc;
+    free(enc);
+    return r;
+}

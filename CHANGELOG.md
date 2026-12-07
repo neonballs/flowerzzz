@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.2.0 — thirteen utility libraries, and an HTTP client
+
+Nothing in `lib/` is a builtin: every one is ordinary flowerzzz that compiles to
+the same auditable C as your own code, and every one is exercised by
+`tests/t_libs.fz`.
+
+    strx    case conversion, slug, wrap, truncate, Levenshtein, padding
+    fmtx    thousands, money, byte sizes, ordinals, fixed decimals, durations
+    validx  email, IPv4, hex colour, date, UUID, Luhn, phone, URL shape checks
+    mathx   gcd, primes, binom, mod_pow, base conversion, roman numerals
+    algox   take/drop/chunk/rotate, set algebra, percentile, stddev, moving avg
+    timex   calendar arithmetic, civil-from-days, ISO weeks, weekdays
+    pathx   join/dirname/basename/ext/stem, normalisation
+    b64x    base64 encode/decode, basic-auth headers
+    randx   a seeded 32-bit LCG: shuffle, sample, uuid
+    csvx    CSV with quotes and embedded commas
+    tablex  box tables from a grid of strings
+    jsonx   JSON parser and serialiser over a flat arena
+    httpx   HTTP client over curl: GET, POST, headers, status
+
+`jsonx` keeps values in a flat arena indexed by integer ids with first/next
+sibling links, so a document has no nested allocation and one `free` releases
+it. `httpx` is a real HTTP client built on curl, because flowerzzz has no
+sockets and no FFI; it is honest about the dependency. `b64x` is limited to
+printable ASCII, because there is no way to read a code point and no bitwise
+operators.
+
+### Four ownership rules the language does not tell you
+
+Writing these found four behaviours that are silent when you get them wrong:
+
+1. **Assignment frees the old value.** `free(s); s = other;` is a double free.
+2. **`push` stores an alias.** `out.push(cur); cur = cur + x;` corrupts the
+   array; push `cur.copy()` when the variable is reassigned.
+3. **`s[i]` is a view, not an owned string.** Freeing it corrupts the heap;
+   use `s.substr(i, i+1)` when you need something you own.
+4. **`+` consumes its string operands.** Returning an internal buffer and
+   letting the caller concatenate it destroys the buffer; return a copy.
+
+Also: `int` is 32-bit, so 64-bit constants in arithmetic silently wrap — the
+LCG in `randx` uses 32-bit constants for that reason.
+
+44 tests pass. Some library internals still leak temporaries created by method
+calls inside expressions; the caller-facing contract (free what you are given)
+is correct, and the leak is tracked as a compiler issue.
+
+
 ## 2.1.2 — using the checker: a proof calculus, and a worked example
 
 `lib/hilbert.fz` adds the inference axioms the checker was missing. ZFC alone

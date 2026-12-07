@@ -395,6 +395,76 @@ refuses to compile if a variant is missing:
 error[FZ0005]: match on 'C' does not handle: B
 ```
 
+## Libraries
+
+Everything under `lib/` is ordinary flowerzzz that compiles to the same auditable
+C as the rest of your program. Nothing is a builtin, nothing is magic.
+
+```
+use "lib/strx.fz";
+use "lib/jsonx.fz";
+use "lib/httpx.fz";
+```
+
+A few are worth calling out.
+
+**`jsonx`** keeps its values in a flat arena indexed by integer ids, with
+children linked first/next, so there is no nested allocation to leak and one
+`free` releases the whole document:
+
+```java
+exists Json j = new Json();
+exists int root = j.parse("{\"name\":\"alpha\",\"n\":42}");
+if (j.ok) {
+    print(j.asString(j.get(root, "name")));   // alpha
+    print(j.asInt(j.get(root, "n")));         // 42
+}
+print(j.emit(root));                          // round-trips
+free(j);
+```
+
+**`httpx`** is a real HTTP client with no sockets and no FFI — it shells out to
+`curl`. That is an honest trade: it needs curl installed, and it inherits
+curl's TLS and proxy handling, which is usually what you wanted anyway.
+
+```java
+exists Resp r = get("https://example.com");
+print(r.status, r.body);
+print(r.header("content-type"));
+free(r);
+```
+
+**`timex`** does calendar arithmetic through Howard Hinnant's civil-from-days,
+so dates round-trip exactly and leap years, ISO week numbers and weekdays all
+come out right without a lookup table.
+
+**`b64x`** is limited to printable ASCII on purpose: flowerzzz cannot read a
+character's code point and has no bitwise operators, so base64 is done through
+a character table and arithmetic. Good for basic auth and text payloads, wrong
+for binary.
+
+### Ownership rules these libraries assume
+
+Writing them turned up four things about the language that are easy to get
+wrong, and they are worth knowing before you write your own:
+
+```java
+// 1. assignment frees the old value, so never free then reassign
+free(s);
+s = other;          // double free
+
+// 2. push stores an alias; copy if the variable will be reassigned
+out.push(cur);      // cur later changes -> array corrupts
+out.push(cur.copy());
+
+// 3. an indexed character is a view, not an owned string
+string c = s[i];    // do not free(c); use s.substr(i, i+1) if you need one
+
+// 4. + consumes its string operands, so never hand it an internal buffer
+return my.key[i];   // callers concat it -> the buffer is gone
+return my.key[i].copy();
+```
+
 ## Proof checking
 
 `lib/logic.fz` and `lib/zfc.fz` are a proof checker, not a prover. A formula is
@@ -483,8 +553,21 @@ examples/             hello, loops, dog, strings, maps, tour
 lib/logic.fz          formulas, capture-avoiding substitution, a derivation checker
 lib/zfc.fz            ZFC's nine axioms plus the Separation/Replacement/Leibniz schemas
 lib/hilbert.fz        a first-order proof calculus: K, S, double negation, quantifiers
+lib/strx.fz           case conversion, slug, truncate, wrap, Levenshtein, padding
+lib/fmtx.fz           thousands, money, byte sizes, ordinals, fixed decimals, durations
+lib/validx.fz         email, IPv4, hex colour, date, UUID, Luhn, phone, URL shape checks
+lib/mathx.fz          gcd, primes, binom, mod_pow, base conversion, roman numerals
+lib/algox.fz          take/drop/chunk/rotate, set algebra, percentile, stddev, moving average
+lib/timex.fz          calendar arithmetic, civil-from-days, ISO weeks, weekdays
+lib/pathx.fz          join/dirname/basename/ext/stem, normalisation
+lib/b64x.fz           base64 encode/decode and basic-auth headers
+lib/randx.fz          a seeded 32-bit LCG: shuffle, sample, uuid
+lib/csvx.fz           CSV with quotes and embedded commas
+lib/tablex.fz         box tables from a grid of strings
+lib/jsonx.fz          JSON parser and serialiser over a flat arena
+lib/httpx.fz          HTTP client over curl: GET, POST, headers, status
 examples/proof.fz     the library in use: |- P -> P, then a rejected derivation
-tests/run_tests.sh    43 tests: 28 behavioural (16 with leak checks), 14 rejected
+tests/run_tests.sh    44 tests: 29 behavioural (16 with leak checks), 14 rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 playground/           index.html, one self-contained page with a JS interpreter

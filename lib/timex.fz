@@ -1,0 +1,122 @@
+// lib/timex.fz - calendar arithmetic.
+//
+//   use "timex.fz";
+//
+// Dates as (year, month, day) triples and as day numbers, using Howard
+// Hinnant's civil-from-days algorithm. No timezone handling: these are
+// calendar dates, not instants.
+
+is_leap(int y) : bool {
+    if (y % 4 != 0) { return false; }
+    if (y % 100 != 0) { return true; }
+    return y % 400 == 0;
+}
+
+days_in_month(int y, int m) : int {
+    if (m == 2) {
+        if (is_leap(y)) { return 29; }
+        return 28;
+    }
+    if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+    if (m < 1 || m > 12) { return 0; }
+    return 31;
+}
+
+// 1 January is day 1
+day_of_year(int y, int m, int d) : int {
+    exists int total = d;
+    exists int i = 1;
+    while (i < m) {
+        total = total + days_in_month(y, i);
+        i = i + 1;
+    }
+    return total;
+}
+
+// days since 1970-01-01, the algorithm that needs no lookup table
+days_from_civil(int y, int m, int d) : int {
+    exists int yy = y;
+    if (m <= 2) { yy = yy - 1; }
+    exists int era = yy / 400;
+    if (yy < 0 && yy % 400 != 0) { era = era - 1; }
+    exists int yoe = yy - era * 400;
+    exists int mp = m;
+    if (m > 2) { mp = m - 3; } else { mp = m + 9; }
+    exists int doy = (153 * mp + 2) / 5 + d - 1;
+    exists int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+// inverse: day number -> "YYYY-MM-DD"
+civil_from_days(int z) : string {
+    exists int zz = z + 719468;
+    exists int era = zz / 146097;
+    if (zz < 0 && zz % 146097 != 0) { era = era - 1; }
+    exists int doe = zz - era * 146097;
+    exists int yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    exists int y = yoe + era * 400;
+    exists int doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    exists int mp = (5 * doy + 2) / 153;
+    exists int d = doy - (153 * mp + 2) / 5 + 1;
+    exists int m = mp;
+    if (mp < 10) { m = mp + 3; } else { m = mp - 9; }
+    if (m <= 2) { y = y + 1; }
+    return to_string(y) + "-" + pad2(m) + "-" + pad2(d);
+}
+
+pad2(int n) : string {
+    if (n < 10) { return "0" + to_string(n); }
+    return to_string(n);
+}
+
+// 0 = Sunday
+weekday(int y, int m, int d) : int {
+    exists int z = days_from_civil(y, m, d);
+    exists int w = (z + 4) % 7;   // 1970-01-01 was a Thursday
+    if (w < 0) { w = w + 7; }
+    return w;
+}
+
+weekday_name(int y, int m, int d) : string {
+    exists string[] names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    exists int w = weekday(y, m, d);
+    exists string r = names[w].copy();
+    free(names);
+    return r;
+}
+
+// days between two dates, signed
+days_between(int y1, int m1, int d1, int y2, int m2, int d2) : int {
+    return days_from_civil(y2, m2, d2) - days_from_civil(y1, m1, d1);
+}
+
+// add n days to a date, returning "YYYY-MM-DD"
+add_days(int y, int m, int d, int n) : string {
+    return civil_from_days(days_from_civil(y, m, d) + n);
+}
+
+// ISO week number, 1..53
+iso_week(int y, int m, int d) : int {
+    exists int doy = day_of_year(y, m, d);
+    exists int wd = weekday(y, m, d);
+    if (wd == 0) { wd = 7; }              // ISO weeks run Monday..Sunday
+    exists int week = (doy - wd + 10) / 7;
+    if (week < 1) {
+        // belongs to the last week of the previous year
+        exists int py = y - 1;
+        exists int pdec = 31;
+        exists int pdoy = day_of_year(py, 12, pdec);
+        exists int pwd = weekday(py, 12, pdec);
+        if (pwd == 0) { pwd = 7; }
+        week = (pdoy - pwd + 10) / 7;
+    }
+    if (week > 52) {
+        exists int dec31doy = 365;
+        if (is_leap(y)) { dec31doy = 366; }
+        exists int wd31 = weekday(y, 12, 31);
+        if (wd31 == 0) { wd31 = 7; }
+        exists int last = (dec31doy - wd31 + 10) / 7;
+        if (week > last) { week = 1; }
+    }
+    return week;
+}

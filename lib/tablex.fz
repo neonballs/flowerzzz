@@ -1,0 +1,93 @@
+// lib/tablex.fz - render a grid of strings as a box table.
+//
+//   use "tablex.fz";
+//
+//   exists string[][] rows = [["name","n"],["alpha","1"]];
+//   exists string t = render(rows, true);   // true = first row is a header
+
+// width of a column: the longest cell in it
+column_width(string[][] rows, int col) : int {
+    exists int w = 0;
+    exists int i = 0;
+    while (i < rows.len) {
+        exists string[] row = rows[i];
+        if (col < row.len) {
+            if (row[col].len > w) { w = row[col].len; }
+        }
+        i = i + 1;
+    }
+    return w;
+}
+
+columns(string[][] rows) : int {
+    exists int n = 0;
+    exists int i = 0;
+    while (i < rows.len) {
+        if (rows[i].len > n) { n = rows[i].len; }
+        i = i + 1;
+    }
+    return n;
+}
+
+pad_to(string s, int w) : string {
+    if (s.len >= w) { return s.copy(); }
+    exists string out = s.copy();
+    while (out.len < w) { out = out + " "; }
+    return out;
+}
+
+hline(int[] widths, string left, string mid, string right) : string {
+    exists string out = left;
+    exists int i = 0;
+    while (i < widths.len) {
+        if (i > 0) { out = out + mid; }
+        exists string bar = "";
+        exists int j = 0;
+        while (j < widths[i] + 2) { bar = bar + "-"; j = j + 1; }
+        out = out + bar;
+        i = i + 1;
+    }
+    return out + right;
+}
+
+render(string[][] rows, bool header) : string {
+    exists int nc = columns(rows);
+    if (nc == 0) { return ""; }
+    exists int[] widths = [0];
+    widths.clear();
+    exists int c = 0;
+    while (c < nc) { widths.push(column_width(rows, c)); c = c + 1; }
+
+    exists string[] lines = [""];
+    lines.clear();
+    exists string top = hline(widths, "+", "+", "+");
+    lines.push(top.copy());
+
+    exists int i = 0;
+    while (i < rows.len) {
+        exists string[] row = rows[i];
+        exists string line = "|";
+        exists int j = 0;
+        while (j < nc) {
+            exists string cell = "";
+            if (j < row.len) { cell = row[j]; }
+            exists string padded = pad_to(cell, widths[j]);
+            line = line + " " + padded + " |";
+            free(padded);
+            j = j + 1;
+        }
+        lines.push(line.copy());
+        if (header && i == 0) {
+            exists string sep = hline(widths, "+", "+", "+");
+            lines.push(sep.copy());
+        }
+        i = i + 1;
+    }
+
+    exists string bottom = hline(widths, "+", "+", "+");
+    lines.push(bottom.copy());
+    exists string r = lines.join("\n");
+    free(lines);
+    free(widths);
+    return r;
+}

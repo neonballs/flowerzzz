@@ -1,0 +1,149 @@
+// lib/fmtx.fz - human-facing number formatting.
+//
+//   use "fmtx.fz";
+//
+// There is no printf here, so this is the printf people actually reach for:
+// thousands separators, money, byte sizes, ordinals, fixed decimals.
+
+pow10(int p) : int {
+    exists int r = 1;
+    exists int i = 0;
+    while (i < p) { r = r * 10; i = i + 1; }
+    return r;
+}
+
+// 1234567 -> "1,234,567"
+thousands(int n) : string {
+    exists bool neg = false;
+    exists int x = n;
+    if (x < 0) { neg = true; x = -x; }
+    exists string digits = to_string(x);
+    exists string out = "";
+    exists int i = 0;
+    exists int len = digits.len;
+    while (i < len) {
+        exists string c = digits[i];
+        out = out + c;
+        free(c);
+        exists int remaining = len - i - 1;
+        if (remaining > 0 && remaining % 3 == 0) { out = out + ","; }
+        i = i + 1;
+    }
+    if (neg) { return "-" + out; }
+    return out;
+}
+
+// fixed decimal places, rounded half away from zero
+fixed(float x, int places) : string {
+    if (places < 0) { places = 0; }
+    if (places > 9) { places = 9; }
+    exists bool neg = x < 0.0;
+    exists float ax = x;
+    if (neg) { ax = -ax; }
+    exists int scale = pow10(places);
+    exists int scaled = to_int(ax * to_float(scale) + 0.5);
+    exists int ip = scaled / scale;
+    exists int fp = scaled % scale;
+
+    exists string out = to_string(ip);
+    if (places > 0) {
+        exists string fs = to_string(fp);
+        while (fs.len < places) { fs = "0" + fs; }
+        out = out + "." + fs;
+    }
+    if (neg && scaled != 0) { out = "-" + out; }
+    return out;
+}
+
+// cents -> "$1,234.56"
+money(int cents) : string {
+    exists bool neg = cents < 0;
+    exists int x = cents;
+    if (neg) { x = -x; }
+    exists int dollars = x / 100;
+    exists int rem = x % 100;
+    exists string rs = to_string(rem);
+    if (rs.len < 2) { rs = "0" + rs; }
+    exists string body = "$" + thousands(dollars) + "." + rs;
+    if (neg) { return "-" + body; }
+    return body;
+}
+
+// 1536 -> "1.5 KB"
+bytes(int n) : string {
+    exists bool neg = n < 0;
+    exists int x = n;
+    if (neg) { x = -x; }
+    exists string[] units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    exists int u = 0;
+    exists float v = to_float(x);
+    while (v >= 1024.0 && u < units.len - 1) {
+        v = v / 1024.0;
+        u = u + 1;
+    }
+    exists string body = "";
+    if (u == 0) {
+        body = to_string(x) + " B";
+    } else {
+        body = fixed(v, 1) + " " + units[u];
+    }
+    free(units);
+    if (neg) { return "-" + body; }
+    return body;
+}
+
+// 1 -> "1st", 22 -> "22nd", 111 -> "111th"
+ordinal(int n) : string {
+    exists int x = n;
+    if (x < 0) { x = -x; }
+    exists int mod100 = x % 100;
+    exists string suffix = "th";
+    if (mod100 < 11 || mod100 > 13) {
+        exists int mod10 = x % 10;
+        if (mod10 == 1) { suffix = "st"; }
+        if (mod10 == 2) { suffix = "nd"; }
+        if (mod10 == 3) { suffix = "rd"; }
+    }
+    return to_string(n) + suffix;
+}
+
+// 0.1234 -> "12.34%"
+percent(float x) : string {
+    return fixed(x * 100.0, 2) + "%";
+}
+
+// always show the sign: +5, -3, +0
+signed(int n) : string {
+    if (n >= 0) { return "+" + to_string(n); }
+    return to_string(n);
+}
+
+// 3725 -> "1h 2m 5s"
+duration(int secs) : string {
+    exists int s = secs;
+    if (s < 0) { s = -s; }
+    exists int h = s / 3600;
+    exists int m = (s % 3600) / 60;
+    exists int sec = s % 60;
+    if (h > 0) { return to_string(h) + "h " + to_string(m) + "m " + to_string(sec) + "s"; }
+    if (m > 0) { return to_string(m) + "m " + to_string(sec) + "s"; }
+    return to_string(sec) + "s";
+}
+
+// pad to width; left-align or right-align
+align(string s, int width, bool left) : string {
+    if (s.len >= width) { return s.copy(); }
+    exists int pad = width - s.len;
+    exists string spaces = "";
+    exists int i = 0;
+    while (i < pad) { spaces = spaces + " "; i = i + 1; }
+    if (left) { return s + spaces; }
+    return spaces + s;
+}
+
+// table cell: truncate then align, so columns never break
+cell(string s, int width, bool left) : string {
+    exists string t = s;
+    if (t.len > width) { t = t.substr(0, width); }
+    return align(t, width, left);
+}

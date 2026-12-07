@@ -1,0 +1,264 @@
+// lib/algox.fz - set and sequence operations over int[] and float[].
+//
+//   use "algox.fz";
+//
+// The builtins give you push, sort, unique, binary_search, sum, min, max.
+// This is the layer above: take/drop, chunk, set algebra, moving averages.
+
+// ---- construction ----------------------------------------------------
+
+range_arr(int a, int b) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = a;
+    while (i < b) { out.push(i); i = i + 1; }
+    return out;
+}
+
+repeat_val(int v, int n) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = 0;
+    while (i < n) { out.push(v); i = i + 1; }
+    return out;
+}
+
+// ---- slicing ---------------------------------------------------------
+
+take(int[] a, int n) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    if (n < 0) { n = 0; }
+    exists int i = 0;
+    while (i < n && i < a.len) { out.push(a[i]); i = i + 1; }
+    return out;
+}
+
+drop(int[] a, int n) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = n;
+    if (i < 0) { i = 0; }
+    while (i < a.len) { out.push(a[i]); i = i + 1; }
+    return out;
+}
+
+// rotate left by k, negative rotates right
+rotate(int[] a, int k) : int[] {
+    exists int n = a.len;
+    exists int[] out = [0];
+    out.clear();
+    if (n == 0) { return out; }
+    exists int s = k % n;
+    if (s < 0) { s = s + n; }
+    exists int i = 0;
+    while (i < n) {
+        out.push(a[(s + i) % n]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// split into consecutive runs of at most n
+chunk(int[] a, int n) : int[][] {
+    exists int[][] out = [[0]];
+    out.clear();
+    if (n <= 0) { return out; }
+    exists int i = 0;
+    while (i < a.len) {
+        exists int[] piece = [0];
+        piece.clear();
+        exists int j = 0;
+        while (j < n && i + j < a.len) {
+            piece.push(a[i + j]);
+            j = j + 1;
+        }
+        out.push(piece);
+        i = i + n;
+    }
+    return out;
+}
+
+// ---- set algebra (both sorted, result sorted and unique) --------------
+
+intersect(int[] a, int[] b) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = 0;
+    exists int j = 0;
+    while (i < a.len && j < b.len) {
+        if (a[i] == b[j]) { out.push(a[i]); i = i + 1; j = j + 1; }
+        else if (a[i] < b[j]) { i = i + 1; }
+        else { j = j + 1; }
+    }
+    return out.unique();
+}
+
+union_arr(int[] a, int[] b) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = 0;
+    exists int j = 0;
+    while (i < a.len && j < b.len) {
+        if (a[i] < b[j]) { out.push(a[i]); i = i + 1; }
+        else if (a[i] > b[j]) { out.push(b[j]); j = j + 1; }
+        else { out.push(a[i]); i = i + 1; j = j + 1; }
+    }
+    while (i < a.len) { out.push(a[i]); i = i + 1; }
+    while (j < b.len) { out.push(b[j]); j = j + 1; }
+    return out;
+}
+
+// elements of a not in b
+diff(int[] a, int[] b) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = 0;
+    exists int j = 0;
+    while (i < a.len && j < b.len) {
+        if (a[i] < b[j]) { out.push(a[i]); i = i + 1; }
+        else if (a[i] > b[j]) { j = j + 1; }
+        else { i = i + 1; j = j + 1; }
+    }
+    while (i < a.len) { out.push(a[i]); i = i + 1; }
+    return out;
+}
+
+// ---- inspection ------------------------------------------------------
+
+max_index(int[] a) : int {
+    if (a.len == 0) { return -1; }
+    exists int best = 0;
+    exists int i = 1;
+    while (i < a.len) {
+        if (a[i] > a[best]) { best = i; }
+        i = i + 1;
+    }
+    return best;
+}
+
+min_index(int[] a) : int {
+    if (a.len == 0) { return -1; }
+    exists int best = 0;
+    exists int i = 1;
+    while (i < a.len) {
+        if (a[i] < a[best]) { best = i; }
+        i = i + 1;
+    }
+    return best;
+}
+
+// longest run of equal adjacent values
+longest_run(int[] a) : int {
+    if (a.len == 0) { return 0; }
+    exists int best = 1;
+    exists int cur = 1;
+    exists int i = 1;
+    while (i < a.len) {
+        if (a[i] == a[i - 1]) { cur = cur + 1; } else { cur = 1; }
+        if (cur > best) { best = cur; }
+        i = i + 1;
+    }
+    return best;
+}
+
+// nth smallest, 0-indexed, without sorting the input
+kth_smallest(int[] a, int k) : int {
+    if (a.len == 0 || k < 0 || k >= a.len) { return 0; }
+    exists int[] c = a.copy();
+    c.sort();
+    exists int r = c[k];
+    free(c);
+    return r;
+}
+
+// ---- statistics ------------------------------------------------------
+
+mean(int[] a) : float {
+    if (a.len == 0) { return 0.0; }
+    exists int s = 0;
+    exists int i = 0;
+    while (i < a.len) { s = s + a[i]; i = i + 1; }
+    return to_float(s) / to_float(a.len);
+}
+
+// nearest-rank percentile, p in 0..100
+percentile(int[] a, float p) : float {
+    if (a.len == 0) { return 0.0; }
+    exists int[] c = a.copy();
+    c.sort();
+    exists int n = c.len;
+    exists int idx = to_int(p / 100.0 * to_float(n - 1) + 0.5);
+    if (idx < 0) { idx = 0; }
+    if (idx >= n) { idx = n - 1; }
+    exists float r = to_float(c[idx]);
+    free(c);
+    return r;
+}
+
+// Newton's method: the compiler does not link libm, so sqrt is not available
+fz_sqrt(float x) : float {
+    if (x <= 0.0) { return 0.0; }
+    exists float g = x;
+    if (g < 1.0) { g = 1.0; }
+    exists int i = 0;
+    while (i < 40) {
+        g = 0.5 * (g + x / g);
+        i = i + 1;
+    }
+    return g;
+}
+
+// sample standard deviation
+stddev(int[] a) : float {
+    if (a.len < 2) { return 0.0; }
+    exists float m = mean(a);
+    exists float acc = 0.0;
+    exists int i = 0;
+    while (i < a.len) {
+        exists float d = to_float(a[i]) - m;
+        acc = acc + d * d;
+        i = i + 1;
+    }
+    return fz_sqrt(acc / to_float(a.len - 1));
+}
+
+// mean of each window of k, as floats
+moving_avg(int[] a, int k) : float[] {
+    exists float[] out = [0.0];
+    out.clear();
+    if (k <= 0 || k > a.len) { return out; }
+    exists int i = 0;
+    while (i + k <= a.len) {
+        exists int s = 0;
+        exists int j = 0;
+        while (j < k) { s = s + a[i + j]; j = j + 1; }
+        out.push(to_float(s) / to_float(k));
+        i = i + 1;
+    }
+    return out;
+}
+
+// elementwise sum, stopping at the shorter length
+zip_sum(int[] a, int[] b) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int n = a.len;
+    if (b.len < n) { n = b.len; }
+    exists int i = 0;
+    while (i < n) { out.push(a[i] + b[i]); i = i + 1; }
+    return out;
+}
+
+flatten(int[][] grid) : int[] {
+    exists int[] out = [0];
+    out.clear();
+    exists int i = 0;
+    while (i < grid.len) {
+        exists int[] row = grid[i];
+        exists int j = 0;
+        while (j < row.len) { out.push(row[j]); j = j + 1; }
+        i = i + 1;
+    }
+    return out;
+}

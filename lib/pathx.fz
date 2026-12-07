@@ -1,0 +1,117 @@
+// lib/pathx.fz - POSIX path manipulation.
+//
+//   use "pathx.fz";
+//
+// String surgery on paths, not filesystem access. Nothing here touches disk.
+
+// "/a/b" + "c.txt" -> "/a/b/c.txt"
+join(string dir, string name) : string {
+    if (dir.len == 0) { return name.copy(); }
+    if (name.len == 0) { return dir.copy(); }
+    if (dir.ends_with("/")) { return dir + name; }
+    return dir + "/" + name;
+}
+
+// everything before the last slash
+dirname(string p) : string {
+    exists int at = p.last_index_of("/");
+    if (at < 0) { return "."; }
+    if (at == 0) { return "/"; }
+    return p.substr(0, at);
+}
+
+// everything after the last slash
+basename(string p) : string {
+    exists int at = p.last_index_of("/");
+    if (at < 0) { return p.copy(); }
+    return p.substr(at + 1, p.len);
+}
+
+// extension including the dot, or ""
+ext(string p) : string {
+    exists string b = basename(p);
+    exists int at = b.last_index_of(".");
+    exists string r = "";
+    if (at > 0) { r = b.substr(at, b.len); }
+    free(b);
+    return r;
+}
+
+// name without its extension
+stem(string p) : string {
+    exists string b = basename(p);
+    exists int at = b.last_index_of(".");
+    exists string r = b.copy();
+    if (at > 0) { r = b.substr(0, at); }
+    free(b);
+    return r;
+}
+
+is_absolute(string p) : bool {
+    if (p.len == 0) { return false; }
+    // starts_with rather than p[0]: an indexed character is a view into the
+    // subject and must not be freed
+    return p.starts_with("/");
+}
+
+// collapse //, resolve . and .., keep a leading slash
+normalize(string p) : string {
+    exists bool abs = is_absolute(p);
+    exists string[] raw = p.split("/");
+    exists string[] stack = [""];
+    stack.clear();
+    exists int i = 0;
+    while (i < raw.len) {
+        exists string part = raw[i];
+        if (part.len == 0 || part == ".") {
+            // skip
+        } else if (part == "..") {
+            if (stack.len > 0) {
+                if (stack[stack.len - 1] == ".." && !abs) {
+                    stack.push(part.copy());
+                } else {
+                    exists string popped = stack.pop();
+                    free(popped);
+                }
+            } else if (!abs) {
+                stack.push(part.copy());
+            }
+        } else {
+            stack.push(part.copy());
+        }
+        i = i + 1;
+    }
+    exists string body = stack.join("/");
+    free(stack);
+    free(raw);
+    if (abs) {
+        exists string r = "/" + body;
+        free(body);
+        return r;
+    }
+    if (body.len == 0) { return "."; }
+    return body;
+}
+
+// number of path components, ignoring the leading slash
+depth(string p) : int {
+    exists string[] parts = p.split("/");
+    exists int n = 0;
+    exists int i = 0;
+    while (i < parts.len) {
+        if (parts[i].len > 0) { n = n + 1; }
+        i = i + 1;
+    }
+    free(parts);
+    return n;
+}
+
+// "a/b/c.txt" -> "a/b/c_1.txt"
+with_suffix(string p, string suffix) : string {
+    exists string e = ext(p);
+    exists string base = p;
+    if (e.len > 0) { base = p.substr(0, p.len - e.len); }
+    exists string r = base + suffix + e;
+    free(e);
+    return r;
+}
