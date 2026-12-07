@@ -2512,7 +2512,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.1.0'
+VERSION = '2.2.3'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

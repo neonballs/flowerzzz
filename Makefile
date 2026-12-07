@@ -11,7 +11,8 @@ PREFIX     ?= $(HOME)/.local
 BINDIR     ?= $(PREFIX)/bin
 MANDIR     ?= $(PREFIX)/share/man/man1
 DATADIR    ?= $(PREFIX)/share/flowerzzz
-VERSION    := 2.2.1
+# the version lives in exactly one place: VERSION in flowerzzz.py
+VERSION    := $(shell awk -F"'" '/^VERSION = /{print $$2}' flowerzzz.py)
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 

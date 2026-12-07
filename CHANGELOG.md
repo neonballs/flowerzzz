@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.3 — one version number, in one place
+
+The version was stated in four places and three of them disagreed:
+`flowerzzz.py` said 2.1.0, the Makefile said 2.2.1, the man pages said 2.2.1,
+and the changelog said 2.2.2. So `fz --version` printed 2.1.0 for a tree that
+was actually 2.2.2.
+
+`VERSION` in `flowerzzz.py` is now the single authority. The Makefile reads it
+with awk at build time, and `PKG` follows from it, so the tarball name cannot
+drift from the binary. Both man page headers are updated to match.
+
+Verify: `./fz --version` and `make -n dist` should agree.
+
 ## 2.2.2 — `use` has a search path, and `make install` ships the libraries
 
 Before this, `make install` installed the compiler and the runtime header but
