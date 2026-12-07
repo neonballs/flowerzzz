@@ -35,8 +35,9 @@ fzide examples/tour.fz
 
 **F5** builds and runs without leaving the editor, and the output pane turns red
 if the program leaked. **F6** cycles through compiler errors, jumping the cursor
-to the offending line. **K** shows the docs for the word under the cursor.
-Highlighting knows `skeleton`, `trait`, `choice`, `my.field` and every builtin.
+to the offending line. **K** shows the docs for the word under the cursor. **Ctrl-N** completes from
+your buffers, the symbols in the file and the builtin list. Highlighting knows
+`skeleton`, `trait`, `choice`, `my.field` and every builtin.
 Keys are vim's: `hjkl`, `dd yy p`, `u`/`Ctrl-R`, `/` search, counts, `:w :q :e`.
 
 See `editor/README.md` for the full key map.

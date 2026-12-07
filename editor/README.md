@@ -14,7 +14,7 @@ installing anything.
 
 ## Why not just vim
 
-Three things vim cannot do:
+Four things vim cannot do:
 
 **F5 builds and runs.** Saves first, compiles into a temp dir (no `.c` files or
 binaries littering your project), runs it, and shows stdout in a pane. The pane
@@ -28,6 +28,10 @@ jumps the cursor to the offending line and the message sits in the status bar.
 **K shows the docs.** With the cursor on any name — `split`, `skeleton`,
 `ensure` — press `K` and get the matching passage from `docs/LIBS.md`,
 `README.md` or `man/fz.1` in a popup.
+
+**Completion that knows the language.** `Ctrl-N` completes from your own
+buffers, the symbols declared in the file, and the builtin list — so `spl` finds
+`split` without you remembering it exists.
 
 Highlighting is fz-aware too: `skeleton`/`trait`/`choice` names, procedure
 definitions, `my.field` access, and the full builtin list are each their own
@@ -45,6 +49,22 @@ colour.
 | `/` `n` `N` | search | `V` | visual line | `F4` output pane |
 | `Ctrl-W` | focus file list | | | `Ctrl-B` file list |
 
+### Completion
+
+| key | |
+|---|---|
+| `Ctrl-N` | next candidate (opens the menu if it is closed) |
+| `Ctrl-P` | previous candidate |
+| `Tab` | complete; press again to cycle |
+| `Esc` | close the menu, keeping the letters you typed |
+
+It works mid-word, so `println(gre|eting)` completes the rest of the identifier
+without disturbing the text after the cursor. Sources, best first: names used in
+this file (by frequency), symbols declared in it, names from other open buffers,
+builtins, then keywords and types. Prefix matches always outrank fuzzy ones, so
+`spl` puts `split` first, while `ex` still finds `index_of` and `strip_prefix`
+by subsequence.
+
 `:` commands: `:w` `:q` `:q!` `:wq` `:e FILE` `:new NAME` `:run` `:cnext`
 `:tree` `:out` `:!shell command`
 
@@ -59,8 +79,8 @@ does it, so one `u` removes a whole paragraph you just typed.
 * **Unsaved buffers are protected.** `:q` refuses if the buffer is dirty.
 * **`$FZ`** overrides the compiler path. Otherwise it looks for `fz` next to
   itself, then on `PATH`.
-* **`fzide --selfcheck`** runs the tokenizer and diagnostic parser without a
-  terminal. It is wired into `make test`.
+* **`fzide --selfcheck`** runs the tokenizer, diagnostic parser and completion
+  ranking without a terminal (34 cases). It is wired into `make test`.
 * **A crash never loses your work.** Exceptions in a key handler are caught and
   shown in the message line; the loop keeps going.
 

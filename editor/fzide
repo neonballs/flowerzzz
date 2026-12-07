@@ -139,6 +139,87 @@ def tokenize(line):
     return out
 
 
+IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+
+
+def ident_prefix(line, cx):
+    """the identifier fragment immediately before the cursor, and where it starts"""
+    i = cx
+    while i > 0 and (line[i - 1].isalnum() or line[i - 1] == '_'):
+        i -= 1
+    return line[i:cx], i
+
+
+def is_subsequence(needle, haystack):
+    """does every letter of needle appear in order inside haystack?"""
+    it = iter(haystack.lower())
+    return all(c in it for c in needle.lower())
+
+
+def rank_candidates(prefix, groups):
+    """groups: [(rank, {word: count}), ...] -> completions, best first.
+
+    A prefix match always beats a subsequence match; within a tier, names from
+    nearer the cursor (the current buffer) beat library names, then frequency,
+    then the shorter name.
+    """
+    low = prefix.lower()
+    best = {}
+    for rank, words in groups:
+        for w, count in words.items():
+            if w == prefix:
+                continue
+            if w.lower().startswith(low):
+                tier = 0
+            elif prefix and is_subsequence(prefix, w):
+                tier = 1
+            else:
+                continue
+            key = (tier, rank, -count, len(w), w)
+            if w not in best or key < best[w]:
+                best[w] = key
+    return [w for w, _ in sorted(best.items(), key=lambda kv: kv[1])]
+
+
+def words_in(lines):
+    """identifier -> how often it appears, skipping comments and strings"""
+    counts = {}
+    for line in lines:
+        code = []
+        i, n = 0, len(line)
+        while i < n:
+            if line.startswith('//', i):
+                break
+            if line[i] == '"':
+                i += 1
+                while i < n and line[i] != '"':
+                    i += 2 if line[i] == '\\' else 1
+                i += 1
+                continue
+            code.append(line[i])
+            i += 1
+        for m in IDENT_RE.finditer(''.join(code)):
+            w = m.group(0)
+            if w in KEYWORDS or w in TYPES:
+                continue
+            counts[w] = counts.get(w, 0) + 1
+    return counts
+
+
+def declared_in(lines):
+    """skeleton / trait / choice names and procedure definitions"""
+    out = {}
+    for line in lines:
+        m = re.match(r'\s*(?:skeleton|trait|choice)\s+([A-Za-z_]\w*)', line)
+        if m:
+            out[m.group(1)] = 99
+            continue
+        m = re.match(r'\s*([A-Za-z_]\w*)\s*\(', line)
+        if m and m.group(1) not in KEYWORDS and m.group(1) not in TYPES:
+            out[m.group(1)] = 99
+    return out
+
+
 def put(win, y, x, s, attr, width):
     """addstr that never raises at the edges."""
     if not s or width <= 0:
@@ -236,6 +317,11 @@ HELP = [
     '    /  n  N             dd  yy  p  u  Ctrl-R   F4   output pane',
     '    V  (visual line)    :w  :q  :wq  :e FILE   F2   save',
     '',
+    '  COMPLETION',
+    '    Ctrl-N / Ctrl-P     next / previous candidate (works mid-word)',
+    '    Tab                 complete; Tab again cycles',
+    '    Esc                 close the menu, keep what you typed',
+    '',
     '  :run  :cnext  :new NAME  :!cmd  :tree  :out',
 ]
 
@@ -267,6 +353,7 @@ class App:
         self.running = True
         self.yank = ''
         self.last_search = ''
+        self.comp = None
         self.bufs = {}
         self.order = []
         self.cur = None
@@ -514,6 +601,160 @@ class App:
             hits.append('  also: ' + ', '.join(more))
         self.popup(word, hits[:26])
 
+    # ---------------- completion
+
+    def ident_at_cursor(self):
+        """the whole identifier the cursor sits in, prefix and remainder"""
+        line = self.buf.line()
+        i = j = self.buf.cx
+        while i > 0 and (line[i - 1].isalnum() or line[i - 1] == '_'):
+            i -= 1
+        while j < len(line) and (line[j].isalnum() or line[j] == '_'):
+            j += 1
+        return line[i:j]
+
+    def candidates(self, prefix):
+        """every name worth offering for this prefix, best first."""
+        local = words_in(self.buf.lines)
+        # never offer the word already under the cursor back to itself
+        local.pop(self.ident_at_cursor(), None)
+        groups = [(0, local), (0, declared_in(self.buf.lines))]
+        for p, b in self.bufs.items():
+            if p != self.cur:
+                groups.append((1, words_in(b.lines)))
+        groups.append((2, {w: 0 for w in BUILTINS}))
+        groups.append((3, {w: 0 for w in KEYWORDS}))
+        groups.append((3, {w: 0 for w in TYPES}))
+        return rank_candidates(prefix, groups)
+
+    def complete_open(self, back=False):
+        buf = self.buf
+        prefix, start = ident_prefix(buf.line(), buf.cx)
+        items = self.candidates(prefix)
+        if not items:
+            self.say('no completions for "%s"' % prefix, err=True)
+            return
+        self.comp = {'prefix': prefix, 'start': start,
+                     'items': items, 'idx': len(items) - 1 if back else 0}
+        if back:
+            self.complete_accept(close=False)
+            self.comp['idx'] = len(items) - 1
+            self.complete_preview()
+
+    def complete_step(self, step):
+        if not self.comp:
+            self.complete_open(back=(step < 0))
+            return
+        n = len(self.comp['items'])
+        self.comp['idx'] = (self.comp['idx'] + step) % n
+        self.complete_preview()
+
+    def complete_preview(self):
+        """put the highlighted candidate in the line without closing the menu"""
+        buf = self.buf
+        c = self.comp
+        word = c['items'][c['idx']]
+        line = buf.line()
+        buf.lines[buf.cy] = line[:c['start']] + word + line[buf.cx:]
+        buf.cx = c['start'] + len(word)
+
+    def complete_accept(self, close=True):
+        if not self.comp:
+            return
+        self.complete_preview()
+        self.buf.modified = True
+        if close:
+            self.comp = None
+
+    def complete_close(self, restore=True):
+        """drop the menu, optionally undoing the preview"""
+        c = self.comp
+        self.comp = None
+        if not c or not restore:
+            return
+        buf = self.buf
+        line = buf.line()
+        word = c['items'][c['idx']]
+        if line[c['start']:c['start'] + len(word)] == word:
+            buf.lines[buf.cy] = (line[:c['start']] + c['prefix']
+                                 + line[c['start'] + len(word):])
+            buf.cx = c['start'] + len(c['prefix'])
+
+    def complete_restore(self):
+        """put the user's typed prefix back, undoing any preview text"""
+        c = self.comp
+        buf = self.buf
+        line = buf.line()
+        word = c['items'][c['idx']]
+        if line[c['start']:c['start'] + len(word)] == word:
+            buf.lines[buf.cy] = (line[:c['start']] + c['prefix']
+                                 + line[c['start'] + len(word):])
+            buf.cx = c['start'] + len(c['prefix'])
+
+    def complete_typed(self, ch):
+        """a character arrived while the menu was open: extend the prefix"""
+        c = self.comp
+        self.complete_restore()
+        c['prefix'] += ch
+        items = self.candidates(c['prefix'])
+        if not items:
+            buf = self.buf
+            line = buf.line()
+            buf.lines[buf.cy] = line[:buf.cx] + ch + line[buf.cx:]
+            buf.cx += 1
+            self.comp = None
+            return
+        c['items'] = items
+        c['idx'] = 0
+        self.complete_preview()
+
+    def complete_backspace(self):
+        c = self.comp
+        self.complete_restore()
+        c['prefix'] = c['prefix'][:-1]
+        if not c['prefix']:
+            self.comp = None
+            return
+        items = self.candidates(c['prefix'])
+        if not items:
+            self.comp = None
+            return
+        c['items'] = items
+        c['idx'] = min(c['idx'], len(items) - 1)
+        self.complete_preview()
+
+    def draw_completion(self, ry, rx):
+        c = self.comp
+        if not c or not c['items']:
+            return
+        scr = self.scr
+        items = c['items']
+        rows = min(9, len(items))
+        width = min(max(len(i) for i in items) + 6, 44, max(12, self.w - rx - 2))
+        # prefer below the cursor, drop above when there is no room
+        y = ry + 1
+        if y + rows > self.edit_h:
+            y = ry - rows
+        y = max(0, min(y, self.edit_h - rows))
+        x = max(0, min(rx, self.w - width - 1))
+        top = 0
+        if c['idx'] >= rows:
+            top = c['idx'] - rows + 1
+        for i in range(rows):
+            k = top + i
+            sel = (k == c['idx'])
+            attr = curses.color_pair(C['HIT']) if sel else curses.color_pair(C['BAR'])
+            word = items[k]
+            label = ' ' + word
+            if sel:
+                label = label.ljust(width - 1)
+                num = '%d/%d' % (k + 1, len(items))
+                label = label[:width - len(num) - 1].ljust(width - len(num) - 1) + num
+            put(scr, y + i, x, label.ljust(width), attr, width)
+        more = len(items) > rows
+        if more:
+            put(scr, y + rows - 1, x + width - 1, ' ', curses.color_pair(C['BAR']), 1)
+
     def popup(self, title, lines):
         h, w = self.scr.getmaxyx()
         bh = min(len(lines) + 3, h - 2)
@@ -653,6 +894,8 @@ class App:
             ry = self.buf.cy - self.buf.top
             rx = self.tree_w + self.gutter + (self.buf.cx - self.buf.xoff)
             if 0 <= ry < self.edit_h:
+                if self.comp:
+                    self.draw_completion(ry, max(0, rx))
                 try:
                     scr.move(ry, max(0, min(self.w - 1, rx)))
                 except curses.error:
@@ -980,14 +1223,57 @@ class App:
 
     def handle_insert(self, ch):
         buf = self.buf
+
+        # the completion menu gets first refusal on the keys that would
+        # otherwise mean something else
+        if self.comp:
+            if ch == '\x1b':
+                self.complete_close(restore=True)
+                return
+            if ch == '\x0e':                      # Ctrl-N
+                self.complete_step(1)
+                return
+            if ch == '\x10':                      # Ctrl-P
+                self.complete_step(-1)
+                return
+            if ch == '\t':
+                self.complete_accept()
+                return
+            if ch in ('\n', '\r', curses.KEY_ENTER):
+                self.complete_accept()
+                return
+
+        if self.comp and isinstance(ch, str) and ch.isprintable():
+            if ch.isalnum() or ch == '_':
+                self.complete_typed(ch)
+                return
+            self.complete_accept()                 # punctuation ends the word
+
         if ch == '\x1b':
             self.mode = 'NORMAL'
             buf.cx = max(0, min(buf.cx - 1, max(0, len(buf.line()) - 1)))
             return
+        if ch == '\x0e':                          # Ctrl-N opens the menu
+            self.complete_step(1)
+            return
+        if ch == '\x10':                          # Ctrl-P opens it backwards
+            self.complete_step(-1)
+            return
+        if ch == '\t':
+            prefix, _ = ident_prefix(buf.line(), buf.cx)
+            if prefix:
+                self.complete_step(1)
+            else:
+                for _ in range(4):
+                    self.insert_char(' ')
+            return
         if ch in ('\n', '\r', curses.KEY_ENTER):
             self.newline()
         elif ch in ('\x7f', '\b', curses.KEY_BACKSPACE):
-            self.backspace()
+            if self.comp:
+                self.complete_backspace()
+            else:
+                self.backspace()
         elif ch == '\t':
             for _ in range(4):
                 self.insert_char(' ')
@@ -1021,6 +1307,7 @@ class App:
 
     def handle_normal(self, ch):
         buf = self.buf
+        self.comp = None
 
         if ch == curses.KEY_F1:
             self.popup('help', HELP)
@@ -1249,7 +1536,41 @@ def selfcheck():
     eq(len(parse_diags('error[FZ0002]: a\n --> f:1:1\n'
                        'error[FZ0003]: b\n --> f:9:2\n')), 2, 'two diagnostics')
 
-    n = 17
+    # --- completion ---
+    eq(ident_prefix('    exists int age;', 18), ('age', 15), 'prefix at end of word')
+    eq(ident_prefix('foo(bar', 7), ('bar', 4), 'prefix after a paren')
+    eq(ident_prefix('foo(', 4), ('', 4), 'no prefix after punctuation')
+    eq(ident_prefix('    ', 4), ('', 4), 'no prefix on whitespace')
+    eq(ident_prefix('abc_def', 3), ('abc', 0), 'prefix mid-identifier')
+
+    eq(is_subsequence('spl', 'split'), True, 'subsequence hit')
+    eq(is_subsequence('sxl', 'split'), False, 'subsequence miss')
+    eq(is_subsequence('SPL', 'split'), True, 'subsequence ignores case')
+
+    groups = [
+        (0, {'split': 3, 'spindle': 1}),
+        (2, {'splice': 0, 'upper': 0}),
+        (3, {'string': 0}),
+    ]
+    got = rank_candidates('sp', groups)
+    eq(got[0], 'split', 'most used local name wins')
+    eq('splice' in got, True, 'builtins are offered')
+    eq('string' in got, False, 'non-matching names are excluded')
+    eq(rank_candidates('spl', [(0, {'split': 1})]), ['split'], 'single hit')
+    eq(rank_candidates('split', [(0, {'split': 1})]), [], 'no self-completion')
+    eq(rank_candidates('zzz', [(0, {'split': 1})]), [], 'nothing matches')
+
+    w = words_in(['int age = 1; // age', 'println("age");', 'age = 2;'])
+    eq(w.get('age'), 2, 'comments and strings are not counted')
+    eq('println' in w, True, 'calls are counted')
+    eq('int' in w, False, 'type names are skipped')
+
+    d = declared_in(['skeleton Dog {', '    birthday() : void {', 'x = 1;'])
+    eq('Dog' in d, True, 'skeleton name found')
+    eq('birthday' in d, True, 'procedure name found')
+    eq('x' in d, False, 'assignments are not declarations')
+
+    n = 34
     if fails:
         for f in fails:
             print('FAIL %s' % f)

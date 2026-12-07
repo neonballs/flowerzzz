@@ -8,8 +8,14 @@ jump to their line with F6, K opens the docs for the word under the cursor, and
 the output pane flags leaked allocations. Highlighting covers `skeleton`,
 `trait`, `choice`, `my.field` and the full builtin list.
 
-`make test` runs `fzide --selfcheck` too, which exercises the tokenizer and the
-diagnostic parser without needing a terminal.
+Completion is built in: `Ctrl-N`/`Ctrl-P` walk candidates drawn from the current
+buffer, the symbols declared in the file, other open buffers and the builtin
+list. Prefix matches outrank fuzzy ones, and it works mid-word without eating
+the text after the cursor.
+
+`make test` runs `fzide --selfcheck` too, which exercises the tokenizer, the
+diagnostic parser and the completion ranking without needing a terminal (34
+cases).
 
 ## 2.3.0 — the optimisation knob, and a link bug it exposed
 
