@@ -466,4 +466,201 @@ static void fz_ptrarr_free(FzPtrArr *a, void (*elem_free)(void *)) {
     fz_untrack(a); free(a);
 }
 
+/* ================= standard library ================= */
+/* Every one of these is prefixed fz_ so nothing collides with libc.
+   Anything that returns a string or an array returns an OWNED value:
+   you free it, or the compiler frees it at end of statement. */
+
+/* ---- math ---- */
+
+static int fz_abs(int v) { return v < 0 ? -v : v; }
+static int fz_min(int a, int b) { return a < b ? a : b; }
+static int fz_max(int a, int b) { return a > b ? a : b; }
+static int fz_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static int fz_sign(int v) { return (v > 0) - (v < 0); }
+
+static int fz_isqrt(int v) {
+    if (v <= 0) return 0;
+    int r = 0;
+    while ((long long)(r + 1) * (r + 1) <= (long long)v) r++;
+    return r;
+}
+
+static int fz_ipow(int b, int e) {
+    if (e < 0) return 0;
+    int r = 1;
+    while (e-- > 0) r *= b;
+    return r;
+}
+
+static unsigned long fz_rand_state = 2463534242UL;
+
+static void fz_seed(int s) { fz_rand_state = (unsigned long)(s == 0 ? 1 : s); }
+
+/* xorshift32, then fold into [lo, hi). hi <= lo returns lo. */
+static int fz_random(int lo, int hi) {
+    fz_rand_state ^= fz_rand_state << 13;
+    fz_rand_state ^= fz_rand_state >> 17;
+    fz_rand_state ^= fz_rand_state << 5;
+    if (hi <= lo) return lo;
+    return lo + (int)(fz_rand_state % (unsigned long)(hi - lo));
+}
+
+/* ---- string ---- */
+
+/* split(s, sep) -> string[] of owned pieces. An empty sep splits into characters. */
+static FzStrArr *fz_str_split(FzString *s, FzString *sep) {
+    FzStrArr *out = fz_strarr_new();
+    if (sep->len == 0) {
+        for (int i = 0; i < s->len; i++) fz_strarr_push(out, fz_str_new(s->data + i, 1));
+        return out;
+    }
+    int start = 0;
+    for (int i = 0; i + sep->len <= s->len; ) {
+        if (memcmp(s->data + i, sep->data, (size_t)sep->len) == 0) {
+            fz_strarr_push(out, fz_str_new(s->data + start, i - start));
+            i += sep->len;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    fz_strarr_push(out, fz_str_new(s->data + start, s->len - start));
+    return out;
+}
+
+/* join(parts, sep) -> owned string. */
+static FzString *fz_str_join(FzStrArr *parts, FzString *sep) {
+    int total = 0;
+    for (int i = 0; i < parts->len; i++) {
+        total += parts->d[i]->len;
+        if (i) total += sep->len;
+    }
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)total + 1, "string.body");
+    int at = 0;
+    for (int i = 0; i < parts->len; i++) {
+        if (i && sep->len) { memcpy(buf + at, sep->data, (size_t)sep->len); at += sep->len; }
+        memcpy(buf + at, parts->d[i]->data, (size_t)parts->d[i]->len);
+        at += parts->d[i]->len;
+    }
+    buf[total] = 0;
+    r->data = buf; r->len = total; r->owned = 1;
+    return r;
+}
+
+/* replace(s, from, to) -> owned string. Empty 'from' returns a copy. */
+static FzString *fz_str_replace(FzString *s, FzString *from, FzString *to) {
+    if (from->len == 0) return fz_str_copy(s);
+    int count = 0;
+    for (int i = 0; i + from->len <= s->len; ) {
+        if (memcmp(s->data + i, from->data, (size_t)from->len) == 0) { count++; i += from->len; }
+        else i++;
+    }
+    if (count == 0) return fz_str_copy(s);
+    int total = s->len + count * (to->len - from->len);
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)total + 1, "string.body");
+    int at = 0;
+    for (int i = 0; i < s->len; ) {
+        if (i + from->len <= s->len && memcmp(s->data + i, from->data, (size_t)from->len) == 0) {
+            if (to->len) { memcpy(buf + at, to->data, (size_t)to->len); at += to->len; }
+            i += from->len;
+        } else {
+            buf[at++] = s->data[i++];
+        }
+    }
+    buf[total] = 0;
+    r->data = buf; r->len = total; r->owned = 1;
+    return r;
+}
+
+/* pad_left(s, width, with) -> owned string. No-op if already wide enough. */
+static FzString *fz_str_pad_left(FzString *s, int width, FzString *with) {
+    if (s->len >= width || with->len == 0) return fz_str_copy(s);
+    int pad = width - s->len;
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)width + 1, "string.body");
+    for (int i = 0; i < pad; i++) buf[i] = with->data[i % with->len];
+    memcpy(buf + pad, s->data, (size_t)s->len);
+    buf[width] = 0;
+    r->data = buf; r->len = width; r->owned = 1;
+    return r;
+}
+
+static FzString *fz_str_pad_right(FzString *s, int width, FzString *with) {
+    if (s->len >= width || with->len == 0) return fz_str_copy(s);
+    int pad = width - s->len;
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    char *buf = (char *)fz_alloc((size_t)width + 1, "string.body");
+    memcpy(buf, s->data, (size_t)s->len);
+    for (int i = 0; i < pad; i++) buf[s->len + i] = with->data[i % with->len];
+    buf[width] = 0;
+    r->data = buf; r->len = width; r->owned = 1;
+    return r;
+}
+
+/* compare(a, b) -> negative, zero, positive, like strcmp. */
+static int fz_str_compare(FzString *a, FzString *b) {
+    int n = a->len < b->len ? a->len : b->len;
+    int c = n ? memcmp(a->data, b->data, (size_t)n) : 0;
+    if (c) return c;
+    return a->len - b->len;
+}
+
+/* ---- array ---- */
+
+static int fz_intarr_sum(FzIntArr *a) {
+    int s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+
+static int fz_intarr_avg(FzIntArr *a) {
+    if (a->len == 0) return 0;
+    return fz_intarr_sum(a) / a->len;
+}
+
+static int fz_intarr_min(FzIntArr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: min of an empty array\n", file, line); exit(1); }
+    int m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+
+static int fz_intarr_max(FzIntArr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: max of an empty array\n", file, line); exit(1); }
+    int m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+
+/* ---- io ---- */
+
+/* read_line() -> owned string without the trailing newline; empty string at EOF. */
+static FzString *fz_read_line(void) {
+    size_t cap = 128, len = 0;
+    char *buf = (char *)fz_alloc(cap, "string.body");
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF && ch != '\n') {
+        if (len + 1 >= cap) {
+            char *nb = (char *)fz_alloc(cap * 2, "string.body");
+            memcpy(nb, buf, len);
+            fz_untrack(buf); free(buf);
+            buf = nb; cap *= 2;
+        }
+        buf[len++] = (char)ch;
+    }
+    buf[len] = 0;
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    r->data = buf; r->len = (int)len; r->owned = 1;
+    return r;
+}
+
+static int fz_read_int(void) {
+    int v = 0;
+    if (scanf("%d", &v) != 1) return 0;
+    return v;
+}
+
 #endif /* FZ_RUNTIME_H */

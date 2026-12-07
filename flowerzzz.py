@@ -420,6 +420,41 @@ def arr_kind(t):
     return 'ptr' if e[0] == 'class' else AK[e[0]]
 
 
+STDLIB = {
+    # name: {args: [types], ret: type, tmpl: C format with %s per argument}
+    'abs':      {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_abs(%s)'},
+    'min':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_min(%s, %s)'},
+    'max':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_max(%s, %s)'},
+    'clamp':    {'args': [('int',), ('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_clamp(%s, %s, %s)'},
+    'sign':     {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_sign(%s)'},
+    'sqrt':     {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_isqrt(%s)'},
+    'pow':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_ipow(%s, %s)'},
+    'random':   {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_random(%s, %s)'},
+    'seed':     {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_seed(%s)'},
+
+    'split':    {'args': [('string',), ('string',)], 'ret': ('array', ('string',)),
+                 'tmpl': 'fz_str_split(%s, %s)'},
+    'join':     {'args': [('array', ('string',)), ('string',)], 'ret': ('string',),
+                 'tmpl': 'fz_str_join(%s, %s)'},
+    'replace':  {'args': [('string',), ('string',), ('string',)], 'ret': ('string',),
+                 'tmpl': 'fz_str_replace(%s, %s, %s)'},
+    'pad_left': {'args': [('string',), ('int',), ('string',)], 'ret': ('string',),
+                 'tmpl': 'fz_str_pad_left(%s, %s, %s)'},
+    'pad_right':{'args': [('string',), ('int',), ('string',)], 'ret': ('string',),
+                 'tmpl': 'fz_str_pad_right(%s, %s, %s)'},
+    'compare':  {'args': [('string',), ('string',)], 'ret': ('int',), 'tmpl': 'fz_str_compare(%s, %s)'},
+
+    'sum':      {'args': [('array', ('int',))], 'ret': ('int',), 'tmpl': 'fz_intarr_sum(%s)'},
+    'avg':      {'args': [('array', ('int',))], 'ret': ('int',), 'tmpl': 'fz_intarr_avg(%s)'},
+    'min_of':   {'args': [('array', ('int',))], 'ret': ('int',),
+                 'tmpl': 'fz_intarr_min(%s, __FILE__, __LINE__)'},
+    'max_of':   {'args': [('array', ('int',))], 'ret': ('int',),
+                 'tmpl': 'fz_intarr_max(%s, __FILE__, __LINE__)'},
+
+    'read_line':{'args': [], 'ret': ('string',), 'tmpl': 'fz_read_line()'},
+    'read_int': {'args': [], 'ret': ('int',), 'tmpl': 'fz_read_int()'},
+}
+
 def is_owned(t):
     """true when a value of this type is a pointer you have to free"""
     return t == ('string',) or t[0] in ('array', 'class')
@@ -1292,6 +1327,26 @@ class Compiler:
                 self.add_temp(tv, at)
                 return (tv, at, tv)
             f = self.fn.get(nm)
+            if f is None and nm in STDLIB:
+                spec = STDLIB[nm]
+                if len(node['args']) != len(spec['args']):
+                    raise FzError("'%s' takes %d argument(s), you gave %d"
+                                  % (nm, len(spec['args']), len(node['args'])), node['line'])
+                sargv = []
+                for a, pt in zip(node['args'], spec['args']):
+                    c, t, tmp = self.expr(a, env)
+                    self.need(c, a)
+                    if t != pt:
+                        raise FzError("argument %d of '%s' must be %s, not %s"
+                                      % (len(sargv) + 1, nm, tname(pt), tname(t)), node['line'])
+                    sargv.append((c, tmp))
+                scall = spec['tmpl'] % tuple(c for c, _ in sargv)
+                for _, tmp in sargv:
+                    if tmp: self.escape(tmp)
+                if spec['ret'] == ('void',):
+                    self.emit('%s;' % scall)
+                    return (None, ('void',), None)
+                return self.hold(scall, spec['ret'])
             if f is None:
                 raise FzError("there is no procedure called '%s'" % nm, node['line'])
             if len(node['args']) != len(f['params']):
@@ -1322,7 +1377,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

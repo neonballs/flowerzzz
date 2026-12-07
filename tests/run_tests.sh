@@ -28,6 +28,19 @@ checkclean() {
     fail=$((fail+1))
   fi
 }
+# runs with stdin piped in
+checkin() {
+  local name="$1" input="$2" expect="$3" got
+  got=$(printf "$input" | python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  if [ "$got" = "$expect" ]; then
+    echo "  PASS  $name"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
 checkerr() {
   local name="$1" needle="$2" out rc
   out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
@@ -53,11 +66,19 @@ check t_compound  $'tick\n10\n21\n7\nab3'
 
 checkclean t_clean $'xy\nab\ntag:k\nnew'
 
+# ---- stdlib ----
+check t_math   $'7\n3\n9\n10\n-1\n7\n1024\ntrue\ntrue'
+check t_arrlib $'22\n5\n1\n9\n0\n0'
+checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
+checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
+checkclean t_mathlib2 $'1\n0\n9\n100\n0'
+
 checkerr e_hermetic   "hermetic"
 checkerr e_type       "exists as int"
 checkerr e_undef      "there exists no 'nope'"
 checkerr e_index      "out of bounds"
 checkerr e_forallfree "while forall is walking it"
+checkerr e_stdargs    "takes 1 argument"
 
 echo
 echo "  $pass passed, $fail failed"

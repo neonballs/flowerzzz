@@ -1,0 +1,19 @@
+exists string csv = "ann,bo,cy";
+exists string[] parts = split(csv, ",");
+print(parts.len);
+print(parts[1]);
+
+exists string back = join(parts, " + ");
+print(back);
+
+exists string up = replace("one two two", "two", "2");
+print(up);
+print(pad_left("7", 3, "0"));
+print(pad_right("ab", 4, "."));
+print(compare("a", "b") < 0);
+print(compare("a", "a"));
+print(compare("b", "a") > 0);
+
+free(parts);
+free(back);
+free(up);

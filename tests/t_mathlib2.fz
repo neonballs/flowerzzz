@@ -1,0 +1,5 @@
+print(sign(9));
+print(clamp(-3, 0, 5));
+print(sqrt(81));
+print(pow(10, 2));
+print(abs(0));

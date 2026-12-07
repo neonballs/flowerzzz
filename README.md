@@ -130,6 +130,41 @@ flowerzzz: 4 leaked allocation(s) - you forgot free():
 No leak report means you're clean. That's the whole memory model: you can
 always see the truth.
 
+## Standard library
+
+Built in, always in scope, no declaration needed. If you define a procedure with
+the same name, yours shadows the built-in.
+
+```java
+// mathematics — all integer, all truncating
+abs(x)  min(a,b)  max(a,b)  clamp(v,lo,hi)  sign(x)
+sqrt(x)  pow(b,e)  random(lo,hi)  seed(n)
+
+// strings — all of these return an owned allocation you must free
+split(s, sep) -> string[]      join(arr, sep) -> string
+replace(s, from, to)           pad_left(s, n, pad)   pad_right(s, n, pad)
+compare(a, b) -> int           // -1, 0, 1
+
+// arrays of int
+sum(arr)  avg(arr)  min_of(arr)  max_of(arr)
+
+// input
+read_line() -> string          read_int() -> int
+```
+
+`sqrt` and `pow` are integer routines — `sqrt(50)` is `7`. There are no floats in
+flowerzzz, on purpose.
+
+An array from `split` owns every string inside it, so one `free` releases the lot:
+
+```java
+exists string[] parts = split("a,b,c", ",");
+print(parts.len);        // 3
+free(parts);             // frees the array and all three strings
+```
+
+See `examples/textstats.fz`.
+
 ## Errors
 
 ```
@@ -157,6 +192,11 @@ No inheritance (composition only). No generics — an array's element type is
 fixed at its declaration. No arrays of arrays. No `exists(x, type)` runtime
 test: types are static, so asking "is this an int" is a question the compiler
 already answered, and a feature that always returns true is not a feature.
+
+No floats, therefore no `sqrt` returning a fraction. No closures, so no `map` or
+`filter` — `forall` plus an accumulator does the same job and says what it means.
+No imports: the standard library is built into the compiler, and everything you
+write lives in one file.
 
 ## Layout
 

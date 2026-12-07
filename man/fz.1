@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 1.1.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 1.2.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -79,6 +79,83 @@ Print usage and exit.
 .TP
 .BR \-v ", " \-\-version
 Print the version and exit.
+.SH STANDARD LIBRARY
+The procedures below are built in.  They are always in scope and need no
+declaration.  If you define a procedure with the same name yourself, yours
+wins and the built-in is shadowed for the whole program.
+.PP
+All type mismatches are compile errors, reported with file and line.
+.SS Mathematics
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+abs	int abs(int)	absolute value
+min	int min(int, int)	smaller of two
+max	int max(int, int)	larger of two
+clamp	int clamp(int v, int lo, int hi)	restrict v to [lo, hi]
+sign	int sign(int)	\-1, 0 or 1
+sqrt	int sqrt(int)	integer square root, truncated
+pow	int pow(int, int)	integer power; negative exponent gives 0
+random	int random(int lo, int hi)	uniform in [lo, hi), seeded
+seed	void seed(int)	set the generator seed
+.TE
+.PP
+.B sqrt
+and
+.B pow
+are integer routines.  There are no floats in flowerzzz, so
+.B sqrt(50)
+is 7, not 7.07.  That is deliberate: the language has exactly one numeric
+type and adding a second would change every rule about what a procedure
+returns.
+.SS Strings
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+split	string[] split(string, string)	cut on a separator
+join	string join(string[], string)	glue with a separator
+replace	string replace(string, string, string)	every occurrence
+pad_left	string pad_left(string, int, string)	pad to a width
+pad_right	string pad_right(string, int, string)	pad to a width
+compare	int compare(string, string)	\-1, 0 or 1
+.TE
+.PP
+Every string-returning procedure returns an owned allocation, exactly like
+.BR + .
+You must
+.B free
+it.  An array of strings returned by
+.B split
+owns every string inside it; one
+.B free
+releases the whole thing.
+.SS Arrays
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+sum	int sum(int[])	total
+avg	int avg(int[])	mean, truncated; 0 for an empty array
+min_of	int min_of(int[])	smallest; 0 for an empty array
+max_of	int max_of(int[])	largest; 0 for an empty array
+.TE
+.SS Input
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+read_line	string read_line()	one line, without the newline
+read_int	int read_int()	one integer; 0 if none could be read
+.TE
+.PP
+.B read_line
+returns an owned string you must free.
 .SH EXIT STATUS
 .TP
 .B 0

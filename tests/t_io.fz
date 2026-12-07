@@ -1,0 +1,8 @@
+exists string a = read_line();
+exists string b = read_line();
+exists int n = read_int();
+print(a);
+print(b);
+print(n + 1);
+free(a);
+free(b);

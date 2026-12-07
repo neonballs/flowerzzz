@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 - standard library
+
+Built-in procedures: math (abs, min, max, clamp, sign, sqrt, pow, random, seed),
+strings (split, join, replace, pad_left, pad_right, compare), arrays (sum, avg,
+min_of, max_of) and io (read_line, read_int).
+
 ## 1.1.0 — 2026-12-07
 
 "complete the language". No syntax was removed; three things that used to

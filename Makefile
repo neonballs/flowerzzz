@@ -11,7 +11,7 @@ PREFIX     ?= $(HOME)/.local
 BINDIR     ?= $(PREFIX)/bin
 MANDIR     ?= $(PREFIX)/share/man/man1
 DATADIR    ?= $(PREFIX)/share/flowerzzz
-VERSION    := 1.1.0
+VERSION    := 1.2.0
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 

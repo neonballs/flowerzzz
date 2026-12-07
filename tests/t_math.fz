@@ -1,0 +1,12 @@
+print(abs(-7));
+print(min(3, 9));
+print(max(3, 9));
+print(clamp(15, 0, 10));
+print(sign(-4));
+print(sqrt(50));
+print(pow(2, 10));
+
+seed(42);
+exists int r = random(1, 7);
+print(r >= 1);
+print(r < 7);
