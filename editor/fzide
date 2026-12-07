@@ -1,0 +1,1279 @@
+#!/usr/bin/env python3
+"""fzide - a modal editor for flowerzzz.
+
+    fzide [file.fz ...]
+
+Keys are vim's. The parts that are not vim are the parts that know about fz:
+F5 builds and runs, errors land in the bottom pane and jump to the line, K shows
+the docs for the word under the cursor.
+"""
+
+import curses
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+# ---------------------------------------------------------------- language
+
+KEYWORDS = {
+    'skeleton', 'trait', 'choice', 'match', 'forall', 'while', 'if', 'else',
+    'exists', 'defer', 'require', 'ensure', 'return', 'break', 'continue',
+    'new', 'free', 'my', 'hermetic', 'whory', 'in', 'as',
+}
+TYPES = {'int', 'float', 'bool', 'string', 'void', 'map'}
+DECL = {'skeleton', 'trait', 'choice'}
+
+BUILTINS = {
+    'println', 'print', 'args', 'range', 'free', 'concat', 'capitalize',
+    'chars', 'contains', 'copy', 'count', 'fill', 'get', 'get_or', 'has',
+    'index_of', 'insert', 'is_empty', 'join', 'keys', 'lines', 'pop', 'push',
+    'remove', 'repeat', 'replace', 'reverse', 'set', 'shuffle', 'slice',
+    'sort', 'split', 'strip_prefix', 'substr', 'trim', 'unique', 'upper',
+    'values', 'words', 'binary_search', 'abs', 'avg', 'clamp', 'compare',
+    'env', 'exec', 'fmod', 'max', 'max_of', 'min', 'min_of', 'pad_left',
+    'pad_right', 'pow', 'random', 'read_file', 'read_int', 'read_line',
+    'seed', 'sign', 'sqrt', 'status', 'sum', 'to_float', 'to_int',
+    'write_file',
+}
+
+C = dict(COMMENT=1, STRING=2, NUMBER=3, KEYWORD=4, TYPE=5, BUILTIN=6,
+         DECL=7, FUNC=8, FIELD=9, PUNCT=10, ERR=11, LINENO=12, CUR=13,
+         BAR=14, DIR=15, HIT=16, WARN=17, OK=18)
+
+
+def init_colors():
+    curses.start_color()
+    try:
+        curses.use_default_colors()
+        bg = -1
+    except curses.error:
+        bg = curses.COLOR_BLACK
+    spec = {
+        'COMMENT': (8, bg), 'STRING': (114, bg), 'NUMBER': (179, bg),
+        'KEYWORD': (204, bg), 'TYPE': (81, bg), 'BUILTIN': (114, bg),
+        'DECL': (222, bg), 'FUNC': (117, bg), 'FIELD': (180, bg),
+        'PUNCT': (250, bg), 'ERR': (203, bg), 'LINENO': (240, bg),
+        'CUR': (255, 237), 'BAR': (232, 244), 'DIR': (110, bg),
+        'HIT': (232, 222), 'WARN': (214, bg), 'OK': (114, bg),
+    }
+    for name, (fg, b) in spec.items():
+        try:
+            curses.init_pair(C[name], fg, b)
+        except curses.error:
+            curses.init_pair(C[name], fg, curses.COLOR_BLACK)
+    return {name: curses.color_pair(n) for name, n in C.items()}
+
+
+def tokenize(line):
+    """-> [(start, end, kind)] for one source line."""
+    out = []
+    i, n = 0, len(line)
+    prev_decl = False
+    while i < n:
+        ch = line[i]
+        if ch == '/' and i + 1 < n and line[i + 1] == '/':
+            out.append((i, n, 'COMMENT'))
+            break
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if line[j] == '\\':
+                    j += 2
+                    continue
+                if line[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append((i, min(j, n), 'STRING'))
+            i = j
+            prev_decl = False
+            continue
+        if ch.isdigit():
+            j = i
+            while j < n and (line[j].isdigit() or line[j] == '.'):
+                j += 1
+            out.append((i, j, 'NUMBER'))
+            i = j
+            prev_decl = False
+            continue
+        if ch.isalpha() or ch == '_':
+            j = i
+            while j < n and (line[j].isalnum() or line[j] == '_'):
+                j += 1
+            w = line[i:j]
+            if w in DECL:
+                out.append((i, j, 'DECL'))
+                prev_decl = True
+            elif prev_decl:
+                out.append((i, j, 'FUNC'))
+                prev_decl = False
+            elif w in KEYWORDS:
+                out.append((i, j, 'KEYWORD'))
+            elif w in TYPES:
+                out.append((i, j, 'TYPE'))
+            elif w in BUILTINS:
+                out.append((i, j, 'BUILTIN'))
+            else:
+                k = j
+                while k < n and line[k] == ' ':
+                    k += 1
+                if k < n and line[k] == '(':
+                    out.append((i, j, 'FUNC'))
+                elif i >= 3 and line[i - 3:i] == 'my.':
+                    out.append((i, j, 'FIELD'))
+                else:
+                    out.append((i, j, 'PUNCT'))
+            i = j
+            continue
+        if ch in ' \t':
+            j = i
+            while j < n and line[j] in ' \t':
+                j += 1
+            i = j
+            continue
+        out.append((i, i + 1, 'PUNCT'))
+        i += 1
+    return out
+
+
+def put(win, y, x, s, attr, width):
+    """addstr that never raises at the edges."""
+    if not s or width <= 0:
+        return
+    try:
+        h, w = win.getmaxyx()
+        if y < 0 or y >= h or x >= w:
+            return
+        s = s[:max(0, min(width, w - x))]
+        if y == h - 1:
+            s = s[:max(0, w - x - 1)]
+        if s:
+            win.addstr(y, x, s, attr)
+    except curses.error:
+        pass
+
+
+def parse_diags(stderr):
+    """-> [{'line':int,'col':int,'msg':str}] from fz's diagnostics."""
+    diags = []
+    msg = ''
+    for raw in stderr.split('\n'):
+        l = raw.strip()
+        m = re.match(r'error\[(FZ\d+)\]:\s*(.*)', l)
+        if m:
+            msg = m.group(2)
+            continue
+        m = re.match(r'-->\s*(.+?):(\d+):(\d+)', l)
+        if m:
+            diags.append({'line': int(m.group(2)), 'col': int(m.group(3)),
+                          'msg': msg or 'error'})
+            msg = ''
+    return diags
+
+
+# ---------------------------------------------------------------- buffer
+
+class Buffer:
+    def __init__(self, path, lines):
+        self.path = path
+        self.lines = lines if lines else ['']
+        self.cy = 0
+        self.cx = 0
+        self.top = 0
+        self.xoff = 0
+        self.modified = False
+        self.undo = []
+        self.redo = []
+
+    @property
+    def name(self):
+        return os.path.basename(self.path) if self.path else '[no name]'
+
+    def snap(self):
+        self.undo.append(([l for l in self.lines], self.cy, self.cx))
+        if len(self.undo) > 300:
+            self.undo.pop(0)
+        self.redo = []
+
+    def do_undo(self):
+        if not self.undo:
+            return False
+        self.redo.append(([l for l in self.lines], self.cy, self.cx))
+        self.lines, self.cy, self.cx = self.undo.pop()
+        self.clamp()
+        self.modified = True
+        return True
+
+    def do_redo(self):
+        if not self.redo:
+            return False
+        self.undo.append(([l for l in self.lines], self.cy, self.cx))
+        self.lines, self.cy, self.cx = self.redo.pop()
+        self.clamp()
+        self.modified = True
+        return True
+
+    def clamp(self):
+        self.cy = max(0, min(self.cy, len(self.lines) - 1))
+        self.cx = max(0, min(self.cx, len(self.lines[self.cy])))
+
+    def line(self):
+        return self.lines[self.cy]
+
+
+HELP = [
+    '  fzide - a modal editor for flowerzzz',
+    '',
+    '  MOVING              EDITING                fz',
+    '    h j k l             i  insert              F5   build & run',
+    '    w  b  e             a  append              F6   next error',
+    '    gg  G               o  line below          K    docs for word',
+    '    0  ^  $             O  line above          F1   this help',
+    '    Ctrl-D  Ctrl-U      x  delete char         Ctrl-B  file list',
+    '    /  n  N             dd  yy  p  u  Ctrl-R   F4   output pane',
+    '    V  (visual line)    :w  :q  :wq  :e FILE   F2   save',
+    '',
+    '  :run  :cnext  :new NAME  :!cmd  :tree  :out',
+]
+
+
+class App:
+    def __init__(self, stdscr, paths):
+        self.scr = stdscr
+        self.col = init_colors()
+        curses.curs_set(1)
+        self.scr.keypad(True)
+        self.h = self.w = 0
+        self.mode = 'NORMAL'
+        self.pending = ''
+        self.count = ''
+        self.cmd = ''
+        self.msg = ''
+        self.err = False
+        self.show_tree = True
+        self.show_out = False
+        self.focus = 'edit'
+        self.tree_sel = 0
+        self.tree = []
+        self.diags = []
+        self.diags_i = 0
+        self.out = []
+        self.out_status = None
+        self.visual = False
+        self.vstart = 0
+        self.running = True
+        self.yank = ''
+        self.last_search = ''
+        self.bufs = {}
+        self.order = []
+        self.cur = None
+        self.tree_w = self.out_h = self.edit_h = 0
+        self.gutter = 5
+        for p in paths:
+            self.open_file(p, create=True)
+        if self.cur is None:
+            self.new_buffer()
+        self.refresh_tree()
+        self.layout()
+
+    # ---------------- files
+
+    def open_file(self, path, create=False):
+        path = os.path.abspath(path)
+        if path in self.bufs:
+            self.cur = path
+            return True
+        if not os.path.exists(path):
+            if not create:
+                self.say('no such file: %s' % path, err=True)
+                return False
+            try:
+                open(path, 'w').close()
+            except OSError as e:
+                self.say(str(e), err=True)
+                return False
+        try:
+            with open(path, 'r', errors='replace') as fh:
+                lines = fh.read().split('\n')
+        except OSError as e:
+            self.say(str(e), err=True)
+            return False
+        if lines and lines[-1] == '':
+            lines.pop()
+        self.bufs[path] = Buffer(path, lines or [''])
+        if path not in self.order:
+            self.order.append(path)
+        if path != self.cur:
+            # the pane and the errors belonged to the file we are leaving
+            self.out = []
+            self.out_status = None
+            self.diags = []
+            self.diags_i = 0
+            if hasattr(self, 'show_out'):
+                self.show_out = False
+        self.cur = path
+        return True
+
+    def new_buffer(self):
+        self.bufs[''] = Buffer('', [''])
+        if '' not in self.order:
+            self.order.append('')
+        self.cur = ''
+
+    @property
+    def buf(self):
+        return self.bufs[self.cur]
+
+    def refresh_tree(self):
+        files = []
+        for root, dirs, fs in os.walk('.'):
+            dirs[:] = [d for d in dirs if not d.startswith('.')]
+            if root.count(os.sep) > 1:
+                dirs[:] = []
+                continue
+            for f in sorted(fs):
+                if f.endswith('.fz'):
+                    p = os.path.join(root, f)
+                    files.append(p[2:] if p.startswith('./') else p)
+        self.tree = sorted(files)
+        self.tree_sel = min(self.tree_sel, max(0, len(self.tree) - 1))
+
+    def say(self, text, err=False):
+        self.msg = text
+        self.err = err
+
+    # ---------------- layout
+
+    def layout(self):
+        self.h, self.w = self.scr.getmaxyx()
+        self.tree_w = 24 if (self.show_tree and self.w > 64) else 0
+        self.out_h = 0
+        if self.show_out and self.h > 16:
+            self.out_h = max(6, min(14, self.h // 3))
+        self.edit_h = max(1, self.h - 2 - self.out_h)
+        self.gutter = max(4, len(str(max(1, len(self.buf.lines)))) + 2)
+
+    # ---------------- build & run
+
+    def fz(self):
+        env = os.environ.get('FZ')
+        if env and os.path.exists(env):
+            return env
+        # next door to the editor: <repo>/editor/fzide -> <repo>/fz
+        here = os.path.dirname(os.path.realpath(__file__))
+        for rel in ('../fz', 'fz'):
+            cand = os.path.normpath(os.path.join(here, rel))
+            if os.path.exists(cand):
+                return cand
+        return shutil.which('fz')
+
+    def run_build(self):
+        buf = self.buf
+        if not buf.path:
+            self.say('save the file first  (:w NAME)', err=True)
+            return
+        if buf.modified:
+            self.save()
+        fz = self.fz()
+        if not fz:
+            self.say('cannot find fz (set $FZ)', err=True)
+            return
+        tmp = tempfile.mkdtemp(prefix='fzide-')
+        try:
+            cmd = [fz, buf.path, '--run', '-o', os.path.join(tmp, 'prog.c')]
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True,
+                                   timeout=60,
+                                   cwd=os.path.dirname(buf.path) or '.')
+            except subprocess.TimeoutExpired:
+                self.out = ['timed out after 60 seconds']
+                self.out_status = ('timeout', False, False)
+                self.show_out = True
+                self.say('timed out', err=True)
+                return
+            except FileNotFoundError:
+                self.say('cannot run fz', err=True)
+                return
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        self.diags = parse_diags(p.stderr)
+        self.diags_i = 0
+        body = (p.stdout + p.stderr).rstrip('\n').split('\n')
+        if not p.stdout.strip() and not p.stderr.strip():
+            body = ['(no output)']
+        self.out = body
+        leaked = 'leaked allocation' in p.stderr
+        ok = (p.returncode == 0 and not leaked)
+        self.out_status = (p.returncode, ok, leaked)
+        self.show_out = True
+        if ok:
+            self.say('ran clean - exit 0')
+        elif leaked:
+            self.say('leaked memory - free() something', err=True)
+        elif self.diags:
+            self.say('%d error(s) - F6 to jump' % len(self.diags), err=True)
+        else:
+            self.say('exit %d' % p.returncode, err=True)
+        if self.diags:
+            self.goto_diag(0)
+        self.layout()
+
+    def goto_diag(self, i):
+        if not self.diags:
+            self.say('no errors to jump to', err=True)
+            return
+        self.diags_i = i % len(self.diags)
+        d = self.diags[self.diags_i]
+        buf = self.buf
+        buf.cy = max(0, min(d['line'] - 1, len(buf.lines) - 1))
+        buf.cx = max(0, min(d['col'] - 1, len(buf.lines[buf.cy])))
+        self.say('error %d/%d  line %d: %s'
+                 % (self.diags_i + 1, len(self.diags), d['line'], d['msg']),
+                 err=True)
+
+    # ---------------- docs
+
+    def word_under_cursor(self):
+        """the identifier at the cursor, or the next one on the line"""
+        line = self.buf.line()
+        if not line:
+            return ''
+        ok = lambda c: c.isalnum() or c == '_'
+        i = min(self.buf.cx, len(line) - 1)
+        if not ok(line[i]):
+            while i < len(line) and not ok(line[i]):
+                i += 1
+            if i >= len(line):
+                return ''
+        while i > 0 and ok(line[i - 1]):
+            i -= 1
+        j = i
+        while j < len(line) and ok(line[j]):
+            j += 1
+        return line[i:j]
+
+    def show_docs(self):
+        """show the doc passage that best explains the word under the cursor."""
+        word = self.word_under_cursor()
+        if not word:
+            self.say('no word under the cursor', err=True)
+            return
+        here = os.path.dirname(os.path.realpath(__file__))
+        root = os.path.normpath(os.path.join(here, '..'))
+        if not os.path.exists(os.path.join(root, 'docs')):
+            root = os.path.expanduser('~/Downloads/flowerzzz')
+
+        pat = re.compile(r'\b%s\b' % re.escape(word))
+        scored = []
+        for f in ('docs/LIBS.md', 'README.md', 'man/fz.1'):
+            path = os.path.join(root, f)
+            if not os.path.exists(path):
+                continue
+            try:
+                lines = open(path, errors='replace').read().split('\n')
+            except OSError:
+                continue
+            for i, l in enumerate(lines):
+                if not pat.search(l):
+                    continue
+                score = 0
+                stripped = l.strip()
+                if stripped.startswith('#'):
+                    score += 6                    # a heading names the thing
+                if re.search(r'^\s*[|`*]*%s\s*\(' % re.escape(word), l):
+                    score += 5                    # a signature
+                if re.search(r'`%s`' % re.escape(word), l):
+                    score += 3                    # quoted as an identifier
+                if re.search(r'\.%s\b' % re.escape(word), l):
+                    score += 2                    # a method call
+                if stripped.startswith(word):
+                    score += 2
+                if f == 'docs/LIBS.md':
+                    score += 1                    # the API reference wins ties
+                score -= min(4, l.count(' ')) // 6
+                scored.append((score, f, i, lines))
+
+        if not scored:
+            self.say('no docs for "%s"' % word, err=True)
+            return
+        scored.sort(key=lambda t: (-t[0], t[1], t[2]))
+        if scored[0][0] < 2:
+            # an incidental mention is worse than no answer
+            self.say('no docs for "%s" - not a builtin or keyword' % word, err=True)
+            return
+        _, f, i, lines = scored[0]
+        hits = ['%s:%d' % (f, i + 1)]
+        hits.extend('  ' + x for x in lines[i:i + 8])
+        more = ['%s:%d' % (g[1], g[2] + 1) for g in scored[1:4]]
+        if more:
+            hits.append('')
+            hits.append('  also: ' + ', '.join(more))
+        self.popup(word, hits[:26])
+
+    def popup(self, title, lines):
+        h, w = self.scr.getmaxyx()
+        bh = min(len(lines) + 3, h - 2)
+        bw = min(max(len(title) + 8, 72), w - 2)
+        y = max(0, (h - bh) // 2)
+        x = max(0, (w - bw) // 2)
+        win = curses.newwin(bh, bw, y, x)
+        win.keypad(True)
+        win.erase()
+        put(win, 0, 0, ' ' * (bw - 1), self.col['BAR'], bw - 1)
+        put(win, 0, 1, ' %s ' % title, self.col['BAR'] | curses.A_BOLD, bw - 2)
+        for i, l in enumerate(lines[:bh - 1]):
+            put(win, i + 1, 1, l, 0, bw - 2)
+        put(win, bh - 1, 1, ' any key ', self.col['LINENO'], bw - 2)
+        win.refresh()
+        win.get_wch()
+        del win
+        self.scr.touchwin()
+
+    # ---------------- saving
+
+    def save(self):
+        buf = self.buf
+        if not buf.path:
+            self.say('no filename - use :w NAME', err=True)
+            return False
+        try:
+            with open(buf.path, 'w') as fh:
+                fh.write('\n'.join(buf.lines) + '\n')
+        except OSError as e:
+            self.say(str(e), err=True)
+            return False
+        buf.modified = False
+        self.say('wrote %s (%d lines)' % (buf.name, len(buf.lines)))
+        return True
+
+    # ---------------- ex commands
+
+    def command(self, text):
+        t = text.strip()
+        if not t:
+            return
+        if t.startswith('!'):
+            self.shell(t[1:])
+            return
+        parts = t.split(None, 1)
+        cmd, arg = parts[0], (parts[1] if len(parts) > 1 else '')
+        if cmd in ('w', 'write'):
+            if arg:
+                self.buf.path = os.path.abspath(arg)
+                self.bufs[self.buf.path] = self.buf
+            self.save()
+            self.refresh_tree()
+        elif cmd in ('q', 'quit'):
+            self.close_buffer()
+        elif cmd in ('q!', 'quit!'):
+            self.discard_buffer()
+        elif cmd in ('wq', 'x'):
+            if self.save():
+                self.close_buffer()
+        elif cmd in ('e', 'edit'):
+            if arg:
+                self.open_file(arg)
+        elif cmd == 'new':
+            name = arg or 'untitled.fz'
+            if not name.endswith('.fz'):
+                name += '.fz'
+            if os.path.exists(name):
+                self.say('%s exists' % name, err=True)
+                return
+            try:
+                with open(name, 'w') as fh:
+                    fh.write('main() : void {\n    println("hello");\n}\n')
+            except OSError as e:
+                self.say(str(e), err=True)
+                return
+            self.open_file(name)
+            self.refresh_tree()
+            self.say('created %s' % name)
+        elif cmd == 'run':
+            self.run_build()
+        elif cmd == 'cnext':
+            self.goto_diag(self.diags_i + 1)
+        elif cmd == 'tree':
+            self.show_tree = not self.show_tree
+            self.layout()
+        elif cmd == 'out':
+            self.show_out = not self.show_out
+            self.layout()
+        else:
+            self.say('unknown command: %s' % cmd, err=True)
+
+    def shell(self, cmd):
+        try:
+            p = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                               timeout=30)
+            text = (p.stdout + p.stderr).rstrip('\n').split('\n')
+            self.out = text if text != [''] else ['(no output)']
+            self.out_status = (p.returncode, p.returncode == 0, False)
+            self.show_out = True
+            self.layout()
+            self.say('!%s -> %d' % (cmd, p.returncode), err=p.returncode != 0)
+        except Exception as e:
+            self.say(str(e), err=True)
+
+    def close_buffer(self):
+        if self.buf.modified:
+            self.say('unsaved changes - :q! discards, :w saves', err=True)
+            return
+        self.discard_buffer()
+
+    def discard_buffer(self):
+        p = self.cur
+        if p in self.bufs:
+            del self.bufs[p]
+        self.order = [x for x in self.order if x != p]
+        if self.order:
+            self.cur = self.order[0]
+        else:
+            self.running = False
+
+    # ---------------- drawing
+
+    def draw(self):
+        self.layout()
+        scr = self.scr
+        scr.erase()
+        if self.tree_w:
+            self.draw_tree(0, 0, self.edit_h, self.tree_w)
+        self.draw_editor(0, self.tree_w, self.edit_h, self.w - self.tree_w)
+        if self.out_h:
+            self.draw_out(self.edit_h, 0, self.out_h, self.w)
+        self.draw_status(self.h - 2)
+        self.draw_cmdline(self.h - 1)
+
+        if self.focus == 'edit' and self.mode != 'COMMAND':
+            ry = self.buf.cy - self.buf.top
+            rx = self.tree_w + self.gutter + (self.buf.cx - self.buf.xoff)
+            if 0 <= ry < self.edit_h:
+                try:
+                    scr.move(ry, max(0, min(self.w - 1, rx)))
+                except curses.error:
+                    pass
+        elif self.focus == 'tree':
+            try:
+                scr.move(1 + self.tree_sel, 1)
+            except curses.error:
+                pass
+        scr.refresh()
+
+    def draw_tree(self, y, x, hh, ww):
+        scr = self.scr
+        for yy in range(hh):
+            put(scr, y + yy, x, ' ' * ww, self.col['BAR'], ww)
+        put(scr, y, x, ' files '.ljust(ww - 1), self.col['BAR'] | curses.A_BOLD, ww - 1)
+        rows = hh - 2
+        if self.tree_sel >= rows and rows > 0:
+            self.tree_sel = rows - 1
+        for i, f in enumerate(self.tree[:rows]):
+            b = self.bufs.get(os.path.abspath(f))
+            mark = '*' if (b and b.modified) else ' '
+            attr = self.col['HIT'] if i == self.tree_sel else self.col['DIR']
+            if self.cur and os.path.abspath(f) == self.cur:
+                attr |= curses.A_BOLD
+            put(scr, y + 1 + i, x, (' ' + f).ljust(ww - 2) + mark, attr, ww - 1)
+        if self.focus == 'tree':
+            put(scr, y + hh - 1, x, ' j/k Enter'.ljust(ww - 1),
+                self.col['BAR'] | curses.A_DIM, ww - 1)
+
+    def draw_editor(self, y, x, hh, ww):
+        scr = self.scr
+        buf = self.buf
+        g = self.gutter
+        textw = max(1, ww - g)
+        if buf.cy < buf.top:
+            buf.top = buf.cy
+        if buf.cy >= buf.top + hh:
+            buf.top = buf.cy - hh + 1
+        if buf.cx < buf.xoff:
+            buf.xoff = buf.cx
+        if buf.cx >= buf.xoff + textw:
+            buf.xoff = buf.cx - textw + 1
+
+        lo = hi = -1
+        if self.visual:
+            lo, hi = sorted((self.vstart, buf.cy))
+
+        for i in range(hh):
+            ln = buf.top + i
+            yy = y + i
+            if ln >= len(buf.lines):
+                put(scr, yy, x, ' ' * ww, 0, ww)
+                continue
+            cur = (ln == buf.cy)
+            put(scr, yy, x, ' ' * ww, self.col['CUR'] if cur else 0, ww)
+            num = str(ln + 1).rjust(g - 2) + ' '
+            put(scr, yy, x, num, self.col['LINENO'], g)
+            text = buf.lines[ln]
+            seg = text[buf.xoff:buf.xoff + textw]
+            kinds = [None] * len(seg)
+            for s, e, kind in tokenize(text):
+                a = max(s, buf.xoff)
+                b = min(e, buf.xoff + len(seg))
+                for k in range(a, b):
+                    kinds[k - buf.xoff] = kind
+            for k, ch in enumerate(seg):
+                if ch == '\t':
+                    ch = ' '
+                attr = self.col[kinds[k]] if kinds[k] else 0
+                if cur:
+                    attr |= self.col['CUR']
+                if lo <= ln <= hi:
+                    attr = self.col['HIT']
+                put(scr, yy, x + g + k, ch, attr, textw - k)
+
+    def draw_out(self, y, x, hh, ww):
+        scr = self.scr
+        for i in range(hh):
+            put(scr, y + i, x, ' ' * ww, 0, ww)
+        put(scr, y, x, '-' * ww, self.col['LINENO'], ww)
+        if self.out_status:
+            rc, ok, leaked = self.out_status
+            if leaked:
+                head, attr = ' LEAKED MEMORY ', self.col['ERR']
+            elif ok:
+                head, attr = ' exit 0 ', self.col['OK']
+            else:
+                head, attr = ' exit %s ' % rc, self.col['ERR']
+        else:
+            head, attr = ' output ', self.col['LINENO']
+        put(scr, y, x + 2, head, attr | curses.A_BOLD, max(1, ww - 3))
+        for i, l in enumerate(self.out[:hh - 1]):
+            a = 0
+            if 'error[' in l or 'leaked' in l:
+                a = self.col['ERR']
+            elif l.strip().startswith('-->'):
+                a = self.col['WARN']
+            put(scr, y + 1 + i, x, l, a, ww - 1)
+
+    def draw_status(self, y):
+        scr = self.scr
+        buf = self.buf
+        mod = ' +' if buf.modified else ''
+        left = ' %s  %s%s ' % (self.mode, buf.name, mod)
+        right = ' %d:%-3d %d%% ' % (buf.cy + 1, buf.cx + 1,
+                                    int(100 * (buf.cy + 1) / max(1, len(buf.lines))))
+        if self.mode == 'INSERT':
+            attr = self.col['OK'] | curses.A_REVERSE
+        elif self.mode == 'VISUAL':
+            attr = self.col['DECL'] | curses.A_REVERSE
+        else:
+            attr = self.col['BAR']
+        put(scr, y, 0, ' ' * self.w, attr, self.w)
+        put(scr, y, 0, left, attr | curses.A_BOLD, self.w)
+        put(scr, y, max(0, self.w - len(right) - 1), right, attr, self.w)
+
+    def draw_cmdline(self, y):
+        scr = self.scr
+        if self.mode in ('COMMAND', 'SEARCH'):
+            pre = ':' if self.mode == 'COMMAND' else '/'
+            put(scr, y, 0, (pre + self.cmd).ljust(self.w), 0, self.w)
+        else:
+            attr = self.col['ERR'] if self.err else self.col['LINENO']
+            put(scr, y, 0, self.msg.ljust(self.w), attr, self.w)
+
+    # ---------------- editing primitives
+
+    def begin_insert(self):
+        """one undo step per insert session, the way vim does it"""
+        self.buf.snap()
+        self.in_insert = True
+
+    def insert_char(self, ch):
+        buf = self.buf
+        line = buf.line()
+        buf.lines[buf.cy] = line[:buf.cx] + ch + line[buf.cx:]
+        buf.cx += 1
+        buf.modified = True
+
+    def newline(self):
+        buf = self.buf
+        line = buf.line()
+        indent = re.match(r'[ \t]*', line).group(0)
+        before, after = line[:buf.cx], line[buf.cx:]
+        if before.rstrip().endswith('{'):
+            indent += '    '
+        buf.lines[buf.cy] = before
+        buf.lines.insert(buf.cy + 1, indent + after)
+        buf.cy += 1
+        buf.cx = len(indent)
+        buf.modified = True
+
+    def backspace(self):
+        buf = self.buf
+        if buf.cx == 0:
+            if buf.cy == 0:
+                return
+            prev = buf.lines[buf.cy - 1]
+            buf.lines[buf.cy - 1] = prev + buf.line()
+            del buf.lines[buf.cy]
+            buf.cy -= 1
+            buf.cx = len(prev)
+            buf.modified = True
+            return
+        line = buf.line()
+        buf.lines[buf.cy] = line[:buf.cx - 1] + line[buf.cx:]
+        buf.cx -= 1
+        buf.modified = True
+
+    def delete_line(self):
+        buf = self.buf
+        buf.snap()
+        if len(buf.lines) == 1:
+            buf.lines = ['']
+        else:
+            del buf.lines[buf.cy]
+            buf.cy = min(buf.cy, len(buf.lines) - 1)
+        buf.cx = 0
+        buf.modified = True
+
+    def paste(self, after=True):
+        buf = self.buf
+        if not self.yank:
+            return
+        buf.snap()
+        at = buf.cy + (1 if after else 0)
+        buf.lines.insert(at, self.yank)
+        buf.cy = at
+        buf.cx = 0
+        buf.modified = True
+
+    def motion(self, key):
+        buf = self.buf
+        n = int(self.count) if self.count else 1
+        self.count = ''
+        if key == 'h':
+            buf.cx = max(0, buf.cx - n)
+        elif key == 'l':
+            buf.cx = min(len(buf.line()), buf.cx + n)
+        elif key == 'j':
+            buf.cy = min(len(buf.lines) - 1, buf.cy + n)
+            buf.cx = min(buf.cx, len(buf.line()))
+        elif key == 'k':
+            buf.cy = max(0, buf.cy - n)
+            buf.cx = min(buf.cx, len(buf.line()))
+        elif key == '0':
+            buf.cx = 0
+        elif key == '^':
+            line = buf.line()
+            buf.cx = len(line) - len(line.lstrip())
+        elif key == '$':
+            buf.cx = max(0, len(buf.line()) - 1) if buf.line() else 0
+        elif key == 'w':
+            for _ in range(n):
+                self.word_forward()
+        elif key == 'b':
+            for _ in range(n):
+                self.word_back()
+        elif key == 'G':
+            buf.cy = len(buf.lines) - 1
+            buf.cx = 0
+        elif key == 'd':
+            self.page(n // 2 or 1, 1)
+        elif key == 'u':
+            self.page(n // 2 or 1, -1)
+
+    def word_forward(self):
+        buf = self.buf
+        line = buf.line()
+        i = buf.cx
+        while i < len(line) and (line[i].isalnum() or line[i] == '_'):
+            i += 1
+        while i < len(line) and not (line[i].isalnum() or line[i] == '_'):
+            i += 1
+        if i >= len(line) and buf.cy < len(buf.lines) - 1:
+            buf.cy += 1
+            buf.cx = 0
+            nxt = buf.line()
+            buf.cx = len(nxt) - len(nxt.lstrip())
+        else:
+            buf.cx = min(i, len(line))
+
+    def word_back(self):
+        buf = self.buf
+        line = buf.line()
+        i = buf.cx
+        if i == 0:
+            if buf.cy > 0:
+                buf.cy -= 1
+                buf.cx = max(0, len(buf.line()) - 1)
+            return
+        i -= 1
+        while i > 0 and not (line[i].isalnum() or line[i] == '_'):
+            i -= 1
+        while i > 0 and (line[i - 1].isalnum() or line[i - 1] == '_'):
+            i -= 1
+        buf.cx = i
+
+    def page(self, n, sign):
+        buf = self.buf
+        buf.cy = max(0, min(len(buf.lines) - 1, buf.cy + sign * self.edit_h * n // 2))
+        buf.cx = min(buf.cx, len(buf.line()))
+
+    def search(self, pattern, forward=True):
+        if not pattern:
+            return
+        buf = self.buf
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            self.say('bad pattern: %s' % e, err=True)
+            return
+        total = len(buf.lines)
+        order = range(1, total + 1) if forward else range(1, total + 1)
+        step = 1 if forward else -1
+        y = buf.cy
+        for _ in range(total):
+            y = (y + step) % total
+            if rx.search(buf.lines[y]):
+                buf.cy = y
+                m = rx.search(buf.lines[y])
+                buf.cx = m.start()
+                self.say('/%s' % pattern)
+                return
+        self.say('not found: %s' % pattern, err=True)
+
+    # ---------------- key handling
+
+    def handle(self, ch):
+        if self.mode == 'COMMAND':
+            if ch == '\x1b':
+                self.mode = 'NORMAL'
+                self.cmd = ''
+            elif ch in ('\n', '\r', curses.KEY_ENTER):
+                cmd, self.cmd = self.cmd, ''
+                self.mode = 'NORMAL'
+                self.command(cmd)
+            elif ch in ('\x7f', '\b', curses.KEY_BACKSPACE):
+                self.cmd = self.cmd[:-1]
+            elif isinstance(ch, str) and ch.isprintable():
+                self.cmd += ch
+            return
+
+        if self.mode == 'SEARCH':
+            if ch == '\x1b':
+                self.mode = 'NORMAL'
+                self.cmd = ''
+            elif ch in ('\n', '\r', curses.KEY_ENTER):
+                pat, self.cmd = self.cmd, ''
+                self.mode = 'NORMAL'
+                self.last_search = pat
+                self.search(pat, True)
+            elif ch in ('\x7f', '\b', curses.KEY_BACKSPACE):
+                self.cmd = self.cmd[:-1]
+            elif isinstance(ch, str) and ch.isprintable():
+                self.cmd += ch
+            return
+
+        if self.mode == 'INSERT':
+            self.handle_insert(ch)
+            return
+
+        self.handle_normal(ch)
+
+    def handle_insert(self, ch):
+        buf = self.buf
+        if ch == '\x1b':
+            self.mode = 'NORMAL'
+            buf.cx = max(0, min(buf.cx - 1, max(0, len(buf.line()) - 1)))
+            return
+        if ch in ('\n', '\r', curses.KEY_ENTER):
+            self.newline()
+        elif ch in ('\x7f', '\b', curses.KEY_BACKSPACE):
+            self.backspace()
+        elif ch == '\t':
+            for _ in range(4):
+                self.insert_char(' ')
+        elif ch == curses.KEY_LEFT:
+            buf.cx = max(0, buf.cx - 1)
+        elif ch == curses.KEY_RIGHT:
+            buf.cx = min(len(buf.line()), buf.cx + 1)
+        elif ch == curses.KEY_UP:
+            buf.cy = max(0, buf.cy - 1)
+            buf.cx = min(buf.cx, len(buf.line()))
+        elif ch == curses.KEY_DOWN:
+            buf.cy = min(len(buf.lines) - 1, buf.cy + 1)
+            buf.cx = min(buf.cx, len(buf.line()))
+        elif ch == curses.KEY_HOME:
+            buf.cx = 0
+        elif ch == curses.KEY_END:
+            buf.cx = len(buf.line())
+        elif ch == curses.KEY_DC:
+            line = buf.line()
+            if buf.cx < len(line):
+                buf.snap()
+                buf.lines[buf.cy] = line[:buf.cx] + line[buf.cx + 1:]
+                buf.modified = True
+            elif buf.cy < len(buf.lines) - 1:
+                buf.snap()
+                buf.lines[buf.cy] = line + buf.lines[buf.cy + 1]
+                del buf.lines[buf.cy + 1]
+                buf.modified = True
+        elif isinstance(ch, str) and ch.isprintable():
+            self.insert_char(ch)
+
+    def handle_normal(self, ch):
+        buf = self.buf
+
+        if ch == curses.KEY_F1:
+            self.popup('help', HELP)
+            return
+        if ch == curses.KEY_F2:
+            self.save()
+            return
+        if ch == curses.KEY_F3:
+            self.show_tree = not self.show_tree
+            self.layout()
+            return
+        if ch == curses.KEY_F4:
+            self.show_out = not self.show_out
+            self.layout()
+            return
+        if ch == curses.KEY_F5:
+            self.run_build()
+            return
+        if ch == curses.KEY_F6:
+            self.goto_diag(self.diags_i + 1)
+            return
+
+        if ch == '\x02':                      # Ctrl-B
+            self.show_tree = not self.show_tree
+            self.layout()
+            return
+        if ch == '\x17':                      # Ctrl-W
+            self.focus = 'tree' if self.focus == 'edit' else 'edit'
+            return
+        if ch == '\x12':                      # Ctrl-R
+            if not buf.do_redo():
+                self.say('nothing to redo', err=True)
+            return
+
+        if self.focus == 'tree':
+            if ch == 'j':
+                self.tree_sel = min(len(self.tree) - 1, self.tree_sel + 1)
+            elif ch == 'k':
+                self.tree_sel = max(0, self.tree_sel - 1)
+            elif ch in ('\n', '\r', curses.KEY_ENTER):
+                if self.tree:
+                    self.open_file(self.tree[self.tree_sel])
+                    self.focus = 'edit'
+            elif ch == 'q':
+                self.focus = 'edit'
+            return
+
+        if self.pending == 'g':
+            self.pending = ''
+            if ch == 'g':
+                buf.cy = 0
+                buf.cx = 0
+            return
+        if self.pending == 'd':
+            self.pending = ''
+            if ch == 'd':
+                self.delete_line()
+            return
+        if self.pending == 'y':
+            self.pending = ''
+            if ch == 'y':
+                self.yank = buf.line()
+                self.say('1 line yanked')
+            return
+
+        if ch.isdigit() and (self.count or ch != '0'):
+            self.count += ch
+            return
+
+        if ch == '\x1b':
+            self.visual = False
+            self.count = ''
+            self.pending = ''
+            return
+
+        if ch in 'hjklwbe0^$G':
+            self.motion(ch)
+            return
+        if ch == 'g':
+            self.pending = 'g'
+            return
+        if ch == 'i':
+            self.begin_insert()
+            self.mode = 'INSERT'
+            return
+        if ch == 'a':
+            buf.cx = min(len(buf.line()), buf.cx + 1)
+            self.begin_insert()
+            self.mode = 'INSERT'
+            return
+        if ch == 'A':
+            buf.cx = len(buf.line())
+            self.begin_insert()
+            self.mode = 'INSERT'
+            return
+        if ch == 'I':
+            line = buf.line()
+            buf.cx = len(line) - len(line.lstrip())
+            self.begin_insert()
+            self.mode = 'INSERT'
+            return
+        if ch == 'o':
+            buf.snap()
+            buf.lines.insert(buf.cy + 1, '')
+            buf.cy += 1
+            buf.cx = 0
+            buf.modified = True
+            self.begin_insert()
+            self.mode = 'INSERT'
+            return
+        if ch == 'O':
+            self.begin_insert()
+            buf.lines.insert(buf.cy, '')
+            buf.cx = 0
+            buf.modified = True
+            self.mode = 'INSERT'
+            return
+        if ch == 'x':
+            line = buf.line()
+            if buf.cx < len(line):
+                buf.snap()
+                buf.lines[buf.cy] = line[:buf.cx] + line[buf.cx + 1:]
+                buf.modified = True
+            return
+        if ch == 'd':
+            self.pending = 'd'
+            return
+        if ch == 'y':
+            self.pending = 'y'
+            return
+        if ch == 'p':
+            self.paste(True)
+            return
+        if ch == 'P':
+            self.paste(False)
+            return
+        if ch == 'u':
+            if not buf.do_undo():
+                self.say('already at the oldest change', err=True)
+            return
+        if ch == 'V':
+            self.visual = not self.visual
+            self.vstart = buf.cy
+            return
+        if ch == ':':
+            self.mode = 'COMMAND'
+            self.cmd = ''
+            return
+        if ch == '/':
+            self.mode = 'SEARCH'
+            self.cmd = ''
+            return
+        if ch == 'n':
+            self.search(self.last_search, True)
+            return
+        if ch == 'N':
+            self.search(self.last_search, False)
+            return
+        if ch == 'K':
+            self.show_docs()
+            return
+        if ch == 'q':
+            self.close_buffer()
+            return
+
+    # ---------------- loop
+
+    def run(self):
+        while self.running:
+            self.draw()
+            try:
+                ch = self.scr.get_wch()
+            except curses.error:
+                continue
+            if ch == curses.KEY_RESIZE:
+                self.layout()
+                self.scr.clear()
+                continue
+            if isinstance(ch, str) and ch == '\x03':
+                break
+            try:
+                self.handle(ch)
+            except Exception as e:      # never die mid-edit
+                self.say('%s: %s' % (type(e).__name__, e), err=True)
+
+
+def selfcheck():
+    """headless sanity check of the parts that do not need a terminal."""
+    fails = []
+
+    def eq(got, want, what):
+        if got != want:
+            fails.append('%s: got %r, want %r' % (what, got, want))
+
+    def toks(line):
+        return [(k, line[a:b]) for a, b, k in tokenize(line)]
+
+    eq(toks('skeleton Dog {'),
+       [('DECL', 'skeleton'), ('FUNC', 'Dog'), ('PUNCT', '{')], 'declaration')
+    eq(toks('    hermetic int age;'),
+       [('KEYWORD', 'hermetic'), ('TYPE', 'int'), ('PUNCT', 'age'), ('PUNCT', ';')],
+       'modifier and type')
+    eq(toks('println("hi");'),
+       [('BUILTIN', 'println'), ('PUNCT', '('), ('STRING', '"hi"'),
+        ('PUNCT', ')'), ('PUNCT', ';')], 'builtin call')
+    eq(toks('// a comment'), [('COMMENT', '// a comment')], 'line comment')
+    eq(toks('exists int[] xs = [1, 2];'),
+       [('KEYWORD', 'exists'), ('TYPE', 'int'), ('PUNCT', '['),
+        ('PUNCT', ']'), ('PUNCT', 'xs'), ('PUNCT', '='), ('PUNCT', '['),
+        ('NUMBER', '1'), ('PUNCT', ','), ('NUMBER', '2'), ('PUNCT', ']'),
+        ('PUNCT', ';')], 'array literal')
+    eq(toks('my.name = n;')[0], ('KEYWORD', 'my'), 'my is a keyword')
+    eq(toks('my.name = n;')[2], ('FIELD', 'name'), 'field after my.')
+    eq(toks('free(x);')[0], ('KEYWORD', 'free'), 'free is a keyword')
+    eq(toks('split(csv, ",")')[0], ('BUILTIN', 'split'), 'builtin function')
+    eq(toks('birthday() : void {')[0], ('FUNC', 'birthday'), 'procedure definition')
+    eq(toks(r'"a \" b"'), [('STRING', r'"a \" b"')], 'escaped quote in a string')
+    eq(toks('x = 1 // trailing')[3:], [('COMMENT', '// trailing')],
+       'comment after code')
+    eq(toks(''), [], 'empty line')
+
+    d = parse_diags('error[FZ0001]: boom\n  --> t.fz:7:3\n   |\n 7 | x\n')
+    eq(len(d), 1, 'one diagnostic')
+    eq((d[0]['line'], d[0]['col'], d[0]['msg']), (7, 3, 'boom'), 'diagnostic fields')
+    eq(parse_diags('all good'), [], 'no diagnostics')
+    eq(len(parse_diags('error[FZ0002]: a\n --> f:1:1\n'
+                       'error[FZ0003]: b\n --> f:9:2\n')), 2, 'two diagnostics')
+
+    n = 17
+    if fails:
+        for f in fails:
+            print('FAIL %s' % f)
+        print('fzide: selfcheck FAILED (%d of %d)' % (len(fails), n))
+        return 1
+    print('fzide: selfcheck ok (%d cases)' % n)
+    return 0
+
+
+def main(argv):
+    paths = argv[1:] or []
+    if paths and paths[0] in ('-h', '--help'):
+        print(__doc__)
+        return 0
+    if paths and paths[0] == '--selfcheck':
+        return selfcheck()
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.stderr.write('fzide needs a terminal - run it from a shell, '
+                         'or use --selfcheck for a headless check\n')
+        return 1
+    os.environ.setdefault('ESCDELAY', '25')
+    curses.wrapper(lambda scr: App(scr, paths).run())
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

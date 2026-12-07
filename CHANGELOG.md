@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — fzide, the bundled editor
+
+`fzide` now lives in `editor/` and installs with `make install`. A modal editor
+for the language rather than a general one: F5 builds and runs, compiler errors
+jump to their line with F6, K opens the docs for the word under the cursor, and
+the output pane flags leaked allocations. Highlighting covers `skeleton`,
+`trait`, `choice`, `my.field` and the full builtin list.
+
+`make test` runs `fzide --selfcheck` too, which exercises the tokenizer and the
+diagnostic parser without needing a terminal.
+
 ## 2.3.0 — the optimisation knob, and a link bug it exposed
 
 `gcc -O2` was hardcoded. The compiler frontend does no optimisation of its

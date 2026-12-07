@@ -2,6 +2,7 @@
 #
 #   make            compile-check + run the test suite
 #   make test       run the test suite
+#   make ide        open fzide in the current directory
 #   make install    install to PREFIX (default ~/.local)
 #   make uninstall  remove installed files
 #   make dist       build a release tarball in dist/
@@ -16,15 +17,20 @@ VERSION    := $(shell awk -F"'" '/^VERSION = /{print $$2}' flowerzzz.py)
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 
-.PHONY: all test install uninstall dist clean help
+.PHONY: all test ide install uninstall dist clean help
 
 all: test
 
 help:
-	@sed -n '3,8p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,9p' Makefile | sed 's/^# \{0,1\}//'
 
 test:
 	@sh tests/run_tests.sh
+	@$(PYTHON) editor/fzide --selfcheck
+
+# the bundled editor; opens the current directory
+ide:
+	@$(PYTHON) editor/fzide $(wildcard *.fz)
 
 # Install the compiler, its runtime, the wrapper and the man page.
 # The wrapper resolves its own path through readlink -f, so it can be
@@ -41,11 +47,14 @@ install:
 	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR)/fzlib.7
 	install -d $(DESTDIR)$(DATADIR)/lib
 	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
+	install -m 0755 editor/fzide          $(DESTDIR)$(BINDIR)/fzide
 	@echo "done. 'fz --version' should print $(VERSION)"
 	@echo "libraries installed to $(DATADIR)/lib, found by 'use' automatically"
+	@echo "'fzide' installed to $(BINDIR) - a modal editor for .fz files"
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fz
+	rm -f $(DESTDIR)$(BINDIR)/fzide
 	rm -f $(DESTDIR)$(MANDIR)/fz.1
 	rm -f $(DESTDIR)$(MANDIR)/fzlib.7
 	rm -rf $(DESTDIR)$(DATADIR)

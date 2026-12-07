@@ -1,0 +1,71 @@
+# fzide — the editor that ships with flowerzzz
+
+A modal editor for **flowerzzz**. One Python file, no dependencies beyond
+`curses`. Keys are vim's; the rest of it knows about fz.
+
+```bash
+./editor/fzide                 # empty buffer
+./editor/fzide examples/tour.fz
+make install                   # puts `fzide` on PATH next to `fz`
+```
+
+It looks for the compiler next door (`../fz`), so a fresh checkout works without
+installing anything.
+
+## Why not just vim
+
+Three things vim cannot do:
+
+**F5 builds and runs.** Saves first, compiles into a temp dir (no `.c` files or
+binaries littering your project), runs it, and shows stdout in a pane. The pane
+header turns green on `exit 0`, red on failure, and red with `LEAKED MEMORY` if
+the runtime reported an allocation you never freed.
+
+**Errors land on the line.** fz's diagnostics are parsed, so a failed build
+jumps the cursor to the offending line and the message sits in the status bar.
+`F6` cycles through them.
+
+**K shows the docs.** With the cursor on any name — `split`, `skeleton`,
+`ensure` — press `K` and get the matching passage from `docs/LIBS.md`,
+`README.md` or `man/fz.1` in a popup.
+
+Highlighting is fz-aware too: `skeleton`/`trait`/`choice` names, procedure
+definitions, `my.field` access, and the full builtin list are each their own
+colour.
+
+## Keys
+
+| moving | | editing | | fz |
+|---|---|---|---|---|
+| `h j k l` | char / line | `i` `a` `A` `I` | insert | `F5` build & run |
+| `w b e` | word | `o` `O` | new line | `F6` next error |
+| `0 ^ $` | line ends | `x` | delete char | `K` docs for word |
+| `gg` `G` | file ends | `dd` `yy` `p` | cut / copy / paste | `F1` help |
+| `Ctrl-D` `Ctrl-U` | page | `u` `Ctrl-R` | undo / redo | `F2` save |
+| `/` `n` `N` | search | `V` | visual line | `F4` output pane |
+| `Ctrl-W` | focus file list | | | `Ctrl-B` file list |
+
+`:` commands: `:w` `:q` `:q!` `:wq` `:e FILE` `:new NAME` `:run` `:cnext`
+`:tree` `:out` `:!shell command`
+
+Numbers work as counts (`5j`, `3x`). Undo is per insert session, the way vim
+does it, so one `u` removes a whole paragraph you just typed.
+
+## Notes
+
+* **Auto-indent.** Enter after `{` adds four spaces; otherwise it keeps the
+  current indentation.
+* **No stray files.** Builds happen in `tempfile.mkdtemp()`, removed afterwards.
+* **Unsaved buffers are protected.** `:q` refuses if the buffer is dirty.
+* **`$FZ`** overrides the compiler path. Otherwise it looks for `fz` next to
+  itself, then on `PATH`.
+* **`fzide --selfcheck`** runs the tokenizer and diagnostic parser without a
+  terminal. It is wired into `make test`.
+* **A crash never loses your work.** Exceptions in a key handler are caught and
+  shown in the message line; the loop keeps going.
+
+## Limits
+
+It is a focused editor, not vim. No registers beyond one yank buffer, no
+macros, no marks, no splits, no plugins. Visual mode is linewise only. If you
+need more than that, use vim with `:!fz % --run`.
