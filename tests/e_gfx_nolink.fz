@@ -1,0 +1,8 @@
+// e_gfx_nolink - a graphics program built without --gfx must be refused,
+// not silently linked into something that fails at run time.
+
+run() : void {
+    exists int c = gfx_begin(64, 64, "nope");
+    println(c);
+}
+run();

@@ -1,0 +1,27 @@
+// t_gfx - the graphics layer, exercised headless.
+//
+// The suite sets SDL_VIDEODRIVER=offscreen, so SDL opens a real window object
+// against no display and every call below is the real code path: same
+// renderer, same draw calls, same present. Nothing here touches a monitor.
+
+use "../lib/gfx.fz";
+
+run() : void {
+    exists Canvas c = new Canvas(200, 120, "t_gfx");
+    println(c.ok());
+    println(c.width());
+    println(c.height());
+    println(c);
+    c.clear(12, 14, 24);
+    c.rect(10, 10, 20, 20, 255, 0, 0);
+    c.rect_a(40, 10, 20, 20, 0, 255, 0, 128);
+    c.line(0, 0, 199, 119, 90, 200, 255);
+    c.pixel(100, 60, 255, 255, 255);
+    c.present();
+    println(c.now() >= 0);
+    println(c.key());
+    println(c.quit());
+    c.end();
+    free(c);
+}
+run();

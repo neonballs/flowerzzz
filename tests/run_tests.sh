@@ -98,6 +98,22 @@ checkexit() {
     fail=$((fail+1))
   fi
 }
+# graphics: run headless against SDL's offscreen driver, so the suite needs
+# no display. Real code path, no monitor.
+checkgfx() {
+  local name="$1" expect="$2" got err
+  err=$(SDL_VIDEODRIVER=offscreen python3 flowerzzz.py "tests/$name.fz" --gfx --run 2>&1 >/tmp/fz_gfx_out)
+  got=$(cat /tmp/fz_gfx_out)
+  if [ "$got" = "$expect" ] && [ -z "$err" ]; then
+    echo "  PASS  $name (headless, no leaks)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    [ -n "$err" ] && echo "        stderr:   $(echo "$err" | head -3 | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
 checkin() {
   local name="$1" input="$2" expect="$3" got
   got=$(printf "$input" | python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
@@ -236,6 +252,10 @@ checkerr e_horseback_twice "was already waited on"
 checkerr e_horseback_nottask "is not a task"
 checkerr e_horseback_builtin "horseback can only send a procedure you wrote"
 checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
+
+# ---- graphics: real SDL2, offscreen driver, no display required
+checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\ntrue\n0\nfalse'
+checkerr e_gfx_nolink "was not built with --gfx"
 
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

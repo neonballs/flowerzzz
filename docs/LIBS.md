@@ -523,6 +523,81 @@ The hidden layer is doing the work.
 
 ---
 
+## gfx — a real window
+
+The only library that needs something the compiler does not link by default.
+Build with `--gfx` or the compiler refuses the program by name:
+
+```
+fz game.fz --gfx --run
+```
+
+That flag does exactly two things: defines `FZ_GFX`, which unmasks the SDL2
+block in `fz_runtime.h`, and appends `-lSDL2` to the gcc line. Without it the
+link line is unchanged, so a program that never opens a window is still linked
+against libm and nothing else.
+
+**Backends are chosen at run time by SDL**, so one binary covers four cases:
+
+| environment | driver |
+|---|---|
+| Xorg on a desktop | `x11` |
+| Wayland, native | `wayland` — no XWayland |
+| bare console, no compositor | `KMSDRM` |
+| no display at all | `offscreen` (set `SDL_VIDEODRIVER=offscreen`) |
+
+`offscreen` is how the test suite runs `t_gfx` — same renderer, same draw
+calls, no monitor.
+
+```fz
+use "../lib/gfx.fz";
+
+exists Canvas c = new Canvas(640, 480, "hello");
+if (c.ok()) {
+    c.clear(12, 14, 24);
+    c.rect(100, 100, 64, 64, 255, 96, 48);
+    c.line(0, 0, 639, 479, 90, 200, 255);
+    c.present();
+    c.delay(16);
+}
+c.end();
+free(c);
+```
+
+| method | does |
+|---|---|
+| `ok()` | `bool` — did the window open |
+| `width()` / `height()` | `int` — live size, changes on resize |
+| `clear(r,g,b)` / `clear_a(r,g,b,a)` | fill the frame |
+| `rect(x,y,w,h,r,g,b)` / `rect_a(...)` | fill a rectangle |
+| `pixel(x,y,r,g,b)` | one pixel |
+| `line(x1,y1,x2,y2,r,g,b)` | one-pixel line |
+| `present()` | show the frame — nothing appears before this |
+| `delay(ms)` | sleep and yield to the compositor |
+| `now()` | `int` ms since the canvas opened, monotonic |
+| `key()` | `int` — `0` nothing, `-1` quit, else an SDL keycode |
+| `quit()` | `bool` — a quit has been requested |
+| `end()` | destroy everything, safe to call twice |
+
+Colours are 0-255 per component and alpha is honoured. The handle is an `int`,
+not a pointer, so it cannot be double-freed and costs the checker nothing.
+
+**Two things that will bite you.** Nothing is visible until `present()`. And a
+loop with no `delay` pegs a core and gets treated as hung by most compositors —
+`now()` exists so you can pace yourself properly:
+
+```fz
+exists int next = c.now();
+while (!c.quit()) {
+    // ... update and draw ...
+    c.present();
+    next = next + 16;                 // 60 Hz
+    exists int wait = next - c.now();
+    if (wait > 0) { c.delay(wait); }
+    if (c.key() == -1) { break; }
+}
+```
+
 ## The proof trio
 
 Not utilities — this is the checker, and `examples/proof.fz` is how it is used.

@@ -1,5 +1,5 @@
 .\" fzlib(7) - the flowerzzz libraries
-.TH FZLIB 7 "December 2026" "flowerzzz 2.9.5" "Miscellaneous"
+.TH FZLIB 7 "December 2026" "flowerzzz 2.9.6" "Miscellaneous"
 .SH NAME
 fzlib \- the standard libraries shipped with flowerzzz
 .SH DESCRIPTION
@@ -344,6 +344,65 @@ use "../lib/nnx.fz";
 seed(7);
 exists float loss = nn_train_xor(20000, 4, 4.0);
 println("converged: " + to_string(loss < 0.001));
+.fi
+.RE
+.SS gfx
+A window, in about forty lines of wrapper. This is the one library that needs
+something the compiler does not link by default, so a program using it must be
+built with
+.BR \-\-gfx ;
+without that flag the build is refused by name.
+.PP
+The C primitives are documented in
+.BR fz (1)
+under
+.BR GRAPHICS .
+.B Canvas
+turns them into a skeleton:
+.BR ok ,
+.BR width ,
+.BR height ,
+.BR clear ,
+.BR clear_a ,
+.BR rect ,
+.BR rect_a ,
+.BR pixel ,
+.BR line ,
+.BR present ,
+.BR delay ,
+.BR now ,
+.BR key ,
+.BR quit
+and
+.BR end .
+.PP
+SDL picks the video backend at run time, so the same binary runs on X11, on
+Wayland natively, on KMSDRM from a bare console, and headless:
+.PP
+.RS 4
+.nf
+SDL_VIDEODRIVER=offscreen ./prog
+.fi
+.RE
+.PP
+A frame is not visible until
+.BR present ,
+and a loop that never calls
+.B delay
+will peg a core and be treated as hung by most compositors.
+.PP
+.RS 4
+.nf
+use "../lib/gfx.fz";
+exists Canvas c = new Canvas(640, 480, "hello");
+if (c.ok()) {
+    c.clear(12, 14, 24);
+    c.rect(100, 100, 64, 64, 255, 96, 48);
+    c.present();
+    c.delay(16);
+}
+c.end();
+free(c);
 .fi
 .RE
 .SH THE PROOF CHECKER

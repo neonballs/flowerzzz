@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.9.6 — graphics
+
+The language can open a window. SDL2, opt-in, and the link line is untouched
+unless you ask for it.
+
+**`--gfx` is the only flag that links a third-party library.** It defines
+`FZ_GFX`, which unmasks a new block at the end of `fz_runtime.h`, and appends
+`-lSDL2`. A program that never calls a `gfx_` builtin is still linked against
+libm and nothing else. A program that *does* call one without the flag is now
+refused at build time, by name, with the fix in the message — instead of
+failing later at link with an undefined symbol.
+
+**Thirteen builtins, all of them thin.** `gfx_begin`, `gfx_clear`, `gfx_rect`,
+`gfx_pixel`, `gfx_line`, `gfx_present`, `gfx_now`, `gfx_delay`, `gfx_key`,
+`gfx_quit`, `gfx_width`, `gfx_height`, `gfx_end`. The canvas is an `int` handle,
+not a pointer: no ownership rules were added, it cannot be double-freed, and
+`gfx_end` is idempotent. Everything above a rectangle lives in `lib/gfx.fz` as
+the `Canvas` skeleton, written in flowerzzz like the other libraries.
+
+**One binary, four backends.** SDL picks its video driver at run time, so the
+same build runs on X11, on Wayland natively with no XWayland, on KMSDRM from a
+bare console, and on `offscreen` with no display at all. Raw `-lX11` would have
+covered exactly one of those and broken input under Wayland.
+
+**The renderer falls back.** It asks for accelerated plus vsync and drops to
+software if refused, because KMSDRM and offscreen often offer only software.
+
+Tests: `t_gfx` runs the real code path against `SDL_VIDEODRIVER=offscreen` and
+asserts a clean leak report; `e_gfx_nolink` proves the build is refused without
+the flag. `fz search --audit` is clean — all thirteen builtins are documented
+in the man page with matching signatures.
+
 ## 2.9.5 — the man pages, audited against the compiler
 
 Documentation only, plus one real index bug. Every claim below was tested by

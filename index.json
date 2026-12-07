@@ -1,5 +1,5 @@
 {
- "version": "2.9.5",
+ "version": "2.9.6",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -713,6 +713,215 @@
   },
   {
    "kind": "procedure",
+   "name": "clear",
+   "owner": "gfx",
+   "sig": "void clear(int r, int g, int b)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "clear_a",
+   "owner": "gfx",
+   "sig": "void clear_a(int r, int g, int b, int a)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "delay",
+   "owner": "gfx",
+   "sig": "void delay(int ms)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "end",
+   "owner": "gfx",
+   "sig": "void end()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "h",
+   "owner": "gfx",
+   "sig": "int Canvas.h",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "height",
+   "owner": "gfx",
+   "sig": "int height()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "key",
+   "owner": "gfx",
+   "sig": "int key()",
+   "meaning": "otherwise an SDL keycode. Letters are their ASCII value.",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "line",
+   "owner": "gfx",
+   "sig": "void line(int x1, int y1, int x2, int y2, int r, int g, int b)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "live",
+   "owner": "gfx",
+   "sig": "int Canvas.live",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "now",
+   "owner": "gfx",
+   "sig": "int now()",
+   "meaning": "ms since the canvas opened - drive your own fixed-step loop with it",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ok",
+   "owner": "gfx",
+   "sig": "bool ok()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "pixel",
+   "owner": "gfx",
+   "sig": "void pixel(int x, int y, int r, int g, int b)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "present",
+   "owner": "gfx",
+   "sig": "void present()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "quit",
+   "owner": "gfx",
+   "sig": "bool quit()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "rect",
+   "owner": "gfx",
+   "sig": "void rect(int x, int y, int w, int h, int r, int g, int b)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "rect_a",
+   "owner": "gfx",
+   "sig": "void rect_a(int x, int y, int w, int h, int r, int g, int b, int a)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "to_string",
+   "owner": "gfx",
+   "sig": "string to_string()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "w",
+   "owner": "gfx",
+   "sig": "int Canvas.w",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "width",
+   "owner": "gfx",
+   "sig": "int width()",
+   "meaning": "the live window size - changes if the user resizes",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "abs",
    "owner": "global",
    "sig": "int abs(int)",
@@ -840,6 +1049,185 @@
     "float",
     "float"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_begin",
+   "owner": "global",
+   "sig": "int gfx_begin(int, int, string)",
+   "meaning": "open a window; 1 ok, 0 failed",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "int",
+    "int",
+    "string"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_clear",
+   "owner": "global",
+   "sig": "void gfx_clear(int, int, int, int)",
+   "meaning": "fill the frame, alpha included",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_delay",
+   "owner": "global",
+   "sig": "void gfx_delay(int)",
+   "meaning": "sleep and yield to the compositor",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_end",
+   "owner": "global",
+   "sig": "void gfx_end()",
+   "meaning": "destroy everything; safe twice",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_height",
+   "owner": "global",
+   "sig": "int gfx_height()",
+   "meaning": "live window height",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_key",
+   "owner": "global",
+   "sig": "int gfx_key()",
+   "meaning": "0 none, -1 quit, else an SDL keycode",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_line",
+   "owner": "global",
+   "sig": "void gfx_line(int, int, int, int, int, int, int, int)",
+   "meaning": "one-pixel line",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_now",
+   "owner": "global",
+   "sig": "int gfx_now()",
+   "meaning": "ms since gfx_begin, monotonic",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_pixel",
+   "owner": "global",
+   "sig": "void gfx_pixel(int, int, int, int, int, int)",
+   "meaning": "set one pixel",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_present",
+   "owner": "global",
+   "sig": "void gfx_present()",
+   "meaning": "show the frame; nothing appears before this",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_quit",
+   "owner": "global",
+   "sig": "int gfx_quit()",
+   "meaning": "1 once a quit has been requested",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_rect",
+   "owner": "global",
+   "sig": "void gfx_rect(int, int, int, int, int, int, int, int)",
+   "meaning": "fill a rectangle",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_width",
+   "owner": "global",
+   "sig": "int gfx_width()",
+   "meaning": "live window width",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -4118,6 +4506,17 @@
     "pow",
     "random",
     "seed",
+    "gfx_begin",
+    "gfx_clear",
+    "gfx_rect",
+    "gfx_pixel",
+    "gfx_line",
+    "gfx_now",
+    "gfx_delay",
+    "gfx_key",
+    "gfx_quit",
+    "gfx_width",
+    "gfx_height",
     "pad_left",
     "pad_right",
     "compare",
@@ -4233,6 +4632,19 @@
     "pow",
     "random",
     "seed",
+    "gfx_begin",
+    "gfx_clear",
+    "gfx_rect",
+    "gfx_pixel",
+    "gfx_line",
+    "gfx_present",
+    "gfx_now",
+    "gfx_delay",
+    "gfx_key",
+    "gfx_quit",
+    "gfx_width",
+    "gfx_height",
+    "gfx_end",
     "split",
     "join",
     "replace",
@@ -4322,6 +4734,30 @@
     "duration",
     "align",
     "cell"
+   ]
+  },
+  "gfx": {
+   "desc": "library: use \"gfx.fz\";",
+   "members": [
+    "live",
+    "w",
+    "h",
+    "ok",
+    "width",
+    "height",
+    "clear",
+    "clear_a",
+    "rect",
+    "rect_a",
+    "pixel",
+    "line",
+    "present",
+    "delay",
+    "now",
+    "key",
+    "quit",
+    "end",
+    "to_string"
    ]
   },
   "hilbert": {

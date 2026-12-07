@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.9.5" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.9.6" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -117,6 +117,71 @@ Use a low level for debuggable builds, and
 .B s
 when binary size matters more than throughput. The compiler frontend performs
 no optimisation of its own; this flag is the only speed/size knob.
+.TP
+.B \-\-gfx
+Link
+.B libSDL2
+and define
+.B FZ_GFX
+so the graphics builtins exist. This is the only flag that adds a third-party
+library to the link line; without it a program is still linked against libm
+and nothing else. A program that calls a
+.B gfx_
+builtin without this flag is rejected at build time rather than failing to
+link.
+.SH GRAPHICS
+The graphics builtins are deliberately thin: open a canvas, set a colour, draw
+a rectangle, a line or a single pixel, present the frame, read the clock, poll
+a key. Everything above that belongs in
+.BR lib/gfx.fz ,
+which wraps them in a
+.B Canvas
+skeleton.
+.PP
+SDL chooses its video backend at run time, so one binary covers X11, Wayland
+natively with no XWayland, KMSDRM straight from a bare console, and the
+.B offscreen
+driver for headless tests:
+.BI "SDL_VIDEODRIVER=offscreen ./prog" .
+.PP
+The canvas is an
+.B int
+handle, 1 on success and 0 on failure, not a pointer. It cannot be
+double-freed, and
+.B gfx_end
+is idempotent. Colours are 0-255 components; alpha is honoured, so
+.B gfx_clear
+with alpha 0 gives a transparent frame.
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+gfx_begin	int gfx_begin(int w, int h, string title)	open a window; 1 ok, 0 failed
+gfx_clear	void gfx_clear(int r, int g, int b, int a)	fill the frame, alpha included
+gfx_rect	void gfx_rect(int x, int y, int w, int h, int r, int g, int b, int a)	fill a rectangle
+gfx_pixel	void gfx_pixel(int x, int y, int r, int g, int b, int a)	set one pixel
+gfx_line	void gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int a)	one-pixel line
+gfx_present	void gfx_present()	show the frame; nothing appears before this
+gfx_now	int gfx_now()	ms since gfx_begin, monotonic
+gfx_delay	void gfx_delay(int ms)	sleep and yield to the compositor
+gfx_key	int gfx_key()	0 none, -1 quit, else an SDL keycode
+gfx_quit	int gfx_quit()	1 once a quit has been requested
+gfx_width	int gfx_width()	live window width
+gfx_height	int gfx_height()	live window height
+gfx_end	void gfx_end()	destroy everything; safe twice
+.TE
+.PP
+Colours are 0-255 per component and alpha is honoured, so
+.B gfx_clear
+with alpha 0 gives a transparent frame. A renderer is asked for GPU
+acceleration first and falls back to software, because KMSDRM and the
+.B offscreen
+driver often offer only the latter. Nothing is drawn to the screen until
+.BR gfx_present ,
+and a loop that never calls
+.B gfx_delay
+will peg a core and look hung to the compositor.
 .TP
 .BR \-h ", " \-\-help
 Print usage and exit.

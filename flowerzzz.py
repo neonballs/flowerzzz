@@ -905,6 +905,9 @@ DOC = {
     ('map', 'len'): 'number of pairs',
 }
 
+# set when the program calls any gfx_* builtin; --gfx is then required
+GFX_USED = []
+
 STDLIB = {
     # name: {args: [types], ret: type, tmpl: C format with %s per argument}
     'abs':      {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_abs(%s)'},
@@ -916,6 +919,30 @@ STDLIB = {
     'pow':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_ipow(%s, %s)'},
     'random':   {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_random(%s, %s)'},
     'seed':     {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_seed(%s)'},
+
+    # ---- graphics (only compiled with --gfx; see runtime FZ_GFX block) ----
+    # The canvas is an int handle, 1 on success / 0 on failure. SDL is chosen
+    # at runtime, so one binary covers X11, Wayland, KMSDRM and offscreen.
+    'gfx_begin':   {'args': [('int',), ('int',), ('string',)], 'ret': ('int',),
+                    'tmpl': 'fz_gfx_begin(%s, %s, %s)'},
+    'gfx_clear':   {'args': [('int',), ('int',), ('int',), ('int',)], 'ret': ('void',),
+                    'tmpl': 'fz_gfx_clear(%s, %s, %s, %s)'},
+    'gfx_rect':    {'args': [('int',), ('int',), ('int',), ('int',),
+                             ('int',), ('int',), ('int',), ('int',)], 'ret': ('void',),
+                    'tmpl': 'fz_gfx_rect(%s, %s, %s, %s, %s, %s, %s, %s)'},
+    'gfx_pixel':   {'args': [('int',), ('int',), ('int',), ('int',), ('int',), ('int',)],
+                    'ret': ('void',), 'tmpl': 'fz_gfx_pixel(%s, %s, %s, %s, %s, %s)'},
+    'gfx_line':    {'args': [('int',), ('int',), ('int',), ('int',),
+                             ('int',), ('int',), ('int',), ('int',)], 'ret': ('void',),
+                    'tmpl': 'fz_gfx_line(%s, %s, %s, %s, %s, %s, %s, %s)'},
+    'gfx_present': {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_present()'},
+    'gfx_now':     {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_now()'},
+    'gfx_delay':   {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_delay(%s)'},
+    'gfx_key':     {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_key()'},
+    'gfx_quit':    {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_should_quit()'},
+    'gfx_width':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_width()'},
+    'gfx_height':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_height()'},
+    'gfx_end':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_end()'},
 
     'split':    {'args': [('string',), ('string',)], 'ret': ('array', ('string',)),
                  'tmpl': 'fz_str_split(%s, %s)'},
@@ -2989,6 +3016,8 @@ class Compiler:
                 return (tv, at, tv)
             f = self.fn.get(nm)
             if f is None and (nm in STDLIB or nm in FSTDLIB):
+                if nm.startswith('gfx_'):
+                    GFX_USED.append(nm)
                 spec = STDLIB.get(nm) or FSTDLIB[nm]
                 if len(node['args']) != len(spec['args']):
                     raise FzError("'%s' takes %d argument(s), you gave %d"
@@ -3287,7 +3316,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.5'
+VERSION = '2.9.6'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -3480,6 +3509,8 @@ def main():
     ap.add_argument('--release', action='store_true', help='compile contracts out')
     ap.add_argument('--threads', type=int, default=0,
                     help='cap the horseback worker pool (default: one per core)')
+    ap.add_argument('--gfx', action='store_true',
+                    help='link SDL2 and enable the gfx builtins')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
                     help='gcc optimisation level (default: 2)')
     ap.add_argument('-h', '--help', action='store_true')
@@ -3564,11 +3595,20 @@ def main():
     # -fwrapv: the language says int is 32-bit two's complement and wraps, but
     # signed overflow is undefined in C, so without this gcc is free to assume
     # it never happens and delete the wrap out from under a hash or an LCG.
+    # --gfx is the only thing that pulls in a third-party library. Without it
+    # the link line is unchanged, so ordinary programs stay dependency-free.
+    if GFX_USED and not a.gfx:
+        sys.stderr.write(
+            "fz: %s uses the graphics builtins (%s) but was not built with --gfx\n"
+            "    rebuild with:  fz %s --gfx --run\n"
+            % (a.file, ', '.join(sorted(set(GFX_USED))), a.file))
+        return 1
+    gfxflags = ['-DFZ_GFX', '-lSDL2'] if a.gfx else []
     r = subprocess.run(['gcc', optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
                         '-Wno-unused-parameter', '-Wno-unused-variable',
                         '-Wno-unused-but-set-variable', '-Wno-unused-function',
                         '-I', os.path.dirname(RUNTIME),
-                        '-o', binp, cpath, '-lm'], capture_output=True, text=True)
+                        '-o', binp, cpath, '-lm'] + gfxflags, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
         return 1

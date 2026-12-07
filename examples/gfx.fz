@@ -1,0 +1,55 @@
+// gfx.fz - the smallest thing worth looking at: a window, a gradient, and
+// three blocks that orbit while the clock runs.
+//
+//   fz examples/gfx.fz --gfx --run
+//
+// The --gfx flag is what adds SDL2 to the link line. Without it this file is
+// refused by name rather than failing to link later.
+//
+// Nothing is on screen until present(), and the delay() at the bottom of the
+// loop is what stops the process looking hung to the compositor.
+
+use "../lib/gfx.fz";
+
+run() : void {
+    exists Canvas c = new Canvas(800, 600, "flowerzzz gfx");
+    if (!c.ok()) { println("no window"); free(c); return; }
+
+    exists int start = c.now();
+    exists int next = start;
+
+    while (!c.quit()) {
+        exists int t = c.now() - start;
+
+        // vertical gradient, one scanline at a time
+        exists int y = 0;
+        while (y < 600) {
+            exists int b = 40 + y / 8;
+            gfx_rect(0, y, 800, 1, b / 3, b / 2, b, 255);
+            y = y + 1;
+        }
+
+        // three blocks drifting down the screen, wrapping at the bottom
+        exists int i = 0;
+        while (i < 3) {
+            exists int x = 120 + i * 240 + (t / 8 + i * 90) % 160 - 80;
+            exists int yy = (t / 3 + i * 200) % 640 - 40;
+            gfx_rect(x, yy, 48, 48, 255 - i * 70, 120 + i * 50, 90, 235);
+            i = i + 1;
+        }
+
+        gfx_present();
+
+        // fixed 60 Hz step: sleep only as long as there is time left
+        next = next + 16;
+        exists int left = next - c.now();
+        if (left > 0) { c.delay(left); }
+        if (c.key() == -1) { break; }
+    }
+
+    exists int ran = c.now() - start;
+    c.end();
+    free(c);
+    println("closed after " + to_string(ran) + " ms");
+}
+run();

@@ -1818,4 +1818,151 @@ static void fz_pool_shutdown(void) {
 
 static int fz_pool_threads(void) { return fz_pool_started ? fz_pool_n : 0; }
 
+
+/* ---------------- graphics (optional, -DFZ_GFX) ----------------
+   SDL2 only. Plain flowerzzz programs never see this: the whole block is
+   behind FZ_GFX, which the compiler defines only when --gfx is passed, and
+   -lSDL2 is only added to the link line in that same case. A program that
+   does not ask for graphics still links against libm and nothing else.
+
+   The handle is an int, not a skeleton, on purpose. The fused checker resolves
+   types while it emits C, so a new opaque type would mean new ownership rules;
+   an int handle costs nothing and cannot be double-freed. lib/gfx.fz wraps it
+   in a skeleton for people who want `canvas.rect(...)`.
+
+   SDL picks its backend at runtime, so the same binary runs on X11, on Wayland
+   natively (no XWayland), on KMSDRM from a bare console, and on `offscreen`
+   for headless tests:  SDL_VIDEODRIVER=offscreen ./prog                       */
+#ifdef FZ_GFX
+#include <SDL2/SDL.h>
+
+static SDL_Window   *fz_gfx_win  = NULL;
+static SDL_Renderer *fz_gfx_ren  = NULL;
+static int           fz_gfx_live = 0;
+static int           fz_gfx_quit = 0;
+static uint64_t      fz_gfx_t0   = 0;
+
+/* returns 1 on success, 0 on failure. calling twice is a no-op success. */
+static int fz_gfx_begin(int w, int h, FzString *title) {
+    if (fz_gfx_live) return 1;
+    if (w <= 0 || h <= 0) return 0;
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
+        fprintf(stderr, "fz: gfx: SDL_Init failed: %s\n", SDL_GetError());
+        return 0;
+    }
+    fz_gfx_win = SDL_CreateWindow(title ? title->data : "flowerzzz",
+                                  SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                  w, h, SDL_WINDOW_SHOWN);
+    if (!fz_gfx_win) {
+        fprintf(stderr, "fz: gfx: SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 0;
+    }
+    /* try the GPU, fall back to software — KMSDRM and offscreen often only
+       offer the software path, and a slow frame beats no frame. */
+    fz_gfx_ren = SDL_CreateRenderer(fz_gfx_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!fz_gfx_ren) fz_gfx_ren = SDL_CreateRenderer(fz_gfx_win, -1, SDL_RENDERER_SOFTWARE);
+    if (!fz_gfx_ren) {
+        fprintf(stderr, "fz: gfx: SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        SDL_DestroyWindow(fz_gfx_win);
+        fz_gfx_win = NULL;
+        SDL_Quit();
+        return 0;
+    }
+    SDL_SetRenderDrawBlendMode(fz_gfx_ren, SDL_BLENDMODE_BLEND);
+    fz_gfx_t0   = SDL_GetTicks64();
+    fz_gfx_live = 1;
+    fz_gfx_quit = 0;
+    return 1;
+}
+
+static void fz_gfx_set(int r, int g, int b, int a) {
+    if (!fz_gfx_ren) return;
+    SDL_SetRenderDrawColor(fz_gfx_ren,
+                           (Uint8)(r < 0 ? 0 : r > 255 ? 255 : r),
+                           (Uint8)(g < 0 ? 0 : g > 255 ? 255 : g),
+                           (Uint8)(b < 0 ? 0 : b > 255 ? 255 : b),
+                           (Uint8)(a < 0 ? 0 : a > 255 ? 255 : a));
+}
+
+/* fill the whole frame. alpha is honoured, so clear(0,0,0,0) is transparent. */
+static void fz_gfx_clear(int r, int g, int b, int a) {
+    if (!fz_gfx_ren) return;
+    fz_gfx_set(r, g, b, a);
+    SDL_RenderFillRect(fz_gfx_ren, NULL);
+}
+
+static void fz_gfx_rect(int x, int y, int w, int h, int r, int g, int b, int a) {
+    if (!fz_gfx_ren) return;
+    SDL_Rect q;
+    q.x = x; q.y = y; q.w = w; q.h = h;
+    fz_gfx_set(r, g, b, a);
+    SDL_RenderFillRect(fz_gfx_ren, &q);
+}
+
+static void fz_gfx_pixel(int x, int y, int r, int g, int b, int a) {
+    if (!fz_gfx_ren) return;
+    fz_gfx_set(r, g, b, a);
+    SDL_RenderDrawPoint(fz_gfx_ren, x, y);
+}
+
+static void fz_gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int a) {
+    if (!fz_gfx_ren) return;
+    fz_gfx_set(r, g, b, a);
+    SDL_RenderDrawLine(fz_gfx_ren, x1, y1, x2, y2);
+}
+
+static void fz_gfx_present(void) {
+    if (fz_gfx_ren) SDL_RenderPresent(fz_gfx_ren);
+}
+
+/* ms since the first successful begin(); 0 before that */
+static int fz_gfx_now(void) {
+    if (!fz_gfx_live) return 0;
+    return (int)(SDL_GetTicks64() - fz_gfx_t0);
+}
+
+static void fz_gfx_delay(int ms) {
+    if (ms > 0) SDL_Delay((Uint32)ms);
+}
+
+/* Drain the event queue. Returns 0 for "nothing", -1 for "the user asked to
+   quit" (window closed or ESC), otherwise the SDL keycode of a key-down. */
+static int fz_gfx_key(void) {
+    SDL_Event e;
+    int key = 0;
+    if (!fz_gfx_live) return 0;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) { fz_gfx_quit = 1; }
+        else if (e.type == SDL_KEYDOWN) {
+            if (e.key.keysym.sym == SDLK_ESCAPE) fz_gfx_quit = 1;
+            else if (!key) key = (int)e.key.keysym.sym;
+        }
+    }
+    if (fz_gfx_quit) return -1;
+    return key;
+}
+
+/* 1 if a quit has been requested at any point */
+static int fz_gfx_should_quit(void) { return fz_gfx_quit; }
+
+/* window size, queried live so a resize is visible to the game */
+static int fz_gfx_width(void) {
+    int w = 0, h = 0;
+    if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &w, &h);
+    return w;
+}
+static int fz_gfx_height(void) {
+    int w = 0, h = 0;
+    if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &w, &h);
+    return h;
+}
+
+static void fz_gfx_end(void) {
+    if (fz_gfx_ren) { SDL_DestroyRenderer(fz_gfx_ren); fz_gfx_ren = NULL; }
+    if (fz_gfx_win) { SDL_DestroyWindow(fz_gfx_win);   fz_gfx_win = NULL; }
+    if (fz_gfx_live) { SDL_Quit(); fz_gfx_live = 0; }
+}
+#endif /* FZ_GFX */
+
 #endif /* FZ_RUNTIME_H */
