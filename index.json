@@ -1,5 +1,5 @@
 {
- "version": "2.8.0",
+ "version": "2.9.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1760,6 +1760,302 @@
    "file": "lib/jsonx.fz",
    "returns": "string",
    "args": []
+  },
+  {
+   "kind": "keyword",
+   "name": "bool",
+   "owner": "keyword",
+   "sig": "bool",
+   "meaning": "true or false",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "break",
+   "owner": "keyword",
+   "sig": "break",
+   "meaning": "leave the loop now",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "choice",
+   "owner": "keyword",
+   "sig": "choice",
+   "meaning": "a tagged union",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "continue",
+   "owner": "keyword",
+   "sig": "continue",
+   "meaning": "skip to the next turn of the loop",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "defer",
+   "owner": "keyword",
+   "sig": "defer",
+   "meaning": "run a block on the way out",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "else",
+   "owner": "keyword",
+   "sig": "else",
+   "meaning": "the other branch",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "ensure",
+   "owner": "keyword",
+   "sig": "ensure",
+   "meaning": "postcondition, checked on exit",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "exists",
+   "owner": "keyword",
+   "sig": "exists",
+   "meaning": "declare a variable",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "false",
+   "owner": "keyword",
+   "sig": "false",
+   "meaning": "the false bool",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "float",
+   "owner": "keyword",
+   "sig": "float",
+   "meaning": "64-bit floating point",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "forall",
+   "owner": "keyword",
+   "sig": "forall",
+   "meaning": "loop over a collection, or over range(a, b)",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "free",
+   "owner": "keyword",
+   "sig": "free",
+   "meaning": "release an owned value",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "hermetic",
+   "owner": "keyword",
+   "sig": "hermetic",
+   "meaning": "private field or method",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "horseback",
+   "owner": "keyword",
+   "sig": "horseback",
+   "meaning": "send a call to a worker thread and carry on",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "if",
+   "owner": "keyword",
+   "sig": "if",
+   "meaning": "branch",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "in",
+   "owner": "keyword",
+   "sig": "in",
+   "meaning": "the collection in a forall",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "int",
+   "owner": "keyword",
+   "sig": "int",
+   "meaning": "whole number",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "map",
+   "owner": "keyword",
+   "sig": "map",
+   "meaning": "key -> value table",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "match",
+   "owner": "keyword",
+   "sig": "match",
+   "meaning": "branch on a choice",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "my",
+   "owner": "keyword",
+   "sig": "my",
+   "meaning": "this object, inside a method",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "new",
+   "owner": "keyword",
+   "sig": "new",
+   "meaning": "make a skeleton",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "print",
+   "owner": "keyword",
+   "sig": "print",
+   "meaning": "write without a newline",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "println",
+   "owner": "keyword",
+   "sig": "println",
+   "meaning": "write with a newline",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "range",
+   "owner": "keyword",
+   "sig": "range",
+   "meaning": "range(a, b) counts a .. b-1",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "require",
+   "owner": "keyword",
+   "sig": "require",
+   "meaning": "precondition, checked on entry",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "return",
+   "owner": "keyword",
+   "sig": "return",
+   "meaning": "leave a procedure with a value",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "skeleton",
+   "owner": "keyword",
+   "sig": "skeleton",
+   "meaning": "a type with fields and methods",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "string",
+   "owner": "keyword",
+   "sig": "string",
+   "meaning": "UTF-8 text, owned",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "task",
+   "owner": "keyword",
+   "sig": "task",
+   "meaning": "the handle to a horseback call, collected with wait()",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "to_string",
+   "owner": "keyword",
+   "sig": "to_string",
+   "meaning": "render a value as text",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "trait",
+   "owner": "keyword",
+   "sig": "trait",
+   "meaning": "an interface a skeleton can conform to",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "true",
+   "owner": "keyword",
+   "sig": "true",
+   "meaning": "the true bool",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "use",
+   "owner": "keyword",
+   "sig": "use",
+   "meaning": "pull in a module from lib/",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "void",
+   "owner": "keyword",
+   "sig": "void",
+   "meaning": "no value",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "wait",
+   "owner": "keyword",
+   "sig": "wait",
+   "meaning": "block until a task finishes and take its result",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "while",
+   "owner": "keyword",
+   "sig": "while",
+   "meaning": "loop while a condition holds",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "whory",
+   "owner": "keyword",
+   "sig": "whory",
+   "meaning": "public field or method",
+   "where": "man/fz.1"
   },
   {
    "kind": "field",
@@ -3787,6 +4083,10 @@
   },
   "void": {
    "desc": "no value",
+   "members": []
+  },
+  "task": {
+   "desc": "handle to a horseback call, collected with wait()",
    "members": []
   },
   "global": {

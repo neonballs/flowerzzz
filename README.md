@@ -108,6 +108,7 @@ See `editor/README.md` for the full key map.
 | counting loop | `forall i in range(a, b)` → `a … b-1` |
 | run code on the way out | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` |
+| collect its result later | `exists task t = horseback f(x);` … `wait(t)` |
 | precondition / postcondition | `require e;` / `ensure e;` |
 | import a file | `use "path.fz";` |
 | interface | `trait Name { sig; }` |
@@ -476,9 +477,22 @@ skeleton is deep-copied into the job, so the caller keeps its own value and the
 job owns its own. That is why there is no lock in user code and no race to
 write: two jobs cannot see the same object. The cost is one copy per call.
 
-**Results are discarded.** `horseback` is fire-and-forget; there is no handle to
-wait on. If the procedure returns something owned, the job frees it. If you want
-the value back, do not use `horseback`.
+**Results, if you want them.** As a bare statement `horseback` throws the handle
+away, and an owned return value is freed by the job. Keep the handle and you can
+collect the result:
+
+```
+square(int n) : int { return n * n; }
+
+exists task t = horseback square(7);
+println(to_string(wait(t)));     // 49
+```
+
+`wait` blocks only the thread that calls it, yields the procedure's return type,
+and may be used once per task — a second `wait` on the same handle is a compile
+error. A task of a `void` procedure is waited on as a statement, `wait(t);`. A
+handle you never wait on is not a leak: the runtime frees the task and its result
+after the queue drains.
 
 **Nothing is dropped.** At the end of `main` the runtime waits for every job
 still queued, joins the workers, and only then prints the leak report — so a

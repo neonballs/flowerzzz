@@ -248,8 +248,12 @@ def view_type(idx, typ):
     print('  %s%s%s  %s%s%s' % (BOLD, typ, OFF, DIM, info['desc'], OFF))
     print()
     if not members:
-        print('  no procedures of its own — you get at it with operators,')
-        print('  comparisons and the type tests on string.')
+        if typ == 'task':
+            print('  no procedures of its own — make one with `horseback f(x)`')
+            print('  and collect it with `wait(t)`.')
+        else:
+            print('  no procedures of its own — you get at it with operators,')
+            print('  comparisons and the type tests on %s.' % typ)
         print()
         return True
     nw = max(len(e['name']) for e in members) + 2
@@ -278,13 +282,13 @@ def view_entry(idx, e):
     print('  %s%s%s%s  %s%s%s' % (BOLD, e['name'], OFF, owner, CYAN, sig, OFF))
     if e['meaning']:
         print('  ' + wrap(e['meaning'], 2))
-    if e['returns']:
+    if e.get('returns'):
         own = '  (you own it — free() it)' if e['returns'] in (
             'string', 'string[]', 'int[]', 'float[]', 'bool[]') else ''
         print('  %sreturns%s  %s%s' % (DIM, OFF, e['returns'], own))
-    if e['args']:
+    if e.get('args'):
         print('  %stakes%s     %s' % (DIM, OFF, ', '.join(e['args'])))
-    if e['section']:
+    if e.get('section'):
         print('  %sman%s      %s — %s' % (DIM, OFF, e['file'], e['section']))
     print()
 

@@ -1,5 +1,53 @@
 # Changelog
 
+## 2.9.0 — horseback, part two: getting the value back
+
+2.8.0 made `horseback` fire-and-forget, which is the safe default but leaves no
+way to collect a result. This adds a handle and one blocking verb.
+
+```java
+square(int n) : int { return n * n; }
+
+exists task t = horseback square(7);
+println(to_string(wait(t)));      // 49
+```
+
+`exists task` keeps the handle instead of discarding it; `wait(t)` blocks the
+calling thread — and only the calling thread — until the job is done, then
+yields the procedure's return type. A task of a `void` procedure is waited on as
+a statement, `wait(t);`. The handle is single-use: a second `wait` on it, or
+`wait` on something that is not a task, is a compile error, so there is no way to
+read a result twice or read a stale one.
+
+The task struct is the job: it holds the copied arguments, a mutex, a condition
+variable and the result slot, and the pool hands the worker the same pointer the
+waiter later waits on. There is no shared mutable state between jobs, so the
+argument-copying rule from 2.8.0 still means no locks in user code and no race to
+express.
+
+Handles are not a leak. Every task registers itself; a waited task unlinks before
+it is freed, and one that is never waited on is reaped — result and all — once
+the queue has drained, before the leak report. That is why an abandoned
+`exists task t = horseback shout("hey");` reports zero leaks instead of two
+orphaned strings.
+
+### Also in this release
+
+- `fz search` now indexes **keywords**, not just procedures. `fz search
+  horseback`, `fz search wait`, `fz search defer` and the rest find the word you
+  would actually type, with a one-line meaning, and `fz search task` describes
+  the type. Driven by the compiler's own `KEYWORDS` set, so a new keyword is
+  indexed the day it is added.
+- The `task` type appears in the type table, and `wait`/`task`/`horseback` are
+  documented in `man fz.1`.
+- Fixed: `fz search` crashed on any entry without a `returns`/`args`/`section`
+  key, which keyword entries do not have.
+
+Verified with ThreadSanitizer on the wait path, plus tests for a collected
+result, a void task, an abandoned task (leak-free), a double `wait` and `wait`
+on a non-task.
+
+
 ## 2.8.0 — horseback: one thread, unless you ask for another
 
 flowerzzz has had no concurrency at all. This adds exactly one word of it, and

@@ -57,6 +57,52 @@ TYPES = {
     'array': ('growable list of one element type', []),
     'map': ('key -> value, string keys', []),
     'void': ('no value', []),
+    'task': ('handle to a horseback call, collected with wait()', []),
+}
+
+
+# One line per keyword, so `fz search` can find the words you write in the
+# language itself and not only the procedures you call. The compiler's KEYWORDS
+# set is authoritative for what exists; this table only explains it. A keyword
+# with no entry here still gets indexed, just with an empty meaning.
+KEYWORD_DOC = {
+    'skeleton': 'a type with fields and methods',
+    'exists': 'declare a variable',
+    'forall': 'loop over a collection, or over range(a, b)',
+    'in': 'the collection in a forall',
+    'my': 'this object, inside a method',
+    'whory': 'public field or method',
+    'hermetic': 'private field or method',
+    'if': 'branch',
+    'else': 'the other branch',
+    'while': 'loop while a condition holds',
+    'return': 'leave a procedure with a value',
+    'new': 'make a skeleton',
+    'free': 'release an owned value',
+    'true': 'the true bool',
+    'false': 'the false bool',
+    'void': 'no value',
+    'int': 'whole number',
+    'bool': 'true or false',
+    'string': 'UTF-8 text, owned',
+    'float': '64-bit floating point',
+    'range': 'range(a, b) counts a .. b-1',
+    'print': 'write without a newline',
+    'println': 'write with a newline',
+    'break': 'leave the loop now',
+    'continue': 'skip to the next turn of the loop',
+    'to_string': 'render a value as text',
+    'defer': 'run a block on the way out',
+    'require': 'precondition, checked on entry',
+    'ensure': 'postcondition, checked on exit',
+    'use': 'pull in a module from lib/',
+    'trait': 'an interface a skeleton can conform to',
+    'choice': 'a tagged union',
+    'match': 'branch on a choice',
+    'map': 'key -> value table',
+    'horseback': 'send a call to a worker thread and carry on',
+    'task': 'the handle to a horseback call, collected with wait()',
+    'wait': 'block until a task finishes and take its result',
 }
 
 
@@ -87,6 +133,17 @@ def main():
         return ''
 
     entries = []
+
+    # ---- keywords, so the language's own words are searchable too
+    for name in sorted(getattr(fz, 'KEYWORDS', ())):
+        entries.append({
+            'kind': 'keyword',
+            'name': name,
+            'owner': 'keyword',
+            'sig': name,
+            'meaning': KEYWORD_DOC.get(name, ''),
+            'where': 'man/fz.1',
+        })
 
     # ---- builtins, from the compiler
     for name, d in fz.STDLIB.items():

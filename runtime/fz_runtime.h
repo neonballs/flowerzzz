@@ -1532,6 +1532,64 @@ static int fz_intarr_bsearch(FzIntArr *a, int v) {
     return -(lo + 1);
 }
 
+
+/* ---------------- task registry ----------------
+   A task handle that is never waited on still owns a struct and possibly a
+   result. Rather than leak them, every task registers here with a function
+   that can free it, and fz_pool_shutdown reaps whatever is left once the queue
+   is drained. A waited task unlinks itself first, so nothing is freed twice. */
+
+typedef void (*fz_task_drop_fn)(void *);
+typedef struct FzTaskRec {
+    void *p;
+    fz_task_drop_fn drop;
+    struct FzTaskRec *next;
+} FzTaskRec;
+
+static FzTaskRec *fz_task_recs = NULL;
+static pthread_mutex_t fz_task_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void *fz_task_new(size_t n, fz_task_drop_fn drop) {
+    void *p = calloc(1, n ? n : 1);
+    if (!p) fz_oom();
+    FzTaskRec *r = (FzTaskRec *)malloc(sizeof(FzTaskRec));
+    if (!r) fz_oom();
+    r->p = p;
+    r->drop = drop;
+    pthread_mutex_lock(&fz_task_lock);
+    r->next = fz_task_recs;
+    fz_task_recs = r;
+    pthread_mutex_unlock(&fz_task_lock);
+    return p;
+}
+
+static void fz_task_unlink(void *p) {
+    pthread_mutex_lock(&fz_task_lock);
+    for (FzTaskRec **pp = &fz_task_recs; *pp; pp = &(*pp)->next) {
+        if ((*pp)->p == p) {
+            FzTaskRec *dead = *pp;
+            *pp = dead->next;
+            free(dead);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&fz_task_lock);
+}
+
+/* call only after the queue is drained: nothing is running any more */
+static void fz_task_reap(void) {
+    pthread_mutex_lock(&fz_task_lock);
+    FzTaskRec *r = fz_task_recs;
+    fz_task_recs = NULL;
+    pthread_mutex_unlock(&fz_task_lock);
+    while (r) {
+        FzTaskRec *next = r->next;
+        r->drop(r->p);
+        free(r);
+        r = next;
+    }
+}
+
 /* ---------------- horseback: a shared work queue ----------------
    `horseback f(x);` submits f(x) to this queue and carries on. The queue is
    one FIFO guarded by a mutex; whichever worker reaches it first takes the
@@ -1642,6 +1700,7 @@ static void fz_pool_shutdown(void) {
     pthread_cond_broadcast(&fz_q_ready);
     pthread_mutex_unlock(&fz_q_lock);
     for (int i = 0; i < fz_pool_n; i++) pthread_join(fz_pool[i], NULL);
+    fz_task_reap();
     fz_pool_started = 0;
     fz_pool_n = 0;
 }

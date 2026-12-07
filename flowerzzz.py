@@ -152,7 +152,7 @@ KEYWORDS = {
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
-    'map', 'horseback',
+    'map', 'horseback', 'task', 'wait',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
@@ -305,6 +305,9 @@ class Parser:
 
     def parse_type(self):
         t = self.tok()
+        if t[0] == 'KW' and t[1] == 'task':
+            self.adv()
+            return ('task', ('void',), '')
         if t[0] == 'KW' and t[1] == 'map':
             self.adv()
             self.expect('[')
@@ -634,6 +637,18 @@ class Parser:
         return args
     def parse_primary(self):
         t = self.tok(); line = t[2]; col = t[3] if len(t) > 3 else 0
+        if t[0] == 'KW' and t[1] == 'wait':
+            self.adv()
+            self.expect('(')
+            a = self.parse_expr()
+            self.expect(')')
+            return {'t': 'Call', 'name': 'wait', 'args': [a], 'line': line}
+        if t[0] == 'KW' and t[1] == 'horseback':
+            self.adv()
+            e = self.parse_postfix()
+            if e['t'] != 'Call':
+                self.err('horseback needs a procedure call, like horseback work(x)')
+            return {'t': 'HorsebackExpr', 'call': e, 'line': line}
         if t[0] == 'INT':
             self.adv(); return {'t': 'Int', 'v': int(t[1]), 'line': line}
         if t[0] == 'FLOAT':
@@ -709,6 +724,7 @@ def widen(code, src, dst):
 
 
 def tname(t):
+    if t[0] == 'task': return 'task of %s' % tname(t[1])
     if t[0] == 'map': return 'map[%s, %s]' % (tname(t[1]), tname(t[2]))
     if t[0] == 'array': return tname(t[1]) + '[]'
     if t[0] == 'class': return t[1]
@@ -717,6 +733,7 @@ def tname(t):
 
 
 def ctype(t):
+    if t[0] == 'task': return t[2] + ' *'
     if t[0] == 'map': return 'FzMap *'
     if t[0] == 'array':
         e = t[1]
@@ -1274,6 +1291,127 @@ class Compiler:
             raise FzError(
                 "'%s' was handed to %s on line %d, so it no longer owns its value - "
                 "do not %s it (the container frees it now)" % (e['name'], into, ln, what), line)
+
+    def build_job(self, call, node, env, detached):
+        """C for one horseback call.
+
+        The task struct holds the copied arguments, a mutex, a condition and
+        the result slot; it IS the job, so the pool hands the same pointer to
+        the worker that the waiter later waits on. detached=True is the plain
+        `horseback f(x);` form: nobody will ever wait, so the worker frees the
+        task and any result itself.
+        """
+        nm = call['name']
+        if nm not in self.fn:
+            raise FzError("horseback can only send a procedure you wrote, and there "
+                          "is no procedure called '%s' - wrap it in one" % nm,
+                          node['line'])
+        f = self.fn[nm]
+        if len(call['args']) != len(f['params']):
+            raise FzError("'%s' takes %d argument(s), you gave %d"
+                          % (nm, len(f['params']), len(call['args'])), node['line'])
+        fields, fills, frees, argv, mapping = [], [], [], [], {}
+        for i, (a, (pt, pn, _)) in enumerate(zip(call['args'], f['params'])):
+            c, t, tmp = self.expr(a, env)
+            self.need(c, a)
+            if self.is_trait(pt):
+                # a trait parameter carries the concrete type across the
+                # boundary, so that is the type the task stores and frees
+                self.assignable_ctx(pt, t, node['line'], node.get('col', 0))
+                mapping[pt[1]] = t[1]
+                efft = t
+            else:
+                if not self.assignable_ctx(pt, t, node['line'], node.get('col', 0)):
+                    raise FzError("parameter '%s' of '%s' is %s, not %s"
+                                  % (pn, nm, tname(pt), tname(t)), node['line'])
+                c = widen(c, t, pt)
+                efft = pt
+            if is_owned(efft):
+                if tmp is not None and tmp == c:
+                    self.escape(tmp)        # a fresh temporary is moved, not copied
+                else:
+                    dup = self.copy_of(c, efft, skel=True)
+                    if dup is None:
+                        raise FzError("horseback cannot copy a %s into a job - "
+                                      "give it a value it can duplicate"
+                                      % tname(efft), node['line'])
+                    c = dup
+                frees.append('    ' + free_stmt('t->a%d' % i, efft))
+            fields.append('    %s a%d;' % (ctype(efft), i))
+            fills.append((i, c))
+            argv.append('t->a%d' % i)
+        if mapping:
+            f = self.instance_of(f, mapping, node['line'])
+
+        self.jobn += 1
+        jn = 'fz_task%d' % self.jobn
+        rt = f['ret']
+        callc = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(argv))
+
+        jb = ['typedef struct {',
+              '    int detached;',
+              '    pthread_mutex_t m;',
+              '    pthread_cond_t c;',
+              '    int done;']
+        jb.extend(fields)
+        if rt != ('void',):
+            jb.append('    %s r;' % ctype(rt))
+        jb.append('} %s;' % jn)
+        jb.append('static void %s_drop(%s *t) {' % (jn, jn))
+        jb.append('    pthread_mutex_destroy(&t->m);')
+        jb.append('    pthread_cond_destroy(&t->c);')
+        jb.append('    fz_task_unlink(t);')
+        jb.append('    free(t);')
+        jb.append('}')
+        jb.append('static void %s_reap(void *p) {' % jn)
+        jb.append('    %s *t = (%s *)p;' % (jn, jn))
+        if rt != ('void',) and is_owned(rt):
+            jb.append('    if (t->done) ' + free_stmt('t->r', rt))
+        jb.append('    %s_drop(t);' % jn)
+        jb.append('}')
+        jb.append('static void %s_run(void *p) {' % jn)
+        jb.append('    %s *t = (%s *)p;' % (jn, jn))
+        if rt == ('void',):
+            jb.append('    %s;' % callc)
+        else:
+            jb.append('    %s r = %s;' % (ctype(rt), callc))
+        jb.extend(frees)
+        jb.append('    if (t->detached) {')
+        if rt != ('void',) and is_owned(rt):
+            jb.append('        ' + free_stmt('r', rt))
+        jb.append('        %s_drop(t);' % jn)
+        jb.append('        return;')
+        jb.append('    }')
+        jb.append('    pthread_mutex_lock(&t->m);')
+        if rt != ('void',):
+            jb.append('    t->r = r;')
+        jb.append('    t->done = 1;')
+        jb.append('    pthread_cond_signal(&t->c);')
+        jb.append('    pthread_mutex_unlock(&t->m);')
+        jb.append('}')
+        jb.append('static %s %s_wait(%s *t) {' % (ctype(rt), jn, jn))
+        jb.append('    pthread_mutex_lock(&t->m);')
+        jb.append('    while (!t->done) pthread_cond_wait(&t->c, &t->m);')
+        jb.append('    pthread_mutex_unlock(&t->m);')
+        if rt == ('void',):
+            jb.append('    %s_drop(t);' % jn)
+        else:
+            jb.append('    %s r = t->r;' % ctype(rt))
+            jb.append('    %s_drop(t);' % jn)
+            jb.append('    return r;')
+        jb.append('}')
+        self.jobs.extend(jb)
+
+        tv = self.newtmp('task')
+        out = ['%s *%s = (%s *)fz_task_new(sizeof(%s), (fz_task_drop_fn)%s_reap);'
+               % (jn, tv, jn, jn, jn),
+               'pthread_mutex_init(&%s->m, NULL);' % tv,
+               'pthread_cond_init(&%s->c, NULL);' % tv,
+               '%s->detached = %d;' % (tv, 1 if detached else 0)]
+        for i, c in fills:
+            out.append('%s->a%d = %s;' % (tv, i, c))
+        out.append('fz_pool_submit(%s_run, %s);' % (jn, tv))
+        return out, ('task', rt, jn), tv
 
     def hold(self, code, t):
         """put a freshly allocated value in a temp the statement will free"""
@@ -1927,6 +2065,18 @@ class Compiler:
 
         elif k == 'Exists':
             t = node['type']
+            if t[0] == 'task':
+                init = node['init']
+                if init is None or init.get('t') != 'HorsebackExpr':
+                    raise FzError("a task must be given a horseback call: "
+                                  "exists task t = horseback work(x);", node['line'])
+                lines, tt, tv = self.build_job(init['call'], node, env, detached=False)
+                for ln in lines:
+                    self.emit(ln)
+                self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                env.put(node['name'], tt)
+                self.flush()
+                return
             if node['init'] is None:
                 if t[0] == 'map':
                     self.emit('FzMap *v_%s = fz_map_new(%s, %s);'
@@ -1951,73 +2101,9 @@ class Compiler:
             self.flush()
 
         elif k == 'Horseback':
-            call = node['call']
-            nm = call['name']
-            if nm not in self.fn:
-                raise FzError("horseback can only send a procedure you wrote, and there "
-                              "is no procedure called '%s' - wrap it in one" % nm,
-                              node['line'])
-            f = self.fn[nm]
-            if len(call['args']) != len(f['params']):
-                raise FzError("'%s' takes %d argument(s), you gave %d"
-                              % (nm, len(f['params']), len(call['args'])), node['line'])
-            fields, fills, frees, argv, mapping = [], [], [], [], {}
-            for i, (a, (pt, pn, _)) in enumerate(zip(call['args'], f['params'])):
-                c, t, tmp = self.expr(a, env)
-                self.need(c, a)
-                if self.is_trait(pt):
-                    # a trait parameter carries the concrete type across the
-                    # boundary, so that is the type the job stores and frees
-                    self.assignable_ctx(pt, t, node['line'], node.get('col', 0))
-                    mapping[pt[1]] = t[1]
-                    efft = t
-                else:
-                    if not self.assignable_ctx(pt, t, node['line'], node.get('col', 0)):
-                        raise FzError("parameter '%s' of '%s' is %s, not %s"
-                                      % (pn, nm, tname(pt), tname(t)), node['line'])
-                    c = widen(c, t, pt)
-                    efft = pt
-                if is_owned(efft):
-                    if tmp is not None and tmp == c:
-                        self.escape(tmp)        # a fresh temporary is moved, not copied
-                    else:
-                        dup = self.copy_of(c, efft, skel=True)
-                        if dup is None:
-                            raise FzError("horseback cannot copy a %s into a job - "
-                                          "give it a value it can duplicate"
-                                          % tname(efft), node['line'])
-                        c = dup
-                    frees.append('    ' + free_stmt('j->a%d' % i, efft))
-                fields.append('    %s a%d;' % (ctype(efft), i))
-                fills.append((i, c))
-                argv.append('j->a%d' % i)
-            if mapping:
-                f = self.instance_of(f, mapping, node['line'])
-            self.jobn += 1
-            jn = 'fz_job%d' % self.jobn
-            callc = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(argv))
-            jb = ['typedef struct { %s } %s;' % (' '.join(fields) or 'char empty;', jn),
-                  'static void %s_run(void *p) {' % jn,
-                  '    %s *j = (%s *)p;' % (jn, jn)]
-            rt = f['ret']
-            if rt == ('void',):
-                jb.append('    %s;' % callc)
-            elif is_owned(rt):
-                jb.append('    %s r = %s;' % (ctype(rt), callc))
-            else:
-                jb.append('    (void)%s;' % callc)
-            jb.extend(frees)
-            if rt != ('void',) and is_owned(rt):
-                jb.append('    ' + free_stmt('r', rt))
-            jb.append('    fz_untrack(j); free(j);')
-            jb.append('}')
-            self.jobs.extend(jb)
-            tv = self.newtmp('job')
-            self.emit('%s *%s = (%s *)fz_alloc(sizeof(%s), "horseback job");'
-                      % (jn, tv, jn, jn))
-            for i, c in fills:
-                self.emit('%s->a%d = %s;' % (tv, i, c))
-            self.emit('fz_pool_submit(%s_run, %s);' % (jn, tv))
+            lines, tt, tv = self.build_job(node['call'], node, env, detached=True)
+            for ln in lines:
+                self.emit(ln)
 
         elif k == 'Assign':
             c, ct, tmp = self.expr(node['value'], env)
@@ -2797,6 +2883,28 @@ class Compiler:
 
         if k == 'Call':
             nm = node['name']
+            if nm == 'wait':
+                if len(node['args']) != 1:
+                    raise FzError("wait takes one task: wait(t)", node['line'])
+                a = node['args'][0]
+                if a.get('t') != 'Var':
+                    raise FzError("wait needs a task variable: wait(t)", node['line'])
+                slot = env.get(a['name'])
+                if slot is None or slot[0][0] != 'task':
+                    raise FzError("'%s' is not a task - only a horseback call that was "
+                                  "given a handle can be waited on" % a['name'], node['line'])
+                tt = slot[0]
+                if len(tt) > 3:
+                    raise FzError("task '%s' was already waited on" % a['name'], node['line'])
+                holder = env
+                while holder is not None and a['name'] not in holder.vars:
+                    holder = holder.parent
+                holder.vars[a['name']] = (tt + ('waited',), slot[1])
+                rt, cn = tt[1], tt[2]
+                if rt == ('void',):
+                    self.emit('%s_wait(%s);' % (cn, slot[1]))
+                    return (None, ('void',), None)
+                return self.hold('%s_wait(%s)' % (cn, slot[1]), rt)
             if nm == 'args':
                 if node['args']:
                     raise FzError('args() takes no arguments', node['line'])
@@ -3179,7 +3287,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.8.0'
+VERSION = '2.9.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

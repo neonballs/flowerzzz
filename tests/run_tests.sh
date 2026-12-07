@@ -226,6 +226,10 @@ checksetclean t_horseback $'before\nafter\nfrom the worker'
 checksetclean t_horseback_args $'copy: hello\nskel: amy\nmain kept: hello'
 checksetclean t_horseback_trait $'box 7\nend'
 checksetclean t_horseback_many $'0\n1\n2\n3\n4\n5\n6\n7'
+checksetclean t_horseback_wait $'49\n81\nhi tam\nnoisy done'
+checksetclean t_horseback_abandon $'not waiting\nnoisy'
+checkerr e_horseback_twice "was already waited on"
+checkerr e_horseback_nottask "is not a task"
 checkerr e_horseback_builtin "horseback can only send a procedure you wrote"
 checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
 

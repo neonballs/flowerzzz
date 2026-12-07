@@ -1,0 +1,4 @@
+f(int a) : int { return a; }
+exists task t = horseback f(1);
+println(to_string(wait(t)));
+println(to_string(wait(t)));

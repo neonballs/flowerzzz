@@ -808,10 +808,12 @@ still owns, and two jobs never see the same object. That removes the need for
 locks in user code and removes the possibility of a data race; it costs one copy
 per call.
 .PP
-There is no handle to wait on.
+Written as a statement,
 .B horseback
-is fire-and-forget, and a returned owned value is freed by the job. At the end
-of
+throws the handle away: a returned owned value is freed by the job, and the call
+is fire-and-forget. Keep the handle with
+.B exists task
+(see below) if you want the value back. Either way, at the end of
 .B main
 the runtime drains the queue and joins the workers before printing the leak
 report, so no job is silently dropped.
@@ -819,6 +821,31 @@ report, so no job is silently dropped.
 Only procedures you wrote may be sent. Builtins such as
 .B print
 are rejected; wrap them.
+.TP
+.BI "exists task " t " = horseback " proc "( " args " );"
+Keeps the handle instead of throwing it away, and
+.TP
+.BI "wait( " t " )"
+blocks until that job has finished and yields its result. Nothing else is
+waiting: only the thread that calls
+.B wait
+stops.
+.PP
+The result type is the procedure's return type, so a task of a procedure that
+returns
+.B string
+gives you an owned string you free as usual. A task of a
+.B void
+procedure is waited on as a statement,
+.BR "wait(t);" .
+.PP
+A task may be waited on once; a second
+.B wait
+on the same handle is a compile error, as is
+.B wait
+on anything that is not a task. A handle that is never waited on is not a leak:
+the runtime frees the task and any result once the queue has drained, just
+before the leak report.
 .SH MODULES
 .TP
 .BI "use "" file "";"
