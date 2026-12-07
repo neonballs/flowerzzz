@@ -6,14 +6,36 @@
 self=$(readlink -f "$0")
 here=$(dirname "$self")
 
-for cand in \
-    "$here/flowerzzz.py" \
-    "$here/../share/flowerzzz/flowerzzz.py" \
-    "$here/../lib/flowerzzz/flowerzzz.py"
-do
-    [ -f "$cand" ] && exec python3 "$cand" "$@"
-done
+find_py() {
+    for cand in \
+        "$here/flowerzzz.py" \
+        "$here/../share/flowerzzz/flowerzzz.py" \
+        "$here/../lib/flowerzzz/flowerzzz.py"
+    do
+        [ -f "$cand" ] && { echo "$cand"; return 0; }
+    done
+    return 1
+}
 
-echo "fz: cannot locate flowerzzz.py near $here" >&2
-echo "fz: reinstall with 'make install' or run it from the source tree" >&2
-exit 1
+# `fz search` looks up the language instead of compiling a file. It lives in a
+# sibling script so the compiler stays one file.
+if [ "$1" = "search" ]; then
+    shift
+    for cand in \
+        "$here/fzsearch.py" \
+        "$here/../share/flowerzzz/fzsearch.py" \
+        "$here/../lib/flowerzzz/fzsearch.py"
+    do
+        [ -f "$cand" ] && exec python3 "$cand" "$@"
+    done
+    echo "fz search: cannot locate fzsearch.py near $here" >&2
+    echo "fz search: reinstall with 'make install'" >&2
+    exit 1
+fi
+
+py=$(find_py) || {
+    echo "fz: cannot locate flowerzzz.py near $here" >&2
+    echo "fz: reinstall with 'make install' or run it from the source tree" >&2
+    exit 1
+}
+exec python3 "$py" "$@"

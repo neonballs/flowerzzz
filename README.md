@@ -23,6 +23,57 @@ If `man fz` says nothing, the page is not installed:
 cp man/fz.1 ~/.local/share/man/man1/ && mandb -q
 ```
 
+## Looking things up: `fz search`
+
+You do not have to remember what is in the language, or grep the man page.
+
+```bash
+fz search               # every data type, and how much you can do with it
+fz search string        # everything you can do to a string
+fz search array         # push, pop, sort, slice, binary_search, ...
+fz search split         # one entry, in full: signature, meaning, ownership
+fz search strx          # one library's procedures
+fz search srt           # fuzzy: srt finds sort, and says where it lives
+fz search -a            # the whole index, A to Z
+```
+
+`fz search split` prints the signature, what it means, what it returns, whether
+you own the result, and which man section covers it:
+
+```
+  split  string[] split(string, string)
+  cut a string on a separator, into an owned array
+  returns  string[]  (you own it — free() it)
+  takes     string, string
+  man      fz.1 — Strings
+```
+
+The index is built from two sources, and the split is deliberate:
+
+* **the compiler** is authoritative for *what exists* — the `STDLIB` table and
+  the method lists it uses in its own error messages, so `fz search` cannot
+  describe a builtin that does not compile;
+* **the man pages and `lib/*.fz`** are authoritative for *what it means*.
+
+### `fz search --audit`
+
+The two can drift, and drift is how a man page starts lying. The audit checks
+them against each other:
+
+```
+  audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
+            checked against fz.1, fzlib.7
+
+  36 builtins, 152 library procedures, 170 names in the man pages
+
+  clean — every builtin is documented, typed right, and every row is real
+```
+
+It reports three kinds of rot: a builtin with no man row, a man row for
+something that does not exist, and a row that names the right thing with the
+wrong signature. Run it after changing the standard library — `make install`
+regenerates `index.json`, and `make test` includes the audit.
+
 ## Editor
 
 `fzide` ships with the compiler — a modal editor that knows the language.

@@ -137,6 +137,10 @@ sqrt	int sqrt(int)	integer square root, truncated
 pow	int pow(int, int)	integer power; negative exp gives 0
 random	int random(int lo, int hi)	uniform in [lo, hi)
 seed	void seed(int)	set the generator seed
+fmod	float fmod(float, float)	remainder of two floats
+to_float	float to_float(int)	widen to float
+to_int	int to_int(float)	truncate toward zero
+exit	void exit(int)	stop now with a status
 .TE
 .PP
 .B sqrt
@@ -246,6 +250,91 @@ and
 .B copy
 are refused on an array of skeletons: copying the pointers would leave two
 owners of one object.
+.SS Methods on a string
+Call these on the value:
+.BR "s.upper()" .
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+substr	string s.substr(int from, int len)	slice, clamped at the end
+index_of	int s.index_of(string)	first position, or \-1
+last_index_of	int s.last_index_of(string)	last position, or \-1
+contains	bool s.contains(string)	true if it appears
+starts_with	bool s.starts_with(string)	true if it begins so
+ends_with	bool s.ends_with(string)	true if it ends so
+upper	string s.upper()	fresh, upper\-cased
+lower	string s.lower()	fresh, lower\-cased
+trim	string s.trim()	surrounding space removed
+repeat	string s.repeat(int n)	the string n times
+count	int s.count(string)	how many times it appears
+replace	string s.replace(string, string)	every occurrence
+replace_first	string s.replace_first(string, string)	the first only
+strip_prefix	string s.strip_prefix(string)	drop it if present
+strip_suffix	string s.strip_suffix(string)	drop it if present
+chars	string[] s.chars()	one string per character
+lines	string[] s.lines()	one string per line
+words	string[] s.words()	one per run of non\-space
+reverse	string s.reverse()	fresh, backwards
+capitalize	string s.capitalize()	first up, rest down
+is_empty	bool s.is_empty()	true when the length is 0
+is_digit	bool s.is_digit()	every character 0\-9
+is_alpha	bool s.is_alpha()	every character a letter
+is_space	bool s.is_space()	every character whitespace
+to_int	int s.to_int()	parsed; aborts if not a number
+copy	string s.copy()	an independent duplicate
+.TE
+.PP
+.B s.len
+is a property, not a call: no parentheses.
+.PP
+.B chars
+counts characters, not bytes, so a two\-byte character is one entry.
+.B to_int
+aborts with a message and a line number rather than returning 0, because a
+silent 0 from a typo is worse than a stop.
+.SS Methods on an array
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+push	void a.push(T)	append; a skeleton moves in
+pop	T a.pop()	remove and return the last
+insert	void a.insert(int, T)	put at an index, shifting up
+remove	T a.remove(int)	remove at an index
+clear	void a.clear()	drop every entry
+reverse	void a.reverse()	reverse in place
+sort	void a.sort()	ascending, in place
+contains	bool a.contains(T)	true if present
+index_of	int a.index_of(T)	first match, or \-1
+count	int a.count(T)	how many equal it
+slice	T[] a.slice(int, int)	copy of [from, to)
+copy	T[] a.copy()	a fresh array, same elements
+concat	T[] a.concat(T[])	both, as a fresh array
+first	T a.first()	aborts if empty
+last	T a.last()	aborts if empty
+join	string a.join(string)	glue string elements
+sum	int a.sum()	total of the elements
+avg	int a.avg()	mean, truncated
+min	T a.min()	smallest
+max	T a.max()	largest
+binary_search	int a.binary_search(int)	index, or \-(insertion)\-1
+fill	void a.fill(T)	set every element
+unique	T[] a.unique()	first wins, order kept
+shuffle	void a.shuffle()	reorder in place
+.TE
+.PP
+.B a.len
+is a property, not a call.
+.PP
+.B push
+takes ownership when the element type is a skeleton: the array frees it, so
+freeing it yourself as well is an error the compiler reports.  The same
+applies to
+.BR insert ,
+and to assigning into an index.
 .SS Maps
 A map is
 .BR "map[K, V]" .

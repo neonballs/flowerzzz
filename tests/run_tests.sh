@@ -13,6 +13,30 @@ check() {
     fail=$((fail+1))
   fi
 }
+# the index: `fz search` must answer, and must not claim anything false
+checksum() {
+  local name="$1" expect="$2" got
+  got=$(python3 fzsearch.py "$name" 2>&1)
+  if printf '%s' "$got" | grep -qF -- "$expect"; then
+    echo "  PASS  search $name"; pass=$((pass+1))
+  else
+    echo "  FAIL  search $name"
+    echo "        wanted to see: $expect"
+    echo "        got: $(printf '%s' "$got" | head -3 | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
+checkaudit() {
+  local got
+  got=$(python3 fzsearch.py --audit 2>&1); local rc=$?
+  if [ $rc -eq 0 ] && printf '%s' "$got" | grep -q "clean"; then
+    echo "  PASS  search --audit (man pages agree with the compiler)"; pass=$((pass+1))
+  else
+    echo "  FAIL  search --audit"
+    printf '%s\n' "$got" | tail -8
+    fail=$((fail+1))
+  fi
+}
 # same as check, but stderr must be empty: no leak report, no warnings
 checkclean() {
   local name="$1" expect="$2" got err
@@ -155,5 +179,15 @@ if [ "$_argout" = "$(printf '2\nfoo\nbar baz')" ]; then
 else
   echo "  FAIL  t_argv"; echo "        got: $(echo "$_argout" | tr '\n' '|')"; fail=$((fail+1))
 fi
+# the searchable index
+python3 tools/mkindex.py >/dev/null 2>&1
+checksum string "UTF-8 text"
+checksum array "growable list"
+checksum split "cut on a separator"
+checksum upper "upper-cased"
+checksum push "append"
+checksum zfc "library: use zfc;"
+checkaudit
+
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

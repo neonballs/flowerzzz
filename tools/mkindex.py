@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Build index.json for `fz search`.
+
+Two sources, on purpose:
+
+  * the compiler (flowerzzz.py) is authoritative for *what exists* - the
+    STDLIB dict, and the method names it lists in its own "has no procedure"
+    errors, so a builtin cannot be documented that does not compile and a
+    builtin that compiles cannot go missing;
+  * the man pages are authoritative for *what it means* - the tbl rows.
+
+`fz search --audit` reports where the two disagree, which is how a stale man
+page stops being silent.
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from fzsearch import (clean, parse_tbl_rows, parse_br_lists,  # noqa: E402
+                      parse_lib_procs)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def load_compiler():
+    sys.path.insert(0, ROOT)
+    import flowerzzz
+    return flowerzzz
+
+
+def method_lists(src):
+    """The compiler names every method of a type in its own error message."""
+    out = {}
+    for typ, pat in [
+        ('string', r"a string has no procedure %r - it has (.*?)' % nm"),
+        ('map', r"a map has no procedure %r - it has (.*?)' % nm"),
+        ('array', r"an array has no procedure %r - it has (.*?)' % nm"),
+    ]:
+        m = re.search(pat, src, re.S)
+        if not m:
+            continue
+        blob = ' '.join(m.group(1).split())
+        blob = blob.replace('and the field len', '')
+        names = [w.strip().strip(',') for w in blob.split(',')]
+        out[typ] = [w for w in names if w and re.fullmatch(r'[a-z_][a-z0-9_]*', w)]
+    return out
+
+
+TYPES = {
+    'int': ('whole number, 64-bit', []),
+    'float': ('64-bit floating point, fmod and friends', []),
+    'bool': ('true or false', []),
+    'string': ('UTF-8 text, owned; frees with free()', []),
+    'array': ('growable list of one element type', []),
+    'map': ('key -> value, string keys', []),
+    'void': ('no value', []),
+}
+
+
+def main():
+    fz = load_compiler()
+    src = open(os.path.join(ROOT, 'flowerzzz.py'), encoding='utf-8').read()
+
+    rows = []
+    for man in ('fz.1', 'fzlib.7'):
+        p = os.path.join(ROOT, 'man', man)
+        if os.path.exists(p):
+            rows.extend(parse_tbl_rows(p))
+
+    byname = {}
+    for r in rows:
+        byname.setdefault(r['name'], []).append(r)
+
+    doc = getattr(fz, 'DOC', {})
+
+    def meaning(owner, name):
+        """the compiler's one-liner wins; the man page fills in where it has one"""
+        m = doc.get((owner, name))
+        if m:
+            return m
+        for r in byname.get(name, []):
+            if r.get('meaning'):
+                return r['meaning']
+        return ''
+
+    entries = []
+
+    # ---- builtins, from the compiler
+    for name, d in fz.STDLIB.items():
+        ret = type_str(d['ret'])
+        args = ', '.join(type_str(t) for t in d['args'])
+        row = byname.get(name, [{}])[0]
+        entries.append({
+            'kind': 'procedure',
+            'name': name,
+            'owner': 'global',
+            'sig': '%s %s(%s)' % (ret, name, args),
+            'meaning': meaning('global', name),
+            'section': row.get('section', ''),
+            'file': row.get('file', ''),
+            'returns': ret,
+            'args': [type_str(t) for t in d['args']],
+        })
+
+    # ---- methods, from the compiler's own error strings
+    for typ, names in method_lists(src).items():
+        for nm in names:
+            # a method may share a name with a global procedure (min, split,
+            # count, len). Only take a man row that is actually about this
+            # type, or the row for `min(int,int)` would be shown as `array.min`.
+            row = {}
+            for r in byname.get(nm, []):
+                sig = r.get('sig', '').lower()
+                if sig.startswith(typ) or (typ + '.') in sig:
+                    row = r
+                    break
+            entries.append({
+                'kind': 'method',
+                'name': nm,
+                'owner': typ,
+                'sig': row.get('sig', ''),
+                'meaning': meaning(typ, nm),
+                'section': row.get('section', ''),
+                'file': row.get('file', ''),
+                'returns': '',
+                'args': [],
+            })
+
+    # ---- the bundled libraries: read lib/*.fz, which documents itself with a
+    # comment above every procedure. fzlib.7 supplies the section headings.
+    libs = {}
+    libdir = os.path.join(ROOT, 'lib')
+    if os.path.isdir(libdir):
+        for fn in sorted(os.listdir(libdir)):
+            if not fn.endswith('.fz'):
+                continue
+            lib = fn[:-3]
+            for proc in parse_lib_procs(os.path.join(libdir, fn)):
+                libs.setdefault(lib, []).append(proc['name'])
+                entries.append({
+                    'kind': proc.get('kind', 'procedure'),
+                    'name': proc['name'],
+                    'owner': lib,
+                    'sig': proc['sig'],
+                    'meaning': proc['meaning'],
+                    'section': lib,
+                    'file': 'lib/%s.fz' % lib,
+                    'returns': proc['sig'].split()[0],
+                    'args': [],
+                })
+
+    # ---- man rows that describe neither: free procedures from libraries
+    known = {(e['name'], e['owner']) for e in entries}
+    for r in rows:
+        if any(r['name'] == e['name'] for e in entries):
+            continue
+        owner = 'lib' if r['file'] == 'fzlib.7' else 'global'
+        entries.append({
+            'kind': 'procedure', 'name': r['name'], 'owner': owner,
+            'sig': r['sig'], 'meaning': r['meaning'],
+            'section': r['section'], 'file': r['file'],
+            'returns': '', 'args': [],
+        })
+
+    # len is a property, not a call: s.len, not s.len()
+    for e in entries:
+        if e['name'] == 'len':
+            e['property'] = True
+            e['sig'] = '%s.len' % e['owner']
+
+    seen, uniq = set(), []
+    for e in entries:
+        k = (e['name'], e['owner'], e['sig'])
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append(e)
+
+    types = {}
+    for t, (desc, _) in TYPES.items():
+        types[t] = {'desc': desc, 'members': []}
+    for e in uniq:
+        if e['owner'] in types:
+            types[e['owner']]['members'].append(e['name'])
+
+    # int, float and bool have no methods: what you can do to them is the set
+    # of procedures that take or return one, so list those instead.
+    for t in ('int', 'float', 'bool'):
+        if types[t]['members']:
+            continue
+        for e in uniq:
+            if e['owner'] != 'global':
+                continue
+            if t in e['args'] or e['returns'] == t:
+                types[t]['members'].append(e['name'])
+    types['global'] = {'desc': 'always in scope, no declaration needed',
+                       'members': [e['name'] for e in uniq if e['owner'] == 'global']}
+    for lib, names in libs.items():
+        types[lib] = {'desc': 'library: use %s;' % lib, 'members': names}
+    types.pop('lib', None)
+
+    idx = {
+        'version': fz.VERSION,
+        'generated_from': ['flowerzzz.py', 'man/fz.1', 'man/fzlib.7'],
+        'entries': sorted(uniq, key=lambda e: (e['owner'], e['name'])),
+        'types': types,
+    }
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'index.json')
+    with open(out, 'w') as f:
+        json.dump(idx, f, indent=1)
+    print('index: %d entries, %d types -> %s' % (len(uniq), len(types), out))
+
+
+def type_str(t):
+    if isinstance(t, tuple):
+        if t[0] == 'array':
+            return type_str(t[1]) + '[]'
+        if len(t) == 1:
+            return t[0]
+        return '%s<%s>' % (t[0], ','.join(type_str(x) for x in t[1:]))
+    return str(t)
+
+
+if __name__ == '__main__':
+    main()
