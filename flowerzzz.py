@@ -37,7 +37,8 @@ KEYWORDS = {
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'range', 'print', 'break', 'continue',
 }
-TWO = ('==', '!=', '<=', '>=', '&&', '||')
+TWO = ('==', '!=', '<=', '>=', '&&', '||',
+       '+=', '-=', '*=', '/=', '%=', '++', '--')
 ONE = set('+-*/%<>!=(){}[];,. :'.replace(' ', ''))
 
 
@@ -274,9 +275,20 @@ class Parser:
             self.adv(); self.expect(';'); return {'t': 'Break', 'line': line}
         if v == 'continue':
             self.adv(); self.expect(';'); return {'t': 'Continue', 'line': line}
+        if (v == '++' or v == '--') and self.tok(1)[0] == 'ID':
+            op = self.adv()[1][0]
+            nm = self.adv()[1]; self.expect(';')
+            return self._incdec(nm, op, line)
         if v == '{': return self.parse_block()
         if v == ';': self.adv(); return {'t': 'Block', 'body': [], 'line': line}
-        e = self.parse_expr(); self.expect(';')
+        e = self.parse_expr()
+        if self.at('++') or self.at('--'):
+            op = self.adv()[1][0]; self.expect(';')
+            return {'t': 'Assign', 'target': e,
+                    'value': {'t': 'Bin', 'op': op, 'left': dict(e),
+                              'right': {'t': 'Int', 'v': 1, 'line': line}, 'line': line},
+                    'line': line}
+        self.expect(';')
         if e['t'] == 'Assign':
             return e
         return {'t': 'ExprStmt', 'e': e, 'line': line}
@@ -287,7 +299,23 @@ class Parser:
         if self.at('='):
             line = self.line(); self.adv()
             return {'t': 'Assign', 'target': left, 'value': self.parse_assign(), 'line': line}
+        for op in ('+=', '-=', '*=', '/=', '%='):
+            if self.at(op):
+                line = self.line(); self.adv()
+                rhs = self.parse_assign()
+                # x += e   is   x = x + e, desugared here so codegen
+                # reuses the ordinary Bin path (strings, fields, arrays all work)
+                return {'t': 'Assign', 'target': left,
+                        'value': {'t': 'Bin', 'op': op[0],
+                                  'left': dict(left), 'right': rhs, 'line': line},
+                        'line': line}
         return left
+    def _incdec(self, nm, op, line):
+        v = {'t': 'Var', 'name': nm, 'line': line}
+        return {'t': 'Assign', 'target': v,
+                'value': {'t': 'Bin', 'op': op, 'left': dict(v),
+                          'right': {'t': 'Int', 'v': 1, 'line': line}, 'line': line},
+                'line': line}
     def _bin(self, sub, ops):
         left = sub()
         while self.tok()[0] == 'P' and self.val() in ops:

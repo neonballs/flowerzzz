@@ -33,8 +33,19 @@ comment skips to the newline; a `/* */` comment counts newlines as it skips so
 line numbers stay true. The `line` counter is incremented inside the skip, which
 is the bug you write once and then never again.
 
+**Compound assignment does not exist as an operator.** `+=`, `-=`, `*=`, `/=`
+and `%=` are lexed as two-character tokens, then *desugared in the parser*:
+`x += e` becomes `Assign(target=x, value=Bin('+', Var(x), e))`. Codegen never
+learns about them. That is deliberate — the ordinary `+` path already knows how
+to concatenate strings, so `s += "more"` allocates correctly with no extra
+code, and `d.age += 1` works because `Field` is assignable like anything else.
+The cost is that the target expression is emitted twice; in `arr[f()] += 1`
+that would call `f()` twice. flowerzzz has no side-effecting expressions in
+that position in practice, so this is a known, documented limitation rather
+than a bug. `++` and `--` desugar the same way, to `Bin('+', x, 1)`.
+
 **Two-character operators are tried before one-character ones.** `==` before
-`=`, `<=` before `<`. The loop over `TWO` runs before the membership test against
+`=`, `<=` before `<`, `+=` before `+`. The loop over `TWO` runs before the membership test against
 `ONE`. Getting this order backwards is the classic way to make `a <= b` parse as
 `a < (= b)` and produce a baffling error.
 

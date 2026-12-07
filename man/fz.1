@@ -123,6 +123,49 @@ which default to zero and false. A
 .B string
 or an array or a skeleton must be given a value when it exists, because there is
 no such thing as an empty one and the compiler refuses to invent one.
+.SS Assignment and Increment
+Plain
+.B =
+assigns. The compound forms
+.BR += ,
+.BR -= ,
+.BR *= ,
+.B /
+and
+.B %=
+are accepted and mean exactly
+.IR "x = x + e" .
+They are desugared by the parser, so
+.B +=
+on a
+.B string
+concatenates and the result is an owned allocation like any other
+concatenation. There is no separate compound-assignment machinery in the
+compiler.
+.PP
+.RS 4
+.EX
+exists int total = 0;
+forall e in range(0, 21) {
+    if (e % 2 == 0) { total += e; }
+}
+
+exists string s = "flow";
+s += "erzzz";              // s is now an owned "flowerzzz"
+
+exists int i = 0;
+i++;                       // same as i += 1
+i--;
+.EE
+.RE
+.PP
+.B ++
+and
+.B --
+work on any assignable place: a variable, a field, or an array element. They
+are statements, not expressions, so
+.B x = i++
+is not legal.
 .SS Skeletons
 .B skeleton
 is the object construct. Fields are
