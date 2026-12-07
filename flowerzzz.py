@@ -2512,7 +2512,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.2.3'
+VERSION = '2.3.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -2526,6 +2526,7 @@ usage: fz FILE [options]
       --ast           print the parse tree and stop
       --audit         report unused locals, dead code and dropped owners
       --release       compile require/ensure out (contracts vanish)
+      --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
   -h, --help          this text
   -v, --version       version
 
@@ -2533,6 +2534,8 @@ examples:
   fz hello.fz --run
   fz dog.fz --ast
   fz app.fz --audit --run
+  fz app.fz --opt 3 --run        # fastest
+  fz app.fz --opt s              # smallest binary
   fz dog.fz --emit-c && less dog.c
 
 docs: man fz
@@ -2696,6 +2699,8 @@ def main():
     ap.add_argument('--ast', action='store_true')
     ap.add_argument('--audit', action='store_true', help='report unused locals and dead code')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
+    ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
+                    help='gcc optimisation level (default: 2)')
     ap.add_argument('-h', '--help', action='store_true')
     ap.add_argument('-v', '--version', action='store_true')
     a = ap.parse_args(argv)
@@ -2755,11 +2760,15 @@ def main():
         return 0
 
     binp = os.path.abspath(os.path.splitext(cpath)[0])
-    r = subprocess.run(['gcc', '-O2', '-std=c11', '-Wall', '-Wextra',
+    # -O<level>: 's' means size, digits mean speed. -lm is required because the
+    # runtime's fz_fsqrt/fz_fpow call into libm; -O2 used to hide that by
+    # dead-stripping them, so any program that actually used them failed to link.
+    optflag = '-Os' if a.opt == 's' else '-O' + a.opt
+    r = subprocess.run(['gcc', optflag, '-std=c11', '-Wall', '-Wextra',
                         '-Wno-unused-parameter', '-Wno-unused-variable',
                         '-Wno-unused-but-set-variable', '-Wno-unused-function',
                         '-I', os.path.dirname(RUNTIME),
-                        '-o', binp, cpath], capture_output=True, text=True)
+                        '-o', binp, cpath, '-lm'], capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
         return 1

@@ -99,6 +99,18 @@ contracts out of the generated program. Use this for shipping builds; the
 contracts cost nothing when they are absent because they were never runtime
 objects to begin with.
 .TP
+.BI \-\-opt " LEVEL"
+Pass
+.IR LEVEL
+to gcc as its optimisation flag. Accepts
+.BR 0 ", " 1 ", " 2 ", " 3 " or " s .
+The default is
+.BR 2 .
+Use a low level for debuggable builds, and
+.B s
+when binary size matters more than throughput. The compiler frontend performs
+no optimisation of its own; this flag is the only speed/size knob.
+.TP
 .BR \-h ", " \-\-help
 Print usage and exit.
 .TP

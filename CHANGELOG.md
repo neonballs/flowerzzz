@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.3.0 — the optimisation knob, and a link bug it exposed
+
+`gcc -O2` was hardcoded. The compiler frontend does no optimisation of its
+own — it transliterates to C and hands it off — so that hardcoded level was
+the only thing deciding how fast or how small your binary was, and you could
+not change it.
+
+`--opt LEVEL` now accepts `0`, `1`, `2`, `3` or `s` and passes it straight to
+gcc. Default stays `2`, so nothing changes unless you ask.
+
+Adding `-O0` support exposed a latent bug: the gcc line never linked `libm`,
+even though the runtime's `fz_fsqrt`/`fz_fpow` call `sqrt` and `pow`. `-O2`
+hid it by dead-stripping those helpers before the linker ran, so any program
+that actually used them would have failed with "undefined reference". `-lm`
+is now passed unconditionally.
+
+Measured on a 60M-iteration integer loop (best of 3):
+
+  --opt 0   100 ms    63 KB binary
+  --opt 1    46 ms    16 KB
+  --opt 2    27 ms    16 KB   (default)
+  --opt 3    28 ms    16 KB
+  --opt s    79 ms    16 KB   (size)
+
+`--release` remains the semantic lever: it compiles `require`/`ensure` out, so
+the checks leave the hot path entirely.
+
 ## 2.2.3 — one version number, in one place
 
 The version was stated in four places and three of them disagreed:
