@@ -25,3 +25,7 @@ dist/
 *.swp
 .DS_Store
 man/*.gz
+
+# build outputs
+examples/tour
+examples/grid

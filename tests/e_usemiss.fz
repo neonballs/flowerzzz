@@ -1,0 +1,2 @@
+use "nowhere.fz";
+print(1);

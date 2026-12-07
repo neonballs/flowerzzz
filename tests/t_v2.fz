@@ -1,0 +1,36 @@
+// the v2 surface, together
+use "mod/util.fz";
+
+trait Measured { size() : int; }
+
+skeleton Box {
+    whory int w;
+    Box(int n) { my.w = n; }
+    size() : int { return my.w; }
+}
+
+choice Step {
+    Add(int n);
+    Done;
+}
+
+apply(int start, Step s) : int {
+    match (s) {
+        Add(n) => { return start + n; }
+        Done => { return start; }
+    }
+    return start;
+}
+
+total(Measured m, int extra) : int {
+    require extra >= 0;
+    ensure result >= 0;
+    defer { print("ok"); }
+    return m.size() + extra;
+}
+
+exists Box b = new Box(10);
+print(total(b, 2));
+print(apply(10, Step.Add(20)));
+print(twice(15));
+free(b);

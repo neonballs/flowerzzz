@@ -1,0 +1,9 @@
+choice C { A; B; }
+f(C x) : int {
+    match (x) {
+        A => { return 1; }
+    }
+    return 0;
+}
+exists C v = C.A;
+print(f(v));

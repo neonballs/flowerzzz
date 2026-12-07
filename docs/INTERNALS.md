@@ -302,6 +302,57 @@ you cannot.
 
 ---
 
+
+## v2: what each feature actually cost
+
+**`defer` is not a runtime feature.** `Compiler.scopes` is a stack of lists; a
+`Defer` statement appends `(node, env)` to the top one and emits nothing. When a
+block ends, `emit_defers` walks that list backwards and compiles each body
+inline. `return`/`break`/`continue` call `unwind_defers` first, which compiles
+copies of the same bodies at the jump site. Two call sites, one per path — which
+is why a `continue` inside a loop shows the defer twice in the C and runs it
+once. Nothing to link, nothing to unwind.
+
+**`ensure` rides the same machinery.** `self.ensures` holds the postconditions
+of the procedure being compiled. Every `return` materialises its value into
+`__res`, sets `self.result_slot`, compiles the ensures, and returns `__res`.
+The `Var` lookup checks `result_slot` before the environment, which is the whole
+implementation of `result`.
+
+**`use` is a pre-pass, not a linker.** `expand_uses` walks the item list, and
+for every `Use` it lexes and parses the target, then splices that file's items
+in place. `seen` is a set of real paths (so a diamond imports once), and `stack`
+is the chain being expanded (so a cycle reports `a.fz -> b.fz -> a.fz`).
+Because items carry `file`, diagnostics still point at the right file.
+
+**Traits monomorphise.** `is_generic(f)` is true when any parameter type is a
+trait. Such a function is never emitted directly; it sits in `self.queue` until
+a call site supplies concrete skeletons, then `instance_of` copies the
+declaration with the trait parameters replaced by `('class', Concrete)`, mangles
+the name to `fz_announce__Dog`, and appends it to the queue. `generate()` drains
+the queue until empty, so instances that call other generic procedures work.
+`check_conforms` is the type system: name, arity, parameter types, return type,
+and not-hermetic, all before a single line of C is written.
+
+**Choices are values.** `choice_struct` emits `typedef struct FzShape { int tag;
+union { ... } u; } FzShape;`. Construction is a compound literal, so a choice is
+a plain struct — no allocation, no registry entry, no `free`. `match` emits a
+`switch` on `.tag`, binds each field into a local with a real C declaration, and
+then checks the covered set against the variant list; a missing variant is a
+compile error rather than a `default:` that silently does nothing.
+
+**Columns.** The lexer already tracked `line`; `bol` (beginning of line) is
+enough to compute a column, and tokens are index-addressed (`t[0]`, `t[1]`,
+`t[2]`) everywhere, so a fourth element costs nothing. `format_error` re-reads
+the source file to print the line and a caret. Errors raised deep in codegen
+carry only a line unless the AST node has a `col`, which is why `parse_stmt`
+wraps `parse_stmt_inner` and stamps one on every statement.
+
+**`--audit` is deliberately separate.** `Auditor` walks the AST with its own
+scope stack and never touches `Compiler`. It can only report; it cannot change
+what is emitted. That is the point — a linter that cannot alter semantics is one
+you can leave on.
+
 ## Where the bodies are buried
 
 Honest list of the ugly parts, so you do not have to find them yourself.

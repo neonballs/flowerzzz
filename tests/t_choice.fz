@@ -1,0 +1,33 @@
+choice Shape {
+    Circle(float r);
+    Rect(float w, float h);
+    Point;
+}
+
+area(Shape s) : float {
+    match (s) {
+        Circle(r) => { return 3.14159 * r * r; }
+        Rect(w, h) => { return w * h; }
+        Point => { return 0.0; }
+    }
+    return 0.0;
+}
+
+label(Shape s) : string {
+    match (s) {
+        Circle(r) => { return "circle " + to_string(r); }
+        Rect(w, h) => { return "rect " + to_string(w) + "x" + to_string(h); }
+        Point => { return "point"; }
+    }
+    return "?";
+}
+
+exists Shape a = Shape.Circle(2.0);
+exists Shape b = Shape.Rect(3.0, 4.0);
+exists Shape c = Shape.Point;
+print(label(a));
+print(area(a));
+print(label(b));
+print(area(b));
+print(label(c));
+print(area(c));

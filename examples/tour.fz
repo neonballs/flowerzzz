@@ -1,0 +1,68 @@
+// flowerzzz 2.0 - a tour of everything new, in one file.
+//
+//   fz tour.fz --audit --run
+//
+// every line below compiles to C you can read: fz tour.fz --emit-c
+
+trait Sized {
+    size() : int;
+    label() : string;
+}
+
+skeleton Crate {
+    whory int units;
+    Crate(int n) { my.units = n; }
+    size() : int { return my.units; }
+    label() : string { return "crate"; }
+}
+
+skeleton Pallet {
+    whory int boxes;
+    Pallet(int n) { my.boxes = n; }
+    size() : int { return my.boxes * 12; }
+    label() : string { return "pallet"; }
+}
+
+choice Event {
+    Shipped(int units);
+    Arrived(int units);
+    Counted;
+}
+
+// a trait parameter: one copy per concrete skeleton, direct calls in the C
+describe(Sized s) : string {
+    require s.size() >= 0;
+    return s.label() + "(" + to_string(s.size()) + ")";
+}
+
+// contracts: checked on entry, and on every exit
+net(int start, Event e) : int {
+    require start >= 0;
+    ensure result >= 0;
+    match (e) {
+        Shipped(n) => { return start - n; }
+        Arrived(n) => { return start + n; }
+        Counted => { return start; }
+    }
+    return start;
+}
+
+run() : void {
+    defer { print("done"); }
+
+    exists Crate c = new Crate(5);
+    exists Pallet p = new Pallet(2);
+
+    print(describe(c));
+    print(describe(p));
+
+    exists int stock = 10;
+    stock = net(stock, Event.Arrived(4));
+    stock = net(stock, Event.Shipped(3));
+    print(stock);
+
+    free(c);
+    free(p);
+}
+
+run();

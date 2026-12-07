@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 1.3.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.0.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -73,6 +73,31 @@ Print the parse tree as an indented tree and stop before type checking. Every
 node shows its resolved shape. This is the second thing to look at, because a
 parse tree that does not match what you meant tells you exactly which precedence
 rule surprised you.
+.TP
+.B \-\-audit
+Run the audit pass and print its warnings, then continue. It reports statements
+that can never run (after
+.BR return ,
+.B break
+or
+.BR continue ),
+local variables declared and never used, and owned results
+.RB ( split ,
+.BR join ,
+.BR replace ,
+.BR pad_left ,
+.BR pad_right ,
+.BR read_line )
+whose value is discarded without being freed. Warnings never fail a build.
+.TP
+.B \-\-release
+Compile
+.B require
+and
+.B ensure
+contracts out of the generated program. Use this for shipping builds; the
+contracts cost nothing when they are absent because they were never runtime
+objects to begin with.
 .TP
 .BR \-h ", " \-\-help
 Print usage and exit.
@@ -485,6 +510,58 @@ of two ints. The upper bound of a range is exclusive, matching both Python and
 the mental model of "the number of things". The loop variable is a fresh binding
 per iteration and is copied, so assigning to it does not write back into the
 array.
+.SH DEFER AND CONTRACTS
+.TP
+.B defer { ... }
+Runs the block when the enclosing scope is left, in reverse order of
+declaration. It also runs on
+.BR return ,
+.B break
+and
+.BR continue ,
+because the compiler emits the block at each of those exits. There is no
+unwinding runtime.
+.TP
+.BI "require " expr ;
+Checked on entry to the procedure. On failure the program prints the source text
+of the condition and the location, then exits.
+.TP
+.BI "ensure " expr ;
+Checked at every exit, including each
+.BR return .
+Inside
+.IR ensure ,
+.B result
+names the value being returned.
+.SH MODULES
+.TP
+.BI "use "" file "";"
+Splices another file's declarations in at that point. Paths resolve relative to
+the file containing the
+.BR use .
+Each file is included once, identified by its real path. A cycle is an error and
+reports the chain that produced it. There is no separate compilation: the
+program remains one translation unit.
+.SH TRAITS AND CHOICES
+.TP
+.BI "trait " Name " { " signature "; ... }"
+Declares a set of procedures a skeleton must have to be used where the trait is
+expected. Conformance is structural and checked at the call site: matching name,
+parameter types and return type, and the procedure must not be
+.BR hermetic .
+A procedure with a trait parameter is monomorphised once per concrete skeleton,
+so every call in the generated C is a direct call. There are no vtables.
+.TP
+.BI "choice " Name " { " Variant "(...); ... }"
+A tagged union with value semantics: an
+.B int
+tag and a union, copied on assignment, never heap allocated, never needing
+.BR free .
+.TP
+.BI "match (" expr ") { " Variant "(a, b) " => { ... } ... }"
+Switches on the tag and binds each variant's fields to locals. A missing variant
+is a compile error, not a silent
+.BR default .
 .SH MEMORY
 There is no garbage collector and no destructor that runs behind your back.
 Three kinds of value are owned by you: a string produced by

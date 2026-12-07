@@ -35,6 +35,12 @@ cp man/fz.1 ~/.local/share/man/man1/ && mandb -q
 | declare a variable | `exists` |
 | loop over a collection | `forall x in ...` |
 | counting loop | `forall i in range(a, b)` → `a … b-1` |
+| run code on the way out | `defer { ... }` |
+| precondition / postcondition | `require e;` / `ensure e;` |
+| import a file | `use "path.fz";` |
+| interface | `trait Name { sig; }` |
+| tagged union | `choice Name { Variant(...); }` |
+| inspect a union | `match (x) { Variant(a) => ... }` |
 
 A field with neither word is **hermetic** — Java's default, sealed unless you
 open it. Procedures default to **whory**, because otherwise nothing could call
@@ -199,23 +205,133 @@ See `examples/textstats.fz`.
 
 ## Errors
 
-```
-flowerzzz: dog.fz:4: error: field 'age' of skeleton 'Dog' is hermetic - only
-Dog's own procedures may touch it (say whory if you want it open)
-```
+Every diagnostic carries a code, a location and a caret:
 
 ```
-flowerzzz: dog.fz:2: error: 'x' exists as int, but you gave it string
+error[FZ0004]: skeleton 'Rock' cannot be used as Speaker - it has no procedure 'speak'
+  --> demo.fz:5:7
+   |
+ 5 | print(use_me(r));
+   |       ^
 ```
 
+Codes: `FZ0001` syntax, `FZ0002` unknown or duplicate name, `FZ0003` type,
+`FZ0004` trait conformance, `FZ0005` match exhaustiveness, `FZ0006` memory,
+`FZ0007` contract.
+
+`--audit` adds warnings that never block a build:
+
 ```
-flowerzzz: a.fz:7: error: there exists no 'nope' here
+warning: 'unused' is declared but never used
+  --> demo.fz:2:5
+   |
+ 2 |     exists int unused = 5;
+   |     ^
+warning: the result of 'split' is thrown away - it is owned, so free it
 ```
 
 Runtime:
 ```
 flowerzzz: index 5 out of bounds for length 1
   at a.fz:3
+```
+
+## Cleanup: defer
+
+```
+open_report(string name) : string {
+    exists string path = name + ".txt";
+    defer { print("closing " + path); }
+    if (path == "") { return ""; }
+    return path;
+}
+```
+
+`defer` runs when the block is left, in reverse order, and it runs on `return`,
+`break` and `continue` too. There is no cleanup runtime: the compiler emits the
+deferred block at each exit path, so `--emit-c` shows you exactly where it runs.
+
+## Contracts
+
+```
+safe_div(int a, int b) : int {
+    require b != 0;
+    ensure result >= 0;
+    return a / b;
+}
+```
+
+`require` checks on entry. `ensure` checks at every exit, and `result` names the
+value being returned. Failures print the condition itself:
+
+```
+flowerzzz: require failed: b != 0
+  at t_contract.fz:3
+```
+
+`--release` compiles both away, so shipping builds pay nothing.
+
+## Modules
+
+```
+use "lib/math.fz";
+use "lib/text.fz";
+```
+
+Paths resolve relative to the file that says `use`. Each file is spliced in once
+(by real path) and cycles are reported with the chain that made them:
+
+```
+error[FZ0002]: use cycle: a.fz -> b.fz -> a.fz
+```
+
+A program is still a single translation unit and a single C file.
+
+## Traits
+
+No inheritance, no vtables — a trait is a promise checked at the call site:
+
+```
+trait Speaker {
+    speak() : string;
+    volume() : int;
+}
+
+announce(Speaker s) : string {
+    return "[" + to_string(s.volume()) + "] " + s.speak();
+}
+```
+
+Pass a `Dog`, get `fz_announce__Dog`. Pass a `Cat`, get `fz_announce__Cat`.
+Both are emitted as ordinary static C functions, so dispatch is a direct call.
+A skeleton fits a trait if it has every procedure, with the same parameter types
+and return type, and the procedure is not `hermetic`.
+
+## Sum types
+
+```
+choice Shape {
+    Circle(float r);
+    Rect(float w, float h);
+    Point;
+}
+
+area(Shape s) : float {
+    match (s) {
+        Circle(r) => { return 3.14159 * r * r; }
+        Rect(w, h) => { return w * h; }
+        Point => { return 0.0; }
+    }
+    return 0.0;
+}
+```
+
+A `choice` is a struct with an `int tag` and a union, so it copies by value and
+never needs `free`. `match` switches on the tag, binds the fields to locals, and
+refuses to compile if a variant is missing:
+
+```
+error[FZ0005]: match on 'C' does not handle: B
 ```
 
 ## What's not in v1
@@ -228,8 +344,10 @@ already answered, and a feature that always returns true is not a feature.
 
 No floats, therefore no `sqrt` returning a fraction. No closures, so no `map` or
 `filter` — `forall` plus an accumulator does the same job and says what it means.
-No imports: the standard library is built into the compiler, and everything you
-write lives in one file.
+No inheritance: `trait` gives you the shared vocabulary without the vtable, the
+slicing, or the destructor question. No generic *types* — a trait parameter is
+monomorphised per concrete skeleton, but you cannot write `Box<T>`. No dynamic
+dispatch anywhere: every call in the generated C is a direct call.
 
 ## Layout
 
@@ -237,7 +355,7 @@ write lives in one file.
 flowerzzz.py          the compiler (lexer → parser → checker → C emitter)
 runtime/fz_runtime.h  the C runtime: strings, arrays, alloc registry, aborts
 examples/             hello, loops, dog, strings
-tests/run_tests.sh    16 tests, 10 behavioural + 6 that must be rejected
+tests/run_tests.sh    37 tests: 31 behavioural, 6 that must be rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 fz                    wrapper script, symlinked into ~/.local/bin

@@ -1,5 +1,55 @@
 # Changelog
 
+## 2.0.0 — defer, contracts, modules, traits, sum types, spans, audit
+
+Six features, one rule kept throughout: nothing hides control flow, and
+`--emit-c` still prints C a person can read.
+
+**`defer`.** `defer { ... }` runs when the enclosing block is left, in reverse
+order, and it also runs on `return`, `break` and `continue` — those paths emit
+the same deferred blocks at the jump site, so there is no unwinding runtime and
+no hidden cleanup pass. Deferred bodies close over the scope they were written
+in, so they see the variables that are actually live.
+
+**`require` / `ensure` contracts.** `require cond;` checks on entry;
+`ensure cond;` is registered and checked at every exit, including each `return`.
+Inside `ensure`, `result` names the value being returned. A failure calls
+`fz_panic` with the source text of the condition and the file:line.
+`--release` compiles every contract out, leaving no trace in the C.
+
+**`use "file.fz"`.** Modules are spliced at parse time, resolved relative to the
+including file, deduplicated by real path, with cycle detection that prints the
+chain. There is no namespace machinery and no separate compilation: a program is
+still one C file, still one `main`, still auditable.
+
+**`trait`.** Static structural conformance with no vtables. A procedure with a
+trait parameter is not emitted directly; it is monomorphised once per concrete
+skeleton at each call site, so `announce(Speaker s)` becomes `fz_announce__Dog`
+and `fz_announce__Cat`. Conformance is checked at the call: missing procedures,
+wrong return types, wrong arity and `hermetic` members are all compile errors.
+
+**`choice` + `match`.** Tagged unions with no heap and no destructor: a choice
+is a plain struct with an `int tag` and a union, so it copies by value and needs
+no `free`. `match (x) { Circle(r) => { ... } }` switches on the tag, binds the
+fields to locals, and refuses to compile if any variant is unhandled.
+
+**Span diagnostics.** Every token carries a column now, and errors print as
+`error[FZ0004]: ... --> file:line:col` with the source line and a caret under
+the offending token. Codes: FZ0001 syntax, FZ0002 unknown or duplicate name,
+FZ0003 type, FZ0004 trait conformance, FZ0005 match exhaustiveness, FZ0006
+memory, FZ0007 contract.
+
+**`--audit`.** A pass that changes nothing but says what it noticed: statements
+after a `return`/`break`/`continue`, locals declared and never used, and owned
+results (`split`, `join`, `replace`, `pad_left`, `pad_right`, `read_line`)
+thrown away without being freed.
+
+**Bug fix.** `!=` on two numbers emitted a double negation and behaved as `==`.
+Contracts found it on the first run.
+
+**Tests.** 37, up from 28. New: `t_defer`, `t_contract`, `t_use`, `t_trait`,
+`t_choice`, `t_v2`, plus `e_traitconf`, `e_nonexh`, `e_usemiss`.
+
 ## 1.4.0 — multidimensional arrays
 
 **Nested arrays.** `int[][]`, `string[][]`, `Dog[][]`, and `int[][][]` now

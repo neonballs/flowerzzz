@@ -1,0 +1,5 @@
+trait Speaker { speak() : string; }
+skeleton Rock { hermetic int n; }
+use_me(Speaker s) : string { return s.speak(); }
+exists Rock r = new Rock();
+print(use_me(r));

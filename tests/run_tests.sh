@@ -86,6 +86,16 @@ checkclean t_multidim $'21\n6\n2\n3\nbob\ncy\n8\n9\n3\n4\n3\n8\n7'
 checkerr e_floatmod   "use fmod"
 checkerr e_narrow     "exists as int, but you gave it float"
 
+checkclean t_defer $'body\nB\nA\nreturning\ncleanup\nfell through\ncleanup\n0\niter\niter\n2\niter'
+checkclean t_contract $'5\n60'
+checkclean t_use $'8\n49\n25'
+checkclean t_trait $'[7] Rex says woof\n[3] Mog says meow\n[7] Rex says woof'
+checkclean t_choice $'circle 2\n12.56636\nrect 3x4\n12\npoint\n0'
+checkclean t_v2 $'ok\n12\n30\n30'
+checkerr e_traitconf "cannot be used as Speaker"
+checkerr e_nonexh   "does not handle: B"
+checkerr e_usemiss  "use cannot find"
+
 echo
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

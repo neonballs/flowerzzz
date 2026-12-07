@@ -25,10 +25,55 @@ RUNTIME = _find_runtime()
 
 
 class FzError(Exception):
-    def __init__(self, msg, line=0):
+    def __init__(self, msg, line=0, col=0, fname=None):
         self.msg = msg
         self.line = line
+        self.col = col
+        self.fname = fname
         super().__init__(msg)
+
+
+ERROR_KINDS = [
+    ('FZ0001', ('expected', 'unexpected', 'unterminated', 'unknown escape', 'a trait holds')),
+    ('FZ0002', ('there exists no', 'there is no', 'is defined twice', 'is both a')),
+    ('FZ0004', ('cannot be used as',)),
+    ('FZ0005', ('match on', 'does not handle')),
+    ('FZ0003', ('is ', 'not ', 'cannot ', 'needs ', 'takes ')),
+    ('FZ0006', ('leaked', 'free(')),
+    ('FZ0007', ('require failed', 'ensure failed')),
+]
+
+
+def error_code(msg):
+    for code, needles in ERROR_KINDS:
+        for n in needles:
+            if n in msg:
+                return code
+    return 'FZ0000'
+
+
+def format_error(e, fallback_file=None):
+    """a rustc-style frame: code, location, source line, caret"""
+    f = e.fname or fallback_file
+    head = 'error[%s]: %s' % (error_code(e.msg), e.msg)
+    if not e.line:
+        return head
+    out = [head, '  --> %s:%d:%d' % (f or '<input>', e.line, e.col or 1)]
+    try:
+        lines = open(f, encoding='utf-8').read().splitlines()
+    except (OSError, TypeError):
+        return '\n'.join(out)
+    if 0 < e.line <= len(lines):
+        text = lines[e.line - 1]
+        num = str(e.line)
+        pad = ' ' * len(num)
+        out.append(' %s |' % pad)
+        out.append(' %s | %s' % (num, text.expandtabs(4)))
+        if e.col:
+            caret = ' ' * (e.col - 1)
+            width = 1
+            out.append(' %s | %s%s' % (pad, caret, '^' * width))
+    return '\n'.join(out)
 
 
 # ---------------------------------------------------------------- lexer
@@ -36,19 +81,23 @@ KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'whory', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'break', 'continue',
-    'to_string',
+    'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
 }
-TWO = ('==', '!=', '<=', '>=', '&&', '||',
+TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
 ONE = set('+-*/%<>!=(){}[];,. :'.replace(' ', ''))
 
 
 def lex(src, fname):
     toks, i, n, line = [], 0, len(src), 1
+    bol = 0  # index of the first char of the current line
+
+    def col_of(pos):
+        return pos - bol + 1
     while i < n:
         c = src[i]
         if c == '\n':
-            line += 1; i += 1; continue
+            line += 1; i += 1; bol = i; continue
         if c in ' \t\r':
             i += 1; continue
         if src.startswith('//', i):
@@ -56,7 +105,10 @@ def lex(src, fname):
         if src.startswith('/*', i):
             j = src.find('*/', i + 2)
             if j < 0: raise FzError('unterminated /* comment', line)
-            line += src.count('\n', i, j); i = j + 2; continue
+            nl = src.count('\n', i, j)
+            if nl:
+                line += nl; bol = src.rfind('\n', i, j) + 1
+            i = j + 2; continue
         if c == '"':
             i += 1; buf = []
             while True:
@@ -72,7 +124,7 @@ def lex(src, fname):
                     i += 1; break
                 if ch == '\n': raise FzError('newline inside a string literal', line)
                 buf.append(ch); i += 1
-            toks.append(('STR', ''.join(buf), line)); continue
+            toks.append(('STR', ''.join(buf), line, col_of(i))); continue
         if c.isdigit():
             j = i
             while j < n and src[j].isdigit(): j += 1
@@ -80,22 +132,22 @@ def lex(src, fname):
             if j + 1 < n and src[j] == '.' and src[j + 1].isdigit():
                 j += 1
                 while j < n and src[j].isdigit(): j += 1
-                toks.append(('FLOAT', src[i:j], line)); i = j; continue
-            toks.append(('INT', src[i:j], line)); i = j; continue
+                toks.append(('FLOAT', src[i:j], line, col_of(i))); i = j; continue
+            toks.append(('INT', src[i:j], line, col_of(i))); i = j; continue
         if c.isalpha() or c == '_':
             j = i
             while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
             w = src[i:j]
-            toks.append(('KW' if w in KEYWORDS else 'ID', w, line)); i = j; continue
+            toks.append(('KW' if w in KEYWORDS else 'ID', w, line, col_of(i))); i = j; continue
         hit = False
         for p in TWO:
             if src.startswith(p, i):
-                toks.append(('P', p, line)); i += 2; hit = True; break
+                toks.append(('P', p, line, col_of(i))); i += 2; hit = True; break
         if hit: continue
         if c in ONE:
-            toks.append(('P', c, line)); i += 1; continue
+            toks.append(('P', c, line, col_of(i))); i += 1; continue
         raise FzError('unexpected character %r' % c, line)
-    toks.append(('EOF', '', line))
+    toks.append(('EOF', '', line, col_of(i)))
     return toks
 
 
@@ -109,6 +161,9 @@ class Parser:
         return self.t[j] if j < len(self.t) else self.t[-1]
     def val(self, k=0): return self.tok(k)[1]
     def line(self, k=0): return self.tok(k)[2]
+    def col(self, k=0):
+        t = self.tok(k)
+        return t[3] if len(t) > 3 else 0
     def at(self, v, k=0):
         t = self.tok(k)
         return t[1] == v and t[0] != 'STR'
@@ -116,9 +171,25 @@ class Parser:
         t = self.t[self.i]; self.i += 1; return t
     def expect(self, v):
         if not self.at(v):
-            raise FzError('expected %r but found %r' % (v, self.val()), self.line())
+            t = self.tok()
+            raise FzError("expected '%s' but found '%s'" % (v, self.val()),
+                          t[2], t[3] if len(t) > 3 else 0, self.fname)
         return self.adv()
-    def err(self, msg): raise FzError(msg, self.line())
+    def err(self, msg):
+        t = self.tok()
+        raise FzError(msg, t[2], t[3] if len(t) > 3 else 0, self.fname)
+
+    def tok_text(self, a, b):
+        """reconstruct readable source for tokens [a, b)"""
+        out = ''
+        for i in range(a, b):
+            k, v = self.t[i][0], self.t[i][1]
+            if k == 'STR':
+                v = '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
+            if out and not (v in (')', ']', ',', '.') or out.endswith(('(', '['))):
+                out += ' '
+            out += v
+        return out
 
     def parse_program(self):
         items = []
@@ -142,11 +213,24 @@ class Parser:
 
     def parse_item(self):
         t = self.tok()
+        if t[0] == 'KW' and t[1] == 'use':
+            line = t[2]; self.adv()
+            if self.tok()[0] != 'STR':
+                self.err('use needs a file name in quotes, like use "lib.fz";')
+            path = self.adv()[1]
+            self.expect(';')
+            return {'t': 'Use', 'path': path, 'line': line, 'file': self.fname}
+        if t[0] == 'KW' and t[1] == 'choice':
+            return self.parse_choice()
+        if t[0] == 'KW' and t[1] == 'trait':
+            return self.parse_trait()
         if t[0] == 'KW' and t[1] == 'skeleton':
             return self.parse_skeleton()
         if self.looks_like_func():
             return self.parse_function()
-        return {'t': 'Stmt', 'node': self.parse_stmt()}
+        node = self.parse_stmt()
+        node['file'] = self.fname
+        return {'t': 'Stmt', 'node': node}
 
     def parse_type(self):
         t = self.tok()
@@ -182,7 +266,51 @@ class Parser:
         if self.at(':'):
             self.adv(); ret = self.parse_type()
         body = self.parse_block()
-        return {'t': 'Function', 'name': name, 'params': params, 'ret': ret, 'body': body, 'line': line}
+        return {'t': 'Function', 'name': name, 'params': params, 'ret': ret,
+                'body': body, 'line': line, 'file': self.fname}
+
+    def parse_choice(self):
+        line = self.expect('choice')[2]
+        if self.tok()[0] != 'ID': self.err('expected a choice name')
+        name = self.adv()[1]
+        self.expect('{')
+        variants = []
+        while not self.at('}'):
+            if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
+            if self.tok()[0] != 'ID': self.err('a choice holds variant names')
+            vline = self.line()
+            vname = self.adv()[1]
+            fields = []
+            if self.at('('):
+                fields = self.parse_params()
+            self.expect(';')
+            if any(v['name'] == vname for v in variants):
+                raise FzError("choice '%s' already has a variant '%s'" % (name, vname), vline)
+            variants.append({'name': vname, 'fields': fields, 'line': vline})
+        self.expect('}')
+        return {'t': 'Choice', 'name': name, 'variants': variants,
+                'line': line, 'file': self.fname}
+
+    def parse_trait(self):
+        line = self.expect('trait')[2]
+        if self.tok()[0] != 'ID': self.err('expected a trait name')
+        name = self.adv()[1]
+        self.expect('{')
+        methods = []
+        while not self.at('}'):
+            if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
+            if self.tok()[0] != 'ID': self.err('a trait holds procedure signatures')
+            mline = self.line()
+            mname = self.adv()[1]
+            params = self.parse_params()
+            ret = ('void',)
+            if self.at(':'):
+                self.adv(); ret = self.parse_type()
+            self.expect(';')
+            methods.append({'name': mname, 'params': params, 'ret': ret, 'line': mline})
+        self.expect('}')
+        return {'t': 'Trait', 'name': name, 'methods': methods,
+                'line': line, 'file': self.fname}
 
     def parse_skeleton(self):
         line = self.expect('skeleton')[2]
@@ -223,7 +351,7 @@ class Parser:
                                'init': init, 'line': fline})
         self.expect('}')
         return {'t': 'Skeleton', 'name': name, 'fields': fields,
-                'methods': methods, 'ctor': ctor, 'line': line}
+                'methods': methods, 'ctor': ctor, 'line': line, 'file': self.fname}
 
     def parse_block(self):
         line = self.line()
@@ -236,7 +364,53 @@ class Parser:
         return {'t': 'Block', 'body': body, 'line': line}
 
     def parse_stmt(self):
+        col = self.col()
+        st = self.parse_stmt_inner()
+        if isinstance(st, dict):
+            st.setdefault('col', col)
+        return st
+
+    def parse_stmt_inner(self):
         t = self.tok(); v, line = t[1], t[2]
+        if v in ('require', 'ensure'):
+            self.adv()
+            start = self.i
+            cond = self.parse_expr()
+            text = self.tok_text(start, self.i)
+            self.expect(';')
+            return {'t': v.capitalize(), 'cond': cond, 'text': text, 'line': line}
+        if v == 'match':
+            self.adv()
+            self.expect('(')
+            subj = self.parse_expr()
+            self.expect(')')
+            self.expect('{')
+            arms = []
+            while not self.at('}'):
+                if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
+                aline = self.line()
+                if self.tok()[0] != 'ID': self.err('a match arm names a variant')
+                vname = self.adv()[1]
+                binds = []
+                if self.at('('):
+                    self.adv()
+                    while not self.at(')'):
+                        if self.tok()[0] != 'ID': self.err('expected a name to bind')
+                        binds.append(self.adv()[1])
+                        if self.at(','): self.adv()
+                        elif not self.at(')'): self.err("expected ',' or ')'")
+                    self.expect(')')
+                self.expect('=>')
+                if self.at('{'):
+                    body = self.parse_block()
+                else:
+                    body = {'t': 'Block', 'body': [self.parse_stmt()]}
+                arms.append({'variant': vname, 'binds': binds, 'body': body, 'line': aline})
+            self.expect('}')
+            return {'t': 'Match', 'subj': subj, 'arms': arms, 'line': line}
+        if v == 'defer':
+            self.adv()
+            return {'t': 'Defer', 'body': self.parse_block(), 'line': line}
         if v == 'exists':
             self.adv()
             ty = self.parse_type()
@@ -365,7 +539,7 @@ class Parser:
         self.expect(')')
         return args
     def parse_primary(self):
-        t = self.tok(); line = t[2]
+        t = self.tok(); line = t[2]; col = t[3] if len(t) > 3 else 0
         if t[0] == 'INT':
             self.adv(); return {'t': 'Int', 'v': int(t[1]), 'line': line}
         if t[0] == 'FLOAT':
@@ -386,8 +560,9 @@ class Parser:
         if t[0] == 'ID':
             self.adv()
             if self.at('('):
-                return {'t': 'Call', 'name': t[1], 'args': self.parse_args(), 'line': line}
-            return {'t': 'Var', 'name': t[1], 'line': line}
+                return {'t': 'Call', 'name': t[1], 'args': self.parse_args(),
+                        'line': line, 'col': col}
+            return {'t': 'Var', 'name': t[1], 'line': line, 'col': col}
         if self.at('('):
             self.adv(); e = self.parse_expr(); self.expect(')'); return e
         if self.at('['):
@@ -442,6 +617,7 @@ def widen(code, src, dst):
 def tname(t):
     if t[0] == 'array': return tname(t[1]) + '[]'
     if t[0] == 'class': return t[1]
+    if t[0] == 'choice': return t[1]
     return t[0]
 
 
@@ -453,6 +629,7 @@ def ctype(t):
         return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
                 'float': 'FzFloatArr *'}[e[0]]
     if t[0] == 'class': return t[1] + ' *'
+    if t[0] == 'choice': return 'Fz' + t[1]
     return CT[t[0]]
 
 
@@ -615,14 +792,27 @@ class Compiler:
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
         self.sk, self.fn, self.main = {}, {}, []
+        self.tr = {}            # trait name -> declaration
+        self.ch = {}            # choice name -> declaration
+        self.emitted = []       # functions actually generated (incl. instances)
+        self.queue = []         # generic instantiations waiting to be emitted
         self.lits, self.litmap = [], {}
         self.buf, self.temps, self.tmpn = [], [], 0
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
         self.iter_names = []
+        self.scopes = []        # stack of deferred blocks, innermost last
+        self.loop_depths = []   # scope-stack depth at each enclosing loop
+        self.ensures = []       # postconditions of the procedure being compiled
+        self.release = False    # --release compiles contracts out
+        self.result_slot = None # (type, c-name) of the value being returned
+        self.curfile = fname    # file of the item being compiled
 
     # ---- infrastructure
     def emit(self, line):
         self.buf.append('    ' * self.ind + line)
+
+    def srcname(self):
+        return os.path.basename(self.curfile)
 
     def newtmp(self, p='t'):
         self.tmpn += 1
@@ -664,7 +854,7 @@ class Compiler:
         return (tv, t, tv)
 
     def str_method(self, o, nm, node, env):
-        ln, fsrc, args = node['line'], os.path.basename(self.fname), node['args']
+        ln, fsrc, args = node['line'], self.srcname(), node['args']
 
         def one(t, what):
             if len(args) != 1:
@@ -709,10 +899,132 @@ class Compiler:
             raise FzError('this expression produces no value', node.get('line', 0))
         return c
 
+    # ---- traits (static conformance, no vtables)
+    def is_trait(self, t):
+        return t[0] == 'class' and t[1] in self.tr
+
+    def is_generic(self, f):
+        return any(self.is_trait(t) for t, _, _ in f['params'])
+
+    def check_conforms(self, skname, trname, line, col=0):
+        s, t = self.sk.get(skname), self.tr.get(trname)
+        if s is None:
+            raise FzError("there is no skeleton called '%s'" % skname, line)
+        for want in t['methods']:
+            got = None
+            for m in s['methods']:
+                if m['name'] == want['name']:
+                    got = m
+            if got is None:
+                raise FzError("skeleton '%s' cannot be used as %s - it has no procedure '%s'"
+                              % (skname, trname, want['name']), line, col)
+            if got['ret'] != want['ret']:
+                raise FzError("skeleton '%s' cannot be used as %s - '%s' returns %s, "
+                              "the trait wants %s"
+                              % (skname, trname, want['name'],
+                                 tname(got['ret']), tname(want['ret'])), line, col)
+            gp = [x[0] for x in got['params']]
+            wp = [x[0] for x in want['params']]
+            if gp != wp:
+                raise FzError("skeleton '%s' cannot be used as %s - '%s' takes (%s), "
+                              "the trait wants (%s)"
+                              % (skname, trname, want['name'],
+                                 ', '.join(tname(x) for x in gp),
+                                 ', '.join(tname(x) for x in wp)), line, col)
+            if got.get('vis') == 'hermetic':
+                raise FzError("skeleton '%s' cannot be used as %s - '%s' is hermetic"
+                              % (skname, trname, want['name']), line)
+
+    def assignable_ctx(self, dst, src, line, col=0):
+        if self.is_trait(dst):
+            if src[0] != 'class' or src[1] not in self.sk:
+                raise FzError('%s needs a skeleton that fits it, not %s'
+                              % (dst[1], tname(src)), line, col)
+            self.check_conforms(src[1], dst[1], line, col)
+            return True
+        return assignable(dst, src)
+
+    def instance_of(self, f, mapping, line):
+        traits = [t[1] for t, _, _ in f['params'] if self.is_trait(t)]
+        mangle = 'fz_%s__%s' % (f['name'], '_'.join(mapping[t] for t in traits))
+        for g in list(self.emitted) + list(self.queue):
+            if g.get('cname') == mangle:
+                return g
+        g = dict(f)
+        g['params'] = [(('class', mapping[t[1]]) if self.is_trait(t) else t, n, l)
+                       for t, n, l in f['params']]
+        g['cname'] = mangle
+        self.queue.append(g)
+        return g
+
     # ---- top level
+    def norm_types(self, obj):
+        """rewrite ('class', n) to ('choice', n) in place, so live references see it"""
+        if isinstance(obj, tuple):
+            if len(obj) == 2 and obj[0] == 'class' and obj[1] in self.ch:
+                return ('choice', obj[1])
+            return tuple(self.norm_types(x) for x in obj)
+        if isinstance(obj, list):
+            for i in range(len(obj)):
+                obj[i] = self.norm_types(obj[i])
+            return obj
+        if isinstance(obj, dict):
+            for k in list(obj.keys()):
+                obj[k] = self.norm_types(obj[k])
+            return obj
+        return obj
+
+    def choice_struct(self, ch):
+        out = ['typedef struct Fz%s { int tag; union {' % ch['name']]
+        for v in ch['variants']:
+            if not v['fields']:
+                continue
+            mem = ' '.join('%s %s;' % (ctype(t), n) for t, n, _ in v['fields'])
+            out.append('    struct { %s } v_%s;' % (mem, v['name']))
+        if len(out) == 1:
+            out.append('    char _empty;')
+        out.append('} u; } Fz%s;' % ch['name'])
+        return out
+
+    def construct(self, chname, vname, args, env, line):
+        ch = self.ch[chname]
+        idx, var = None, None
+        for i, v in enumerate(ch['variants']):
+            if v['name'] == vname:
+                idx, var = i, v
+        if var is None:
+            raise FzError("choice '%s' has no variant '%s'" % (chname, vname), line)
+        if len(args) != len(var['fields']):
+            raise FzError("'%s.%s' takes %d value(s), you gave %d"
+                          % (chname, vname, len(var['fields']), len(args)), line)
+        parts = []
+        for (pt, pn, _), a in zip(var['fields'], args):
+            c, t, tmp = self.expr(a, env)
+            self.need(c, a)
+            if not self.assignable_ctx(pt, t, line):
+                raise FzError("'%s.%s' field '%s' is %s, not %s"
+                              % (chname, vname, pn, tname(pt), tname(t)), line)
+            parts.append('.%s = %s' % (pn, widen(c, t, pt)))
+            if tmp: self.escape(tmp)
+        if parts:
+            lit = '(Fz%s){ .tag = %d, .u.v_%s = { %s } }' % (chname, idx, vname, ', '.join(parts))
+        else:
+            lit = '(Fz%s){ .tag = %d }' % (chname, idx)
+        return self.hold(lit, ('choice', chname))
+
     def generate(self):
         for it in self.items:
-            if it['t'] == 'Skeleton':
+            if it['t'] == 'Choice':
+                if it['name'] in self.ch:
+                    raise FzError("choice '%s' is defined twice" % it['name'], it['line'])
+                if it['name'] in self.sk:
+                    raise FzError("'%s' is both a skeleton and a choice" % it['name'], it['line'])
+                self.ch[it['name']] = it
+            elif it['t'] == 'Trait':
+                if it['name'] in self.tr:
+                    raise FzError("trait '%s' is defined twice" % it['name'], it['line'])
+                self.tr[it['name']] = it
+            elif it['t'] == 'Skeleton':
                 if it['name'] in self.sk:
                     raise FzError("skeleton '%s' is defined twice" % it['name'], it['line'])
                 self.sk[it['name']] = it
@@ -723,20 +1035,36 @@ class Compiler:
             else:
                 self.main.append(it['node'])
 
+        self.items = self.norm_types(self.items)
+        for it in self.items:
+            if it['t'] == 'Skeleton': it['fields'] = it['fields']
         body = []
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
-        for f in self.fn.values(): body.extend(self.fn_body(f))
-        body.extend(self.main_body())
+        self.queue = [f for f in self.fn.values() if not self.is_generic(f)]
+        while self.queue:
+            f = self.queue.pop(0)
+            self.emitted.append(f)
+            body.extend(self.fn_body(f))
+        self.curfile = self.fname
+        mainlines = self.main_body()
+        while self.queue:
+            f = self.queue.pop(0)
+            self.emitted.append(f)
+            body.extend(self.fn_body(f))
+        body.extend(mainlines)
 
-        head = ['/* generated by flowerzzz from %s - do not edit */' % os.path.basename(self.fname),
+        self.curfile = self.fname
+        head = ['/* generated by flowerzzz from %s - do not edit */' % self.srcname(),
                 '#include "%s"' % RUNTIME, '']
         for s, name in self.lits:
             head.append('static FzString %s = { (char *)%s, %d, 0 };'
                         % (name, cstr(s), len(s.encode('utf-8'))))
         head.append('')
+        for c in self.ch.values(): head.extend(self.choice_struct(c))
+        head.append('')
         for s in self.sk.values(): head.extend(self.skel_struct(s))
         for s in self.sk.values(): head.extend(self.skel_protos(s))
-        for f in self.fn.values(): head.append(self.fn_proto(f))
+        for f in self.emitted: head.append(self.fn_proto(f))
         for s in self.sk.values():
             head.append('static void fz_freeelem_%s(void *p) { %s_free((%s *)p); }'
                         % (s['name'], s['name'], s['name']))
@@ -772,6 +1100,7 @@ class Compiler:
 
     def skel_bodies(self, s):
         out, n = [], s['name']
+        self.curfile = s.get('file', self.fname)
         ftypes = {f['name']: f['type'] for f in s['fields']}
 
         # constructor
@@ -837,10 +1166,12 @@ class Compiler:
     # ---- functions
     def fn_proto(self, f):
         ps = ', '.join('%s v_%s' % (ctype(t), nm) for t, nm, _ in f['params']) or 'void'
-        return 'static %s fz_%s(%s);' % (ctype(f['ret']), f['name'], ps)
+        return 'static %s %s(%s);' % (ctype(f['ret']), f.get('cname', 'fz_' + f['name']), ps)
 
     def fn_body(self, f):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
+        self.ensures = []
+        self.curfile = f.get('file', self.fname)
         env = Env()
         seen = set()
         for t, nm, ln in f['params']:
@@ -848,10 +1179,11 @@ class Compiler:
             seen.add(nm); env.put(nm, t)
         self.block(f['body'], env)
         if f['ret'] == ('void',):
+            self.emit_ensures()
             self.emit('return;')
         self.flush()
         ps = ', '.join('%s v_%s' % (ctype(t), nm) for t, nm, _ in f['params']) or 'void'
-        out = ['static %s fz_%s(%s) {' % (ctype(f['ret']), f['name'], ps)]
+        out = ['static %s %s(%s) {' % (ctype(f['ret']), f.get('cname', 'fz_' + f['name']), ps)]
         out.extend(self.buf)
         out.append('}')
         return out
@@ -859,8 +1191,11 @@ class Compiler:
     def main_body(self):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, None, 0
         env = Env()
+        self.scopes = [[]]
         for st in self.main:
+            self.curfile = st.get('file', self.fname)
             self.stmt(st, env)
+        self.emit_defers(self.scopes.pop())
         self.flush()
         out = ['static void fz_main_body(void) {']
         out.extend(self.buf)
@@ -871,8 +1206,36 @@ class Compiler:
     # ---- statements
     def block(self, node, env):
         inner = Env(env)
+        self.scopes.append([])
         for st in node['body']:
             self.stmt(st, inner)
+        self.emit_defers(self.scopes.pop())
+
+    def emit_defers(self, defers):
+        """run deferred blocks in reverse order, innermost scope first"""
+        for d, denv in reversed(defers):
+            self.emit('{ /* defer */')
+            self.ind += 1
+            for st in d['body']['body']:
+                self.stmt(st, denv)
+            self.flush()
+            self.ind -= 1
+            self.emit('}')
+
+    def emit_ensures(self):
+        for node, env in self.ensures:
+            c, ct, tmp = self.expr(node['cond'], env)
+            self.need(c, node['cond'])
+            if tmp: self.escape(tmp)
+            msg = 'ensure failed: %s' % node['text']
+            self.emit('if (!(%s)) fz_panic(%s, "%s", %d);'
+                      % (c, cstr(msg), self.srcname(), node['line']))
+        self.flush()
+
+    def unwind_defers(self, down_to=0):
+        """emit every defer from the innermost scope out to (and including) down_to"""
+        for sc in reversed(self.scopes[down_to:]):
+            self.emit_defers(list(sc))
 
     def stmt(self, node, env):
         k = node['t']
@@ -946,7 +1309,7 @@ class Compiler:
                 o = self.materialize(oc, ot)
                 iv = self.materialize(ic, ('int',))
                 slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
-                    o, iv, o, os.path.basename(self.fname), node['line'])
+                    o, iv, o, self.srcname(), node['line'])
                 if is_owned(ot[1]) and not alias:
                     self.emit(free_stmt(slot, ot[1]))
                 self.emit('%s = %s;' % (slot, c))
@@ -982,7 +1345,7 @@ class Compiler:
                 o = self.materialize(oc, ot)
                 iv = self.materialize(ic, ('int',))
                 lv = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
-                    o, iv, o, os.path.basename(self.fname), node['line'])
+                    o, iv, o, self.srcname(), node['line'])
                 tt = ot[1]
             else:
                 raise FzError('cannot assign to that', node['line'])
@@ -1011,7 +1374,7 @@ class Compiler:
             else:
                 fn = 'fz_div' if op == '/' else 'fz_mod'
                 self.emit('%s = %s(%s, %s, "%s", %d);'
-                          % (lv, fn, lv, c, os.path.basename(self.fname), node['line']))
+                          % (lv, fn, lv, c, self.srcname(), node['line']))
             if tmp: self.escape(tmp)
             self.flush()
 
@@ -1048,7 +1411,9 @@ class Compiler:
             self.flush()
             self.emit('if (!%s) break;' % tv)
             self.loops += 1
+            self.loop_depths.append(len(self.scopes))
             self.block(node['body'], env)
+            self.loop_depths.pop()
             self.loops -= 1
             self.ind -= 1; self.emit('}')
 
@@ -1070,7 +1435,9 @@ class Compiler:
             self.loops += 1
             src = node['iter']
             self.iter_names.append(src['name'] if src['t'] == 'Var' else None)
+            self.loop_depths.append(len(self.scopes))
             self.block(node['body'], inner)
+            self.loop_depths.pop()
             self.iter_names.pop()
             self.loops -= 1
             self.ind -= 1; self.emit('}')
@@ -1082,6 +1449,9 @@ class Compiler:
             if node['e'] is None:
                 if self.ret != ('void',):
                     raise FzError("this procedure must return %s" % tname(self.ret), node['line'])
+                self.flush()
+                self.emit_ensures()
+                self.unwind_defers()
                 self.emit('return;')
             else:
                 c, ct, tmp = self.expr(node['e'], env)
@@ -1090,16 +1460,93 @@ class Compiler:
                     raise FzError("this procedure returns %s, not %s"
                                   % (tname(self.ret), tname(ct)), node['line'])
                 if tmp: self.escape(tmp)
-            self.flush()
-            if node['e'] is not None:
-                self.emit('return %s;' % c)
+                self.flush()
+                self.emit('%s __res = %s;' % (ctype(self.ret), c))
+                self.result_slot = (self.ret, '__res')
+                self.emit_ensures()
+                self.result_slot = None
+                self.unwind_defers()
+                self.emit('return __res;')
 
         elif k == 'Break':
             if self.loops == 0: raise FzError('break outside a loop', node['line'])
+            self.unwind_defers(self.loop_depths[-1])
             self.emit('break;')
         elif k == 'Continue':
             if self.loops == 0: raise FzError('continue outside a loop', node['line'])
+            self.unwind_defers(self.loop_depths[-1])
             self.emit('continue;')
+        elif k == 'Ensure':
+            # a postcondition: registered here, checked at every exit
+            if not self.release:
+                self.ensures.append((node, env))
+
+        elif k == 'Require':
+            if self.release:
+                return
+            c, ct, tmp = self.expr(node['cond'], env)
+            self.need(c, node['cond'])
+            if ct != ('bool',):
+                raise FzError('%s needs a bool, got %s' % (k.lower(), tname(ct)), node['line'])
+            if tmp: self.escape(tmp)
+            msg = '%s failed: %s' % (k.lower(), node['text'])
+            self.emit('if (!(%s)) fz_panic(%s, "%s", %d);'
+                      % (c, cstr(msg), self.srcname(), node['line']))
+            self.flush()
+
+        elif k == 'Match':
+            c, t, tmp = self.expr(node['subj'], env)
+            self.need(c, node['subj'])
+            if t[0] != 'choice':
+                raise FzError('match needs a choice value, not %s' % tname(t), node['line'])
+            if tmp: self.escape(tmp)
+            ch = self.ch[t[1]]
+            sv = self.newtmp('m')
+            self.emit('%s %s = %s;' % (ctype(t), sv, c))
+            seen = set()
+            self.emit('switch (%s.tag) {' % sv)
+            self.ind += 1
+            for arm in node['arms']:
+                idx = None
+                var = None
+                for i, v in enumerate(ch['variants']):
+                    if v['name'] == arm['variant']:
+                        idx, var = i, v
+                if var is None:
+                    raise FzError("choice '%s' has no variant '%s'"
+                                  % (ch['name'], arm['variant']), arm['line'])
+                if var['name'] in seen:
+                    raise FzError("match already handles '%s'" % var['name'], arm['line'])
+                seen.add(var['name'])
+                if len(arm['binds']) != len(var['fields']):
+                    raise FzError("'%s' holds %d value(s), this arm binds %d"
+                                  % (var['name'], len(var['fields']), len(arm['binds'])),
+                                  arm['line'])
+                self.emit('case %d: {' % idx)
+                self.ind += 1
+                inner = Env(env)
+                for (ft, fn, _), bn in zip(var['fields'], arm['binds']):
+                    self.emit('%s v_%s = %s.u.v_%s.%s;' % (ctype(ft), bn, sv, var['name'], fn))
+                    inner.put(bn, ft)
+                self.scopes.append([])
+                for st in arm['body']['body']:
+                    self.stmt(st, inner)
+                self.emit_defers(self.scopes.pop())
+                self.flush()
+                self.ind -= 1
+                self.emit('} break;')
+            missing = [v['name'] for v in ch['variants'] if v['name'] not in seen]
+            if missing:
+                raise FzError("match on '%s' does not handle: %s"
+                              % (ch['name'], ', '.join(missing)), node['line'])
+            self.ind -= 1
+            self.emit('}')
+
+        elif k == 'Defer':
+            if not self.scopes:
+                raise FzError('defer outside a block', node['line'])
+            self.scopes[-1].append((node, env))
+
         else:
             raise FzError('unknown statement %r' % k, node.get('line', 0))
 
@@ -1135,6 +1582,8 @@ class Compiler:
         if k == 'Str': return (self.lit(node['v']), ('string',), None)
 
         if k == 'Var':
+            if node['name'] == 'result' and self.result_slot is not None:
+                return (self.result_slot[1], self.result_slot[0], None)
             slot = env.get(node['name'])
             if slot is None:
                 raise FzError("there exists no '%s' here" % node['name'], node['line'])
@@ -1196,19 +1645,19 @@ class Compiler:
                         raise FzError('% on floats is not defined - use fmod(x, y)', node['line'])
                     return ('fz_fdiv(%s, %s, "%s", %d)'
                             % (coerce(lc, lt, 'float'), coerce(rc, rt, 'float'),
-                               os.path.basename(self.fname), node['line']), ('float',), None)
+                               self.srcname(), node['line']), ('float',), None)
                 fn = 'fz_div' if op == '/' else 'fz_mod'
-                return ('%s(%s, %s, "%s", %d)' % (fn, lc, rc, os.path.basename(self.fname), node['line']),
+                return ('%s(%s, %s, "%s", %d)' % (fn, lc, rc, self.srcname(), node['line']),
                         ('int',), None)
 
             if op in ('==', '!='):
                 if lt == ('string',) and rt == ('string',):
                     e = 'fz_str_eq(%s, %s)' % (lc, rc)
                 elif lt == rt and lt in (('int',), ('bool',)):
-                    e = '(%s %s %s)' % (lc, op, rc)
+                    e = '(%s == %s)' % (lc, rc)
                 elif numeric(lt, rt) is not None:
                     m = numeric(lt, rt)
-                    e = '(%s %s %s)' % (coerce(lc, lt, m), op, coerce(rc, rt, m))
+                    e = '(%s == %s)' % (coerce(lc, lt, m), coerce(rc, rt, m))
                 else:
                     raise FzError('cannot compare %s with %s' % (tname(lt), tname(rt)), node['line'])
                 if op == '!=': e = '(!%s)' % e
@@ -1228,6 +1677,8 @@ class Compiler:
             raise FzError('unknown operator %r' % op, node['line'])
 
         if k == 'Field':
+            if node['obj']['t'] == 'Var' and node['obj']['name'] in self.ch:
+                return self.construct(node['obj']['name'], node['name'], [], env, node['line'])
             oc, ot, otmp = self.expr(node['obj'], env)
             self.need(oc, node['obj'])
             if ot[0] == 'string':
@@ -1258,10 +1709,10 @@ class Compiler:
             o = self.materialize(oc, ot)
             if ot == ('string',):
                 return self.hold('fz_str_char(%s, %s, "%s", %d)'
-                                 % (o, ic, os.path.basename(self.fname), node['line']), ('string',))
+                                 % (o, ic, self.srcname(), node['line']), ('string',))
             e = ot[1]
             return ('%s%s->d[fz_check_index(%s, %s->len, "%s", %d)]'
-                    % (elem_cast(e), o, ic, o, os.path.basename(self.fname), node['line']), e, None)
+                    % (elem_cast(e), o, ic, o, self.srcname(), node['line']), e, None)
 
         if k == 'ArrayLit':
             if not node['elems']:
@@ -1311,11 +1762,14 @@ class Compiler:
             return (tv, ('class', node['name']), tv)
 
         if k == 'MethodCall':
+            rcv = node['obj']
+            if rcv['t'] == 'Var' and rcv['name'] in self.ch:
+                return self.construct(rcv['name'], node['name'], node['args'], env, node['line'])
             oc, ot, _ = self.expr(node['obj'], env)
             self.need(oc, node['obj'])
             o = self.materialize(oc, ot)
             nm = node['name']
-            ln, fsrc = node['line'], os.path.basename(self.fname)
+            ln, fsrc = node['line'], self.srcname()
             if ot == ('string',):
                 return self.str_method(o, nm, node, env)
             if ot[0] == 'array':
@@ -1490,15 +1944,23 @@ class Compiler:
             if len(node['args']) != len(f['params']):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
                               % (nm, len(f['params']), len(node['args'])), node['line'])
-            argv = []
+            argv, mapping = [], {}
             for a, (pt, pn, _) in zip(node['args'], f['params']):
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if not assignable(pt, t):
-                    raise FzError("parameter '%s' of '%s' is %s, not %s"
-                                  % (pn, nm, tname(pt), tname(t)), node['line'])
-                argv.append((widen(c, t, pt), tmp))
-            call = 'fz_%s(%s)' % (nm, ', '.join(c for c, _ in argv))
+                if self.is_trait(pt):
+                    # a trait parameter: the concrete skeleton picks the instance
+                    self.assignable_ctx(pt, t, node['line'], node.get('col', 0))
+                    mapping[pt[1]] = t[1]
+                    argv.append((c, tmp))
+                else:
+                    if not self.assignable_ctx(pt, t, node['line'], node.get('col', 0)):
+                        raise FzError("parameter '%s' of '%s' is %s, not %s"
+                                      % (pn, nm, tname(pt), tname(t)), node['line'])
+                    argv.append((widen(c, t, pt), tmp))
+            if mapping:
+                f = self.instance_of(f, mapping, node['line'])
+            call = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(c for c, _ in argv))
             for _, tmp in argv:
                 if tmp: self.escape(tmp)
             if f['ret'] == ('void',):
@@ -1509,13 +1971,210 @@ class Compiler:
         raise FzError('unknown expression %r' % k, node.get('line', 0))
 
 
+def expand_uses(items, fname, seen=None, stack=None):
+    """splice every use'd file's items in place, once, with cycle detection."""
+    seen = set() if seen is None else seen
+    stack = [] if stack is None else stack
+    out = []
+    for it in items:
+        if it['t'] != 'Use':
+            out.append(it)
+            continue
+        base = os.path.dirname(os.path.abspath(fname))
+        path = it['path']
+        if not os.path.isabs(path):
+            path = os.path.join(base, path)
+        path = os.path.realpath(path)
+        if path in stack:
+            chain = ' -> '.join(os.path.basename(p) for p in stack + [path])
+            raise FzError('use cycle: %s' % chain, it['line'])
+        if path in seen:
+            continue
+        if not os.path.exists(path):
+            raise FzError("use cannot find '%s'" % it['path'], it['line'])
+        try:
+            src = open(path, encoding='utf-8').read()
+        except OSError as e:
+            raise FzError("use cannot read '%s': %s" % (it['path'], e.strerror), it['line'])
+        seen.add(path)
+        sub = Parser(lex(src, path), path).parse_program()
+        out.extend(expand_uses(sub, path, seen, stack + [path]))
+    return out
+
+
+
+# ---------------------------------------------------------------- audit
+class Auditor:
+    """a quiet static pass: unreachable statements, unused locals, dropped owners.
+
+    It never changes what the compiler emits - it only says what it noticed.
+    """
+
+    OWNING = {'split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line',
+              'to_string', 'concat'}
+
+    def __init__(self, items, fname):
+        self.items, self.fname = items, fname
+        self.notes = []          # (kind, line, col, msg)
+        self.scopes = []
+        self.curfile = fname
+
+    def note(self, kind, line, col, msg):
+        self.notes.append((kind, line, col or 0, msg, self.curfile))
+
+    def run(self):
+        for it in self.items:
+            if it['t'] == 'Function':
+                self.curfile = it.get('file', self.fname)
+                self.walk_block(it['body'], params=[p[1] for p in it['params']])
+            elif it['t'] == 'Skeleton':
+                self.curfile = it.get('file', self.fname)
+                for m in it['methods']:
+                    self.walk_block(m['body'], params=[p[1] for p in m['params']])
+            elif it['t'] == 'Stmt':
+                self.curfile = it.get('file', self.fname)
+                self.scopes = [{}]
+                self.walk_stmt(it['node'])
+                self.close_scope(0)
+        return self.notes
+
+    def close_scope(self, line=0):
+        if not self.scopes:
+            return
+        scope = self.scopes.pop()
+        for name, (ln, used, col) in scope.items():
+            if not used:
+                self.note('warn', ln, col, "'%s' is declared but never used" % name)
+
+    def walk_block(self, blk, params=()):
+        self.scopes = [{}]
+        for p in params:
+            self.scopes[0][p] = (blk['line'], 1, 0)
+        dead = False
+        for st in blk['body']:
+            if dead:
+                self.note('warn', st.get('line', 0), st.get('col', 0),
+                          'this statement can never run - the block already ended')
+                continue
+            self.walk_stmt(st)
+            if st['t'] in ('Return', 'Break', 'Continue'):
+                dead = True
+        self.close_scope(blk['line'])
+
+    def declare(self, name, line, col):
+        if self.scopes:
+            self.scopes[-1][name] = (line, 0, col)
+
+    def use(self, name):
+        for sc in reversed(self.scopes):
+            if name in sc:
+                ln, _, col = sc[name]
+                sc[name] = (ln, 1, col)
+                return
+
+    def walk_stmt(self, n):
+        if n is None:
+            return
+        k = n['t']
+        if k == 'Exists':
+            if n.get('init') is not None:
+                self.walk_expr(n['init'])
+            self.declare(n['name'], n['line'], n.get('col', 0))
+        elif k == 'Assign':
+            self.walk_expr(n['value'])
+            if n['target']['t'] == 'Var':
+                self.use(n['target']['name'])
+            else:
+                self.walk_expr(n['target'])
+        elif k == 'Compound':
+            self.walk_expr(n['value'])
+            self.walk_expr(n['target'])
+        elif k == 'Return':
+            if n.get('e') is not None:
+                self.walk_expr(n['e'])
+        elif k == 'ExprStmt':
+            self.dropped(n['e'])
+            self.walk_expr(n['e'])
+        elif k == 'If':
+            self.walk_expr(n['cond'])
+            self.walk_block(n['then'])
+            if n.get('other') is not None:
+                if n['other']['t'] == 'Block':
+                    self.walk_block(n['other'])
+                else:
+                    self.scopes.append({})
+                    self.walk_stmt(n['other'])
+                    self.close_scope(n['other'].get('line', 0))
+        elif k == 'While':
+            self.walk_expr(n['cond'])
+            self.walk_block(n['body'])
+        elif k == 'Forall':
+            self.walk_expr(n['iter'])
+            self.scopes.append({})
+            self.declare(n['name'], n['line'], n.get('col', 0))
+            self.walk_block(n['body'])
+            self.close_scope(n['line'])
+        elif k == 'Match':
+            self.walk_expr(n['subj'])
+            for arm in n['arms']:
+                self.scopes.append({})
+                for b in arm['binds']:
+                    self.declare(b, arm['line'], 0)
+                self.walk_block(arm['body'])
+                self.close_scope(arm['line'])
+        elif k == 'Block':
+            self.walk_block(n)
+        elif k == 'Free':
+            self.walk_expr(n['e'])
+
+    def dropped(self, e):
+        """a call that hands back memory, thrown away, is a leak waiting to happen"""
+        if e is None or e.get('t') != 'Call':
+            return
+        if e['name'] in ('split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line'):
+            self.note('warn', e.get('line', 0), e.get('col', 0),
+                      "the result of '%s' is thrown away - it is owned, so free it"
+                      % e['name'])
+
+    def walk_expr(self, e):
+        if e is None:
+            return
+        k = e['t']
+        if k == 'Var':
+            self.use(e['name'])
+        elif k == 'Call':
+            for a in e['args']:
+                self.walk_expr(a)
+        elif k == 'Bin':
+            self.walk_expr(e['left'])
+            self.walk_expr(e['right'])
+        elif k == 'Un':
+            self.walk_expr(e['e'])
+        elif k == 'MethodCall':
+            self.walk_expr(e['obj'])
+            for a in e['args']:
+                self.walk_expr(a)
+        elif k == 'Field':
+            self.walk_expr(e['obj'])
+        elif k == 'New':
+            for a in e['args']:
+                self.walk_expr(a)
+        elif k == 'Index':
+            self.walk_expr(e['obj'])
+            self.walk_expr(e['idx'])
+        elif k == 'ArrayLit':
+            for x in e['items']:
+                self.walk_expr(x)
+
+
 def compile_source(src, fname):
     toks = lex(src, fname)
     items = Parser(toks, fname).parse_program()
+    items = expand_uses(items, fname)
     return Compiler(items, fname).generate()
 
 
-VERSION = '1.3.0'
+VERSION = '2.0.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -1527,12 +2186,15 @@ usage: fz FILE [options]
       --run           build and immediately run the program
       --tokens        print the token stream and stop
       --ast           print the parse tree and stop
+      --audit         report unused locals, dead code and dropped owners
+      --release       compile require/ensure out (contracts vanish)
   -h, --help          this text
   -v, --version       version
 
 examples:
   fz hello.fz --run
   fz dog.fz --ast
+  fz app.fz --audit --run
   fz dog.fz --emit-c && less dog.c
 
 docs: man fz
@@ -1694,6 +2356,8 @@ def main():
     ap.add_argument('--run', action='store_true')
     ap.add_argument('--tokens', action='store_true')
     ap.add_argument('--ast', action='store_true')
+    ap.add_argument('--audit', action='store_true', help='report unused locals and dead code')
+    ap.add_argument('--release', action='store_true', help='compile contracts out')
     ap.add_argument('-h', '--help', action='store_true')
     ap.add_argument('-v', '--version', action='store_true')
     a = ap.parse_args(argv)
@@ -1711,8 +2375,17 @@ def main():
     try:
         toks = lex(src, a.file)
         items = Parser(toks, a.file).parse_program()
+        if a.audit:
+            audited = expand_uses(items, a.file)
+            notes = Auditor(audited, a.file).run()
+            for kind, ln, col, msg, fn in notes:
+                frame = format_error(FzError(msg, ln, col, fn), fn)
+                frame = re.sub(r'^error\[FZ\d+\]', 'warning', frame)
+                sys.stderr.write(frame + '\n')
+            if notes:
+                sys.stderr.write('%d note(s) from the audit pass\n' % len(notes))
     except FzError as e:
-        sys.stderr.write('fz: %s:%d: error: %s\n' % (a.file, e.line, e.msg))
+        sys.stderr.write(format_error(e, a.file) + '\n')
         return 1
 
     if a.tokens:
@@ -1724,9 +2397,12 @@ def main():
 
     # ---- code generation
     try:
-        csrc = Compiler(items, a.file).generate()
+        items = expand_uses(items, a.file)
+        comp = Compiler(items, a.file)
+        comp.release = a.release
+        csrc = comp.generate()
     except FzError as e:
-        sys.stderr.write('fz: %s:%d: error: %s\n' % (a.file, e.line, e.msg))
+        sys.stderr.write(format_error(e, a.file) + '\n')
         return 1
 
     cpath = a.output or os.path.splitext(a.file)[0] + '.c'

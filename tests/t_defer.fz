@@ -1,0 +1,30 @@
+// defer runs at scope exit, in reverse order
+inner() : void {
+    exists string a = "A";
+    defer { print(a); }
+    exists string b = "B";
+    defer { print(b); }
+    print("body");
+}
+
+early(int x) : void {
+    defer { print("cleanup"); }
+    if (x > 0) {
+        print("returning");
+        return;
+    }
+    print("fell through");
+}
+
+loopdefer() : void {
+    forall i in range(0, 3) {
+        defer { print("iter"); }
+        if (i == 1) { continue; }
+        print(i);
+    }
+}
+
+inner();
+early(1);
+early(0);
+loopdefer();
