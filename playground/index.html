@@ -2,113 +2,133 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flowerzzz playground</title>
 <style>
-  :root {
+  :root{
     --bg:#0d0f13; --panel:#14171d; --panel2:#191d25; --line:#242a34;
     --ink:#dfe4ec; --dim:#7b8697; --accent:#7ee787; --accent2:#79c0ff;
     --warn:#e3b341; --err:#ff7b72; --sel:#1f2b3a;
   }
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
-  body{
-    background:var(--bg); color:var(--ink); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    display:flex; flex-direction:column; overflow:hidden;
-  }
-  header{
-    display:flex; align-items:center; gap:10px; padding:8px 12px;
-    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto;
-  }
-  .brand{font-weight:700; letter-spacing:.4px; color:var(--accent)}
-  .brand span{color:var(--dim); font-weight:400}
-  header .spacer{flex:1}
-  button,select,input[type=text]{
-    background:var(--panel2); color:var(--ink); border:1px solid var(--line);
-    border-radius:6px; padding:5px 10px; font:inherit; outline:none;
-  }
-  button{cursor:pointer}
+  body{background:var(--bg);color:var(--ink);overflow:hidden;
+    font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:9px;padding:8px 12px;
+    background:var(--panel);border-bottom:1px solid var(--line);flex:0 0 auto}
+  .brand{font-weight:700;letter-spacing:.4px;color:var(--accent)}
+  .brand em{color:var(--dim);font-style:normal;font-weight:400}
+  .spacer{flex:1}
+  button,select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);
+    border-radius:6px;padding:5px 10px;font:inherit;outline:none;cursor:pointer}
   button:hover{border-color:#3a4453}
-  button.primary{background:var(--accent); color:#0d0f13; border-color:var(--accent); font-weight:700}
-  button.primary:hover{filter:brightness(1.08)}
-  label.chk{display:flex; align-items:center; gap:5px; color:var(--dim); cursor:pointer; user-select:none}
+  button.primary{background:var(--accent);color:#0d0f13;border-color:var(--accent);font-weight:700}
+  button.primary:disabled{opacity:.55;cursor:default}
+  label.chk{display:flex;align-items:center;gap:5px;color:var(--dim);cursor:pointer;user-select:none}
   label.chk input{accent-color:var(--accent)}
-  main{flex:1; display:flex; min-height:0}
-  .pane{display:flex; flex-direction:column; min-width:0; min-height:0}
-  #left{flex:1 1 55%; border-right:1px solid var(--line)}
-  #right{flex:1 1 45%}
-  .bar{
-    display:flex; align-items:center; gap:8px; padding:5px 10px;
-    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto;
-    font-size:12px; color:var(--dim);
-  }
-  .tabs{display:flex; gap:2px}
-  .tab{
-    padding:3px 10px; border-radius:5px; cursor:pointer; color:var(--dim);
-    border:1px solid transparent;
-  }
-  .tab.on{background:var(--panel2); color:var(--ink); border-color:var(--line)}
-  .editor{position:relative; flex:1; min-height:0; overflow:hidden; display:flex}
-  #gutter{
-    padding:8px 8px 8px 12px; text-align:right; color:#3d4653; background:var(--bg);
-    user-select:none; overflow:hidden; white-space:pre; font:inherit;
-  }
-  .codearea{position:relative; flex:1; min-width:0}
-  #hl,#ed{
-    position:absolute; inset:0; margin:0; padding:8px 12px; border:0; overflow:auto;
-    font:inherit; white-space:pre; tab-size:4; word-wrap:normal;
-  }
-  #hl{pointer-events:none; color:var(--ink); background:var(--bg)}
-  #ed{
-    background:transparent; color:transparent; caret-color:var(--accent);
-    resize:none; outline:none; z-index:2;
-  }
+  main{flex:1;display:flex;min-height:0}
+  .pane{display:flex;flex-direction:column;min-width:0;min-height:0}
+  #left{flex:1 1 54%;border-right:1px solid var(--line)}
+  #right{flex:1 1 46%}
+  .bar{display:flex;align-items:center;gap:8px;padding:5px 10px;background:var(--panel);
+    border-bottom:1px solid var(--line);flex:0 0 auto;font-size:12px;color:var(--dim)}
+  .tabs{display:flex;gap:2px}
+  .tab{padding:3px 10px;border-radius:5px;cursor:pointer;color:var(--dim);border:1px solid transparent}
+  .tab.on{background:var(--panel2);color:var(--ink);border-color:var(--line)}
+  .editor{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
+  #gutter{padding:8px 8px 8px 10px;text-align:right;color:#3d4653;background:var(--bg);
+    user-select:none;white-space:pre;font:inherit;overflow:hidden}
+  .codearea{position:relative;flex:1;min-width:0}
+  #hl,#ed{position:absolute;inset:0;margin:0;padding:8px 12px;border:0;overflow:auto;
+    font:inherit;white-space:pre;tab-size:4;word-wrap:normal}
+  #hl{pointer-events:none;color:var(--ink);background:var(--bg)}
+  #ed{background:transparent;color:transparent;caret-color:var(--accent);resize:none;
+    outline:none;z-index:2}
   #ed::selection{background:var(--sel)}
-  .k{color:#ff7b72}      /* keyword */
-  .ty{color:#ffa657}     /* type */
-  .st{color:#a5d6ff}     /* string */
-  .nu{color:#79c0ff}     /* number */
-  .cm{color:#4d5866; font-style:italic}
-  .fn{color:#d2a8ff}
-  .pr{color:#7ee787}     /* print */
-  pre.out{
-    flex:1; margin:0; padding:10px 12px; overflow:auto; white-space:pre-wrap;
-    word-break:break-word; font:inherit;
-  }
+  .k{color:#ff7b72}.ty{color:#ffa657}.st{color:#a5d6ff}.nu{color:#79c0ff}
+  .cm{color:#4d5866;font-style:italic}.fn{color:#d2a8ff}.pr{color:#7ee787}
+  pre.out{flex:1;margin:0;padding:10px 12px;overflow:auto;white-space:pre-wrap;
+    word-break:break-word;font:inherit}
   pre.out.err{color:var(--err)}
-  pre.out.c{color:#9fb3c8}
-  .status{
-    flex:0 0 auto; padding:5px 12px; border-top:1px solid var(--line);
-    background:var(--panel); color:var(--dim); font-size:12px; display:flex; gap:14px;
-  }
-  .status b{color:var(--accent); font-weight:600}
-  .status .bad{color:var(--err)}
-  .hidden{display:none !important}
-  .stin{width:100%; border:0; border-top:1px solid var(--line); border-radius:0;
-        background:var(--panel2); padding:6px 10px; font:inherit}
+  pre.out.c{color:#9fb3c8;white-space:pre}
+  .status{flex:0 0 auto;padding:5px 12px;border-top:1px solid var(--line);
+    background:var(--panel);color:var(--dim);font-size:12px;display:flex;gap:14px}
+  .status b{color:var(--accent);font-weight:600}
+  .bad{color:var(--err)!important}
+  .hidden{display:none!important}
+  .stin{width:100%;border:0;border-top:1px solid var(--line);border-radius:0;
+    background:var(--panel2);padding:6px 10px;font:inherit;color:var(--ink);outline:none}
+
+  /* ---- docs overlay ---- */
+  #docsBtn{padding:5px 11px}
+  .docs{position:fixed;inset:0;z-index:50;background:rgba(8,10,14,.82);
+    display:flex;align-items:stretch;justify-content:center;padding:26px;
+    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .docs-inner{position:relative;display:flex;width:min(1120px,100%);max-height:100%;
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+    box-shadow:0 24px 70px rgba(0,0,0,.6)}
+  .docs-nav{width:212px;flex:0 0 auto;border-right:1px solid var(--line);
+    background:var(--panel2);padding:14px 8px;overflow:auto}
+  .docs-nav h4{margin:14px 8px 6px;color:var(--dim);font-size:10.5px;
+    letter-spacing:.7px;text-transform:uppercase;font-weight:600}
+  .docs-nav h4:first-child{margin-top:2px}
+  .docs-nav a{display:block;padding:6px 10px;border-radius:6px;color:var(--ink);
+    text-decoration:none;font-size:12.5px;cursor:pointer;user-select:none}
+  .docs-nav a:hover{background:var(--panel)}
+  .docs-nav a.on{background:var(--sel);color:var(--accent)}
+  .docs-body{flex:1;overflow:auto;padding:22px 30px 40px;line-height:1.65}
+  .docs-body h1{margin:0 0 2px;font-size:20px;color:var(--accent)}
+  .docs-body h2{margin:24px 0 8px;font-size:14.5px;color:var(--accent2);
+    border-bottom:1px solid var(--line);padding-bottom:4px}
+  .docs-body h3{margin:16px 0 4px;font-size:13px;color:var(--ink)}
+  .docs-body p{margin:8px 0;color:#c3cad6}
+  .docs-body ul{margin:8px 0;padding-left:20px;color:#c3cad6}
+  .docs-body li{margin:3px 0}
+  .docs-body b{color:var(--ink)}
+  .docs-body code{background:var(--bg);border:1px solid var(--line);border-radius:4px;
+    padding:1px 5px;font-size:12px;color:var(--accent)}
+  .docs-body pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;
+    padding:12px 14px;overflow:auto;white-space:pre;margin:10px 0;
+    color:#dfe4ec;font-size:12.5px;line-height:1.5}
+  .docs-body table{border-collapse:collapse;width:100%;margin:10px 0;font-size:12.5px}
+  .docs-body td,.docs-body th{border:1px solid var(--line);padding:5px 9px;
+    text-align:left;vertical-align:top}
+  .docs-body th{background:var(--panel2);color:var(--dim);font-weight:600}
+  .docs-close{position:absolute;top:12px;right:14px;z-index:3;
+    background:var(--panel2);border:1px solid var(--line);border-radius:7px;
+    padding:5px 10px;color:var(--dim)}
+  .docs-close:hover{color:var(--ink);border-color:#3a4453}
+  .tut{display:flex;flex-direction:column;gap:3px;border:1px solid var(--line);
+    border-radius:9px;padding:12px 14px;margin:10px 0;background:var(--panel2);
+    cursor:pointer;transition:border-color .12s}
+  .tut:hover{border-color:var(--accent)}
+  .tut b{color:var(--ink)}
+  .tut span{color:var(--dim);font-size:12.5px}
+  .tut em{color:var(--accent);font-style:normal;font-size:11.5px;margin-top:2px}
+  .docs-sec{display:none}
+  .docs-sec.on{display:block}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">flowerzzz <span>playground</span></div>
+  <div class="brand">flowerzzz <em>playground</em></div>
+  <button id="docsBtn" title="Documentation &amp; tutorials (D)">📖 Docs</button>
   <select id="examples"><option>loading…</option></select>
   <div class="spacer"></div>
   <label class="chk"><input type="checkbox" id="audit"> audit</label>
   <label class="chk"><input type="checkbox" id="release"> release</label>
-  <button id="run" class="primary">Run ⌘⏎</button>
+  <button id="run" class="primary">Run</button>
 </header>
 
 <main>
   <section class="pane" id="left">
-    <div class="bar"><span>main.fz</span><div class="spacer" style="flex:1"></div><span id="lines"></span></div>
+    <div class="bar"><span>main.fz</span><div class="spacer"></div><span id="lines"></span></div>
     <div class="editor">
       <div id="gutter"></div>
-      <div class="codearea">
-        <pre id="hl"></pre>
-        <textarea id="ed" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-      </div>
+      <div class="codearea"><pre id="hl"></pre><textarea id="ed" spellcheck="false"></textarea></div>
     </div>
   </section>
-
   <section class="pane" id="right">
     <div class="bar">
       <div class="tabs">
@@ -116,8 +136,7 @@
         <div class="tab" data-p="c">Generated C</div>
         <div class="tab" data-p="audit">Audit</div>
       </div>
-      <div style="flex:1"></div>
-      <span id="meta"></span>
+      <div class="spacer"></div><span id="meta"></span>
     </div>
     <pre id="out" class="out"></pre>
     <pre id="c" class="out c hidden"></pre>
@@ -126,106 +145,1783 @@
   </section>
 </main>
 
+
+<div id="docs" class="docs hidden">
+  <div class="docs-inner">
+    <button class="docs-close" id="docsClose">&#10005; close</button>
+    <nav class="docs-nav">
+      <h4>Start</h4>
+      <a data-s="overview" class="on">Overview</a>
+      <a data-s="tutorials">Tutorials</a>
+      <h4>Language</h4>
+      <a data-s="basics">Variables &amp; types</a>
+      <a data-s="control">Control flow</a>
+      <a data-s="funcs">Procedures</a>
+      <a data-s="skels">Skeletons</a>
+      <a data-s="choices">Choices</a>
+      <a data-s="traits">Traits</a>
+      <a data-s="contracts">Contracts</a>
+      <a data-s="defer">Defer</a>
+      <a data-s="memory">Memory</a>
+      <h4>Reference</h4>
+      <a data-s="builtins">Builtins</a>
+      <a data-s="errors">Error codes</a>
+      <a data-s="keys">Shortcuts</a>
+    </nav>
+    <div class="docs-body" id="docsBody">
+<div class="docs-sec on" id="sec-overview">
+<h1>flowerzzz 2.0</h1>
+<p>A small, statically-typed language that compiles to auditable C. This playground runs the interpreter entirely in your browser &mdash; no server, nothing leaves the page.</p>
+<h2>What it looks like</h2>
+<pre>trait Sized { size() : int; }
+
+skeleton Crate {
+    whory int units;
+    Crate(int n) { my.units = n; }
+    size() : int { return my.units; }
+}
+
+describe(Sized s) : string {
+    require s.size() >= 0;
+    return "crate(" + to_string(s.size()) + ")";
+}
+
+exists Crate c = new Crate(5);
+print(describe(c));
+free(c);</pre>
+<p>Press <code>Ctrl/&#8984; + Enter</code> to run. The tabs on the right show the generated C and the audit pass.</p>
+<h2>Mental model</h2>
+<ul>
+  <li><b>exists</b> declares a value. Objects are heap-allocated with <code>new</code> and released with <code>free</code>.</li>
+  <li><b>skeleton</b> is a struct with methods. Fields are <code>whory</code> (mutable) or <code>hermetic</code> (read-only outside).</li>
+  <li><b>choice</b> is a tagged union &mdash; no heap, no free. Match on it exhaustively.</li>
+  <li><b>trait</b> is an interface; a procedure can be generic over it.</li>
+  <li><b>require / ensure</b> are contracts at the edges of a procedure.</li>
+  <li><b>defer</b> runs on the way out of a block, including on <code>return</code>.</li>
+</ul>
+</div>
+<div class="docs-sec" id="sec-tutorials">
+<h1>Tutorials</h1>
+<p>Each one loads into the editor and runs. Edit freely &mdash; nothing here is saved.</p>
+<div id="tutList"></div>
+</div>
+<div class="docs-sec" id="sec-basics">
+<h1>Variables &amp; types</h1>
+<p>Declare with <code>exists</code>. The type is mandatory.</p>
+<pre>exists int    n  = 42;
+exists float  pi = 3.14159;
+exists bool   ok = true;
+exists string s  = "hello";</pre>
+<h2>Types</h2>
+<table>
+<tr><th>type</th><th>notes</th></tr>
+<tr><td><code>int</code></td><td>whole numbers</td></tr>
+<tr><td><code>float</code></td><td>decimal numbers</td></tr>
+<tr><td><code>bool</code></td><td><code>true</code> / <code>false</code></td></tr>
+<tr><td><code>string</code></td><td>immutable text; concatenate with <code>+</code></td></tr>
+<tr><td><code>void</code></td><td>no return value</td></tr>
+<tr><td><code>T[]</code></td><td>array of T &mdash; <code>int[]</code>, <code>string[]</code>, even <code>int[][]</code></td></tr>
+</table>
+<h2>Arrays</h2>
+<pre>exists int[] xs = [3, 1, 4, 1, 5];
+print(xs.len);        // length is a property
+print(xs[0]);
+xs.push(9);
+forall x in xs { print(x); }</pre>
+<h2>Operators</h2>
+<p><code>+ - * / %</code> arithmetic &middot; <code>== != &lt; &gt; &lt;= &gt;=</code> comparison &middot; <code>&amp;&amp; || !</code> logic &middot; <code>+= -= *= /= %=</code> compound &middot; <code>++ --</code> increment. <code>%</code> is for integers only.</p>
+</div>
+<div class="docs-sec" id="sec-control">
+<h1>Control flow</h1>
+<h2>if / else</h2>
+<pre>if (x > 10) { print("big"); }
+else if (x > 0) { print("small"); }
+else { print("none"); }</pre>
+<h2>while</h2>
+<pre>exists int i = 0;
+while (i &lt; 5) {
+    print(i);
+    i = i + 1;
+}</pre>
+<h2>forall &mdash; walk a range or an array</h2>
+<pre>forall n in range(1, 6) { print(n); }   // 1..5
+forall x in xs { print(x); }</pre>
+<h2>break / continue</h2>
+<p><code>break</code> leaves the loop; <code>continue</code> jumps to the next iteration.</p>
+<h2>match &mdash; exhaustively destructure a choice</h2>
+<pre>match (e) {
+    Arrived(n) =&gt; { return start + n; }
+    Shipped(n) =&gt; { return start - n; }
+}</pre>
+<p>A <code>match</code> that misses a variant is rejected at compile time (FZ0005).</p>
+</div>
+<div class="docs-sec" id="sec-funcs">
+<h1>Procedures</h1>
+<pre>add(int a, int b) : int {
+    return a + b;
+}
+
+greet(string who) : void {
+    print("hi " + who);
+}</pre>
+<p>The return type follows the colon. <code>void</code> means nothing is returned.</p>
+<p>Inside a procedure that returns a value, <code>result</code> refers to the value being returned &mdash; useful in contracts:</p>
+<pre>safe_div(int a, int b) : int {
+    require b != 0;
+    ensure result >= 0;
+    return a / b;
+}</pre>
+</div>
+<div class="docs-sec" id="sec-skels">
+<h1>Skeletons</h1>
+<p>A skeleton is a struct with methods. Fields carry a visibility keyword.</p>
+<pre>skeleton Dog {
+    hermetic int age;      // read-only outside
+    whory string name;     // writable outside
+
+    Dog(string n) {
+        my.name = n;
+        my.age = 0;
+    }
+
+    birthday() : void {
+        my.age = my.age + 1;
+    }
+
+    describe() : string {
+        return my.name + " is " + to_string(my.age);
+    }
+}
+
+exists Dog d = new Dog("Rex");
+d.birthday();
+print(d.describe());
+free(d);</pre>
+<ul>
+  <li><code>my</code> is the receiver &mdash; <code>my.age</code> reads and writes a field.</li>
+  <li>The constructor has the skeleton's name and no return type.</li>
+  <li><code>new</code> allocates; <code>free</code> releases. See <b>Memory</b>.</li>
+</ul>
+</div>
+<div class="docs-sec" id="sec-choices">
+<h1>Choices</h1>
+<p>A <code>choice</code> is a tagged union &mdash; a value that is exactly one of several variants. No heap, no <code>free</code>.</p>
+<pre>choice Shape {
+    Circle(float r);
+    Rect(float w, float h);
+    Point;
+}
+
+area(Shape s) : float {
+    match (s) {
+        Circle(r) =&gt; { return 3.14159 * r * r; }
+        Rect(w, h) =&gt; { return w * h; }
+        Point =&gt; { return 0.0; }
+    }
+    return 0.0;
+}
+
+exists Shape a = Shape.Circle(2.0);
+print(to_string(area(a)));</pre>
+<p>Construct with <code>Shape.Variant(args)</code>; destructure in <code>match</code>. Every variant must be handled.</p>
+</div>
+<div class="docs-sec" id="sec-traits">
+<h1>Traits</h1>
+<p>A trait names a set of procedures. Any skeleton with matching procedures satisfies it.</p>
+<pre>trait Sized {
+    size() : int;
+}
+
+describe(Sized s) : string {
+    return "size " + to_string(s.size());
+}</pre>
+<p>A procedure parameter typed with a trait is generic over every skeleton that satisfies it. A mismatched signature is caught at compile time.</p>
+</div>
+<div class="docs-sec" id="sec-contracts">
+<h1>Contracts</h1>
+<p><code>require</code> checks preconditions on entry; <code>ensure</code> checks postconditions on exit against <code>result</code>.</p>
+<pre>grade(int score) : string {
+    require score >= 0;
+    require score &lt;= 100;
+    if (score >= 90) { return "A"; }
+    if (score >= 80) { return "B"; }
+    return "C";
+}</pre>
+<p>A failed contract stops the program with a clear message (FZ0007). Contracts are the cheapest documentation you will ever write.</p>
+</div>
+<div class="docs-sec" id="sec-defer">
+<h1>Defer</h1>
+<p><code>defer</code> schedules a block to run when the current block exits &mdash; by falling off the end, by <code>return</code>, or by an early exit.</p>
+<pre>inner() : void {
+    exists string a = "A";
+    defer { print(a); }
+    exists string b = "B";
+    defer { print(b); }
+    print("body");
+}</pre>
+<p>Output is <code>body</code>, then <code>B</code>, then <code>A</code> &mdash; defers run in reverse order, like a stack. This is how you free things on every exit path.</p>
+</div>
+<div class="docs-sec" id="sec-memory">
+<h1>Memory</h1>
+<p>flowerzzz makes ownership visible. You allocate with <code>new</code> and release with <code>free</code>.</p>
+<pre>exists Dog d = new Dog("Rex");
+// ... use d ...
+free(d);</pre>
+<ul>
+  <li>Every <code>new</code> needs a matching <code>free</code>.</li>
+  <li>The <b>audit</b> pass (checkbox in the header) reports leaks and unreachable code.</li>
+  <li><code>choice</code> values and primitives live on the stack &mdash; nothing to free.</li>
+  <li>Generated C frees by walking a known type tree, so nested arrays and owned strings are released recursively.</li>
+</ul>
+<p>Turn on <b>audit</b> and run a program that forgets to free &mdash; it will tell you.</p>
+</div>
+<div class="docs-sec" id="sec-builtins">
+<h1>Builtins</h1>
+<table>
+<tr><th>name</th><th>signature</th><th>notes</th></tr>
+<tr><td><code>print</code></td><td>print(x)</td><td>writes a line to output</td></tr>
+<tr><td><code>to_string</code></td><td>to_string(x) : string</td><td>any value &rarr; text</td></tr>
+<tr><td><code>range</code></td><td>range(a, b)</td><td>half-open a..b, only inside <code>forall</code></td></tr>
+<tr><td><code>read_line</code></td><td>read_line() : string</td><td>reads one line from the stdin box</td></tr>
+</table>
+<h2>Array members</h2>
+<p><code>xs.len</code> (property) &middot; <code>xs.push(v)</code> &middot; <code>xs.pop()</code> &middot; <code>xs[i]</code></p>
+<p style="color:var(--dim)">The full compiler additionally offers string helpers (<code>split</code>, <code>join</code>, <code>replace</code>, <code>pad_left</code>, <code>pad_right</code>); this in-browser interpreter focuses on the core language.</p>
+</div>
+<div class="docs-sec" id="sec-errors">
+<h1>Error codes</h1>
+<table>
+<tr><th>code</th><th>meaning</th></tr>
+<tr><td><code>FZ0001</code></td><td>syntax error &mdash; unexpected or unterminated token</td></tr>
+<tr><td><code>FZ0002</code></td><td>name error &mdash; unknown or doubly-defined identifier</td></tr>
+<tr><td><code>FZ0003</code></td><td>type error &mdash; a value used where its type does not fit</td></tr>
+<tr><td><code>FZ0004</code></td><td>cannot be used as the expected type</td></tr>
+<tr><td><code>FZ0005</code></td><td>non-exhaustive <code>match</code></td></tr>
+<tr><td><code>FZ0006</code></td><td>leak reported by the audit pass</td></tr>
+<tr><td><code>FZ0007</code></td><td>a <code>require</code> / <code>ensure</code> contract failed</td></tr>
+</table>
+</div>
+<div class="docs-sec" id="sec-keys">
+<h1>Shortcuts</h1>
+<table>
+<tr><th>key</th><th>action</th></tr>
+<tr><td><code>Ctrl/&#8984; + Enter</code></td><td>run the program</td></tr>
+<tr><td><code>Tab</code></td><td>insert four spaces</td></tr>
+<tr><td><code>D</code></td><td>open this documentation</td></tr>
+<tr><td><code>Esc</code></td><td>close this documentation</td></tr>
+</table>
+<p>The <b>audit</b> checkbox adds a static pass that flags leaks and dead code. <b>release</b> compiles out contract checks.</p>
+</div>
+    </div>
+  </div>
+</div>
 <div class="status">
-  <span id="st-state">ready</span>
-  <span id="st-exit"></span>
-  <span id="st-time"></span>
-  <span style="flex:1"></span>
-  <span>fz 2.0.0</span>
+  <span id="st-state">ready</span><span id="st-exit"></span><span id="st-time"></span>
+  <div class="spacer"></div><span>fz 2.0.0 · self-contained, no server</span>
 </div>
 
-<script>
-const KEYWORDS = new Set(['skeleton','exists','forall','in','my','whory','hermetic','if','else',
-  'while','return','new','free','true','false','break','continue','defer','require','ensure',
-  'use','trait','choice','match']);
-const TYPES = new Set(['int','bool','string','float','void']);
-const BUILTINS = new Set(['print','range','to_string','free']);
+<script id="engine">
+"use strict";
+/* ============================================================ lexer */
+const KW = new Set(['skeleton','exists','forall','in','my','whory','hermetic','if','else',
+  'while','return','new','free','true','false','void','int','bool','string','float','range',
+  'print','break','continue','to_string','defer','require','ensure','use','trait','choice','match']);
+const OPS2 = ['==','!=','<=','>=','&&','||','=>','+=','-=','*=','/=','%=','++','--'];
+const OPS1 = '+-*/%<>!=(){}[];,. :'.replace(/ /g,'');
 
-const ed = document.getElementById('ed');
-const hl = document.getElementById('hl');
-const gutter = document.getElementById('gutter');
+class FzError extends Error {
+  constructor(msg, line, col, fname){ super(msg); this.msg=msg; this.line=line||0; this.col=col||0; this.fname=fname||'main.fz'; }
+}
 
-function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
-
-function highlight(src){
-  let out = '', i = 0, n = src.length;
-  while (i < n) {
+function lex(src){
+  const toks=[]; let i=0, line=1, bol=0; const n=src.length;
+  const col = p => p - bol + 1;
+  while (i < n){
     const c = src[i];
-    // line comment
-    if (c === '/' && src[i+1] === '/') {
-      let j = src.indexOf('\n', i); if (j < 0) j = n;
-      out += '<span class="cm">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+    if (c === '\n'){ line++; i++; bol = i; continue; }
+    if (c === ' ' || c === '\t' || c === '\r'){ i++; continue; }
+    if (src.startsWith('//', i)){ const j = src.indexOf('\n', i); i = j < 0 ? n : j; continue; }
+    if (src.startsWith('/*', i)){
+      const j = src.indexOf('*/', i + 2); const end = j < 0 ? n : j + 2;
+      for (let k = i; k < end; k++) if (src[k] === '\n'){ line++; bol = k + 1; }
+      i = end; continue;
     }
-    // block comment
-    if (c === '/' && src[i+1] === '*') {
-      let j = src.indexOf('*/', i + 2); j = j < 0 ? n : j + 2;
-      out += '<span class="cm">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+    if (c === '"'){
+      let j = i + 1, buf = '';
+      while (j < n && src[j] !== '"'){
+        if (src[j] === '\\'){
+          const e = src[j+1];
+          buf += e === 'n' ? '\n' : e === 't' ? '\t' : e === '\\' ? '\\' : e === '"' ? '"' : e;
+          j += 2;
+        } else { buf += src[j]; j++; }
+      }
+      if (j >= n) throw new FzError('unterminated string', line, col(i));
+      toks.push({t:'str', v:buf, line, col:col(i)}); i = j + 1; continue;
     }
-    // string
-    if (c === '"') {
-      let j = i + 1;
-      while (j < n && src[j] !== '"') { if (src[j] === '\\') j++; j++; }
-      j = Math.min(j + 1, n);
-      out += '<span class="st">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+    if (/[0-9]/.test(c)){
+      let j = i; while (j < n && /[0-9]/.test(src[j])) j++;
+      let isF = false;
+      if (src[j] === '.' && /[0-9]/.test(src[j+1] || '')){ isF = true; j++; while (j < n && /[0-9]/.test(src[j])) j++; }
+      toks.push({t:isF?'float':'int', v:src.slice(i,j), line, col:col(i)}); i = j; continue;
     }
-    // number
-    if (/[0-9]/.test(c) && !/[A-Za-z_]/.test(src[i-1] || '')) {
-      let j = i; while (j < n && /[0-9.]/.test(src[j])) j++;
-      out += '<span class="nu">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
-    }
-    // identifier
-    if (/[A-Za-z_]/.test(c)) {
+    if (/[A-Za-z_]/.test(c)){
       let j = i; while (j < n && /[A-Za-z0-9_]/.test(src[j])) j++;
       const w = src.slice(i, j);
-      let cls = null;
-      if (KEYWORDS.has(w)) cls = 'k';
-      else if (TYPES.has(w)) cls = 'ty';
-      else if (BUILTINS.has(w)) cls = 'pr';
-      else if (/^[A-Z]/.test(w)) cls = 'ty';
-      else if (src[j] === '(') cls = 'fn';
-      out += cls ? '<span class="' + cls + '">' + esc(w) + '</span>' : esc(w);
-      i = j; continue;
+      toks.push({t: KW.has(w) ? 'kw' : 'id', v:w, line, col:col(i)}); i = j; continue;
     }
-    out += esc(c); i++;
+    const two = src.substr(i, 2);
+    if (OPS2.includes(two)){ toks.push({t:'op', v:two, line, col:col(i)}); i += 2; continue; }
+    if (OPS1.includes(c)){ toks.push({t:'op', v:c, line, col:col(i)}); i++; continue; }
+    throw new FzError('unexpected character ' + JSON.stringify(c), line, col(i));
   }
-  return out;
+  toks.push({t:'eof', v:'', line, col:col(i)});
+  return toks;
+}
+/* ============================================================ parser */
+const TYPE_WORDS = new Set(['int','bool','string','float','void']);
+
+function parse(toks, fname){
+  let i = 0;
+  const T = (k=0) => toks[Math.min(i+k, toks.length-1)];
+  const at = v => T().v === v && (T().t === 'op' || T().t === 'kw');
+  const atKw = v => T().t === 'kw' && T().v === v;
+  const bad = (msg, t) => { t = t || T(); throw new FzError(msg, t.line, t.col, fname); };
+  const adv = () => toks[i++];
+  const eat = v => { if (!at(v)) bad("expected '" + v + "' but found '" + (T().v || 'end of file') + "'"); return toks[i++]; };
+  const eatId = () => { if (T().t !== 'id') bad("expected a name but found '" + (T().v || 'end of file') + "'"); return adv().v; };
+
+  function parseType(){
+    const t = T();
+    let base;
+    if (t.t === 'kw' && TYPE_WORDS.has(t.v)){ base = adv().v; }
+    else if (t.t === 'id'){ base = adv().v; }
+    else bad("expected a type but found '" + (t.v || 'end of file') + "'");
+    let ty = base;
+    while (at('[')){ adv(); eat(']'); ty += '[]'; }
+    return ty;
+  }
+
+  function parseParams(){
+    eat('(');
+    const ps = [];
+    if (!at(')')){
+      do {
+        const t = T();
+        const ty = parseType();
+        const name = eatId();
+        ps.push({ty, name, line:t.line, col:t.col});
+      } while (at(',') && adv());
+    }
+    eat(')');
+    return ps;
+  }
+
+  function parseBlock(){
+    const t = eat('{');
+    const body = [];
+    while (!at('}')){ if (T().t === 'eof') bad('unexpected end of file - missing }'); body.push(parseStmt()); }
+    eat('}');
+    return {t:'block', body, line:t.line, col:t.col};
+  }
+
+  function parseStmt(){
+    const t = T();
+    const line = t.line, col = t.col;
+
+    if (t.t === 'kw'){
+      switch (t.v){
+        case 'exists': {
+          adv();
+          const ty = parseType();
+          const name = eatId();
+          let init = null;
+          if (at('=')){ adv(); init = parseExpr(); }
+          eat(';');
+          return {t:'exists', ty, name, init, line, col};
+        }
+        case 'if': {
+          adv(); eat('('); const cond = parseExpr(); eat(')');
+          const then = parseBlock();
+          let other = null;
+          if (atKw('else')){ adv(); other = atKw('if') ? parseStmt() : parseBlock(); }
+          return {t:'if', cond, then, other, line, col};
+        }
+        case 'while': {
+          adv(); eat('('); const cond = parseExpr(); eat(')');
+          const body = parseBlock();
+          return {t:'while', cond, body, line, col};
+        }
+        case 'forall': {
+          adv();
+          const name = eatId();
+          if (!atKw('in')) bad("expected 'in'");
+          adv();
+          const iter = parseExpr();
+          const body = parseBlock();
+          return {t:'forall', name, iter, body, line, col};
+        }
+        case 'return': {
+          adv();
+          let e = null;
+          if (!at(';')) e = parseExpr();
+          eat(';');
+          return {t:'return', e, line, col};
+        }
+        case 'break': adv(); eat(';'); return {t:'break', line, col};
+        case 'continue': adv(); eat(';'); return {t:'continue', line, col};
+        case 'defer': {
+          adv();
+          const body = parseBlock();
+          return {t:'defer', body, line, col};
+        }
+        case 'require': case 'ensure': {
+          const kind = adv().v;
+          const start = i;
+          const cond = parseExpr();
+          const src = toks.slice(start, i).map(x => x.t === 'str' ? '"' + x.v + '"' : x.v).join(' ');
+          eat(';');
+          return {t:kind, cond, src, line, col};
+        }
+        case 'match': {
+          adv(); eat('('); const subj = parseExpr(); eat(')');
+          eat('{');
+          const arms = [];
+          while (!at('}')){
+            if (T().t === 'eof') bad('unexpected end of file - missing }');
+            const at0 = T();
+            if (T().t !== 'id') bad('a match arm names a variant');
+            const variant = adv().v;
+            const binds = [];
+            if (at('(')){
+              adv();
+              if (!at(')')){ do { binds.push(eatId()); } while (at(',') && adv()); }
+              eat(')');
+            }
+            eat('=>');
+            const body = at('{') ? parseBlock() : {t:'block', body:[parseStmt()], line:at0.line, col:at0.col};
+            arms.push({variant, binds, body, line:at0.line, col:at0.col});
+          }
+          eat('}');
+          return {t:'match', subj, arms, line, col};
+        }
+        case 'print': {
+          adv(); eat('('); const e = parseExpr(); eat(')'); eat(';');
+          return {t:'print', e, line, col};
+        }
+        case 'free': {
+          adv(); eat('('); const e = parseExpr(); eat(')'); eat(';');
+          return {t:'free', e, line, col};
+        }
+        case 'skeleton': case 'trait': case 'choice': case 'use':
+          bad("'" + t.v + "' is only allowed at the top level", t);
+      }
+    }
+
+    const e = parseExpr();
+    if (at('=')){ adv(); const value = parseExpr(); eat(';'); return {t:'assign', target:e, value, line, col}; }
+    for (const op of ['+=','-=','*=','/=','%=']){
+      if (at(op)){ adv(); const value = parseExpr(); eat(';'); return {t:'compound', op, target:e, value, line, col}; }
+    }
+    eat(';');
+    return {t:'expr', e, line, col};
+  }
+
+  function parseExpr(){ return parseOr(); }
+  function parseOr(){
+    let l = parseAnd();
+    while (at('||')){ const op = adv().v; l = {t:'bin', op, l, r:parseAnd(), line:l.line}; }
+    return l;
+  }
+  function parseAnd(){
+    let l = parseEq();
+    while (at('&&')){ const op = adv().v; l = {t:'bin', op, l, r:parseEq(), line:l.line}; }
+    return l;
+  }
+  function parseEq(){
+    let l = parseCmp();
+    while (at('==') || at('!=')){ const op = adv().v; l = {t:'bin', op, l, r:parseCmp(), line:l.line}; }
+    return l;
+  }
+  function parseCmp(){
+    let l = parseAdd();
+    while (at('<') || at('>') || at('<=') || at('>=')){ const op = adv().v; l = {t:'bin', op, l, r:parseAdd(), line:l.line}; }
+    return l;
+  }
+  function parseAdd(){
+    let l = parseMul();
+    while (at('+') || at('-')){ const op = adv().v; l = {t:'bin', op, l, r:parseMul(), line:l.line}; }
+    return l;
+  }
+  function parseMul(){
+    let l = parseUnary();
+    while (at('*') || at('/') || at('%')){ const op = adv().v; l = {t:'bin', op, l, r:parseUnary(), line:l.line}; }
+    return l;
+  }
+  function parseUnary(){
+    if (at('-') || at('!')){ const op = adv().v; const e = parseUnary(); return {t:'un', op, e, line:e.line}; }
+    return parsePostfix();
+  }
+  function parseArgs(){
+    eat('(');
+    const args = [];
+    if (!at(')')){ do { args.push(parseExpr()); } while (at(',') && adv()); }
+    eat(')');
+    return args;
+  }
+  function parsePostfix(){
+    let e = parsePrimary();
+    for (;;){
+      if (at('.')){
+        adv();
+        const t = T();
+        const name = eatId();
+        if (at('(')) e = {t:'method', obj:e, name, args:parseArgs(), line:t.line, col:t.col};
+        else e = {t:'field', obj:e, name, line:t.line, col:t.col};
+      } else if (at('(')){
+        const args = parseArgs();
+        if (e.t !== 'var') bad('only a named procedure can be called here', {line:e.line, col:e.col||1});
+        e = {t:'call', name:e.name, args, line:e.line, col:e.col||1};
+      } else if (at('[')){
+        adv(); const idx = parseExpr(); eat(']');
+        e = {t:'index', obj:e, idx, line:e.line};
+      } else break;
+    }
+    return e;
+  }
+  function parsePrimary(){
+    const t = T();
+    if (t.t === 'int'){ adv(); return {t:'int', v:parseInt(t.v,10), line:t.line, col:t.col}; }
+    if (t.t === 'float'){ adv(); return {t:'float', v:parseFloat(t.v), line:t.line, col:t.col}; }
+    if (t.t === 'str'){ adv(); return {t:'str', v:t.v, line:t.line, col:t.col}; }
+    if (atKw('true')){ adv(); return {t:'bool', v:true, line:t.line, col:t.col}; }
+    if (atKw('false')){ adv(); return {t:'bool', v:false, line:t.line, col:t.col}; }
+    if (atKw('my')){ adv(); return {t:'var', name:'my', line:t.line, col:t.col}; }
+    if (atKw('new')){
+      adv();
+      const ty = parseType();
+      const args = parseArgs();
+      return {t:'new', ty, args, line:t.line, col:t.col};
+    }
+    if (atKw('range') || atKw('to_string')){
+      adv();
+      const args = parseArgs();
+      return {t:'call', name:t.v, args, line:t.line, col:t.col};
+    }
+    if (t.t === 'id'){
+      adv();
+      return {t:'var', name:t.v, line:t.line, col:t.col};
+    }
+    if (at('(')){ adv(); const e = parseExpr(); eat(')'); return e; }
+    if (at('[')){
+      adv();
+      const items = [];
+      if (!at(']')){ do { items.push(parseExpr()); } while (at(',') && adv()); }
+      eat(']');
+      return {t:'arraylit', items, line:t.line, col:t.col};
+    }
+    bad("unexpected '" + (t.v || 'end of file') + "'", t);
+  }
+
+  function looksLikeDecl(){
+    // find the ')' that closes this parameter list, then see if ':' or '{' follows
+    let depth = 0, k = i + 1;
+    for (; k < toks.length; k++){
+      const v = toks[k].v;
+      if (v === '(') depth++;
+      else if (v === ')'){ depth--; if (depth === 0) break; }
+      else if (toks[k].t === 'eof') return false;
+    }
+    const next = toks[k+1] ? toks[k+1].v : '';
+    return next === ':' || next === '{';
+  }
+
+  /* ---- items ---- */
+  const items = [];
+  while (T().t !== 'eof'){
+    const t = T();
+    if (atKw('use')){
+      adv();
+      if (T().t !== 'str') bad("use needs a file name in quotes");
+      const path = adv().v;
+      eat(';');
+      items.push({t:'use', path, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('trait')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const methods = [];
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const mt = T();
+        const mname = eatId();
+        const params = parseParams();
+        let ret = 'void';
+        if (at(':')){ adv(); ret = parseType(); }
+        eat(';');
+        methods.push({name:mname, params, ret, line:mt.line, col:mt.col});
+      }
+      eat('}');
+      items.push({t:'trait', name, methods, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('choice')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const variants = [];
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const vt = T();
+        if (T().t !== 'id') bad('a choice holds variant names');
+        const vname = adv().v;
+        let fields = [];
+        if (at('(')) fields = parseParams();
+        eat(';');
+        if (variants.some(v => v.name === vname)) bad("choice '" + name + "' already has a variant '" + vname + "'", vt);
+        variants.push({name:vname, fields, line:vt.line, col:vt.col});
+      }
+      eat('}');
+      items.push({t:'choice', name, variants, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('skeleton')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const fields = [], methods = [];
+      let ctor = null;
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const mt = T();
+        let vis = null;
+        if (atKw('whory') || atKw('hermetic')) vis = adv().v;
+        if (T().t === 'id' && T(1).v === '('){
+          const mname = eatId();
+          const params = parseParams();
+          let ret = null;
+          if (at(':')){ adv(); ret = parseType(); }
+          const body = parseBlock();
+          if (ret === null){
+            if (mname !== name) bad("a constructor must be named '" + name + "'", mt);
+            ctor = {params, body, line:mt.line, col:mt.col};
+          } else {
+            methods.push({name:mname, params, ret, body, vis, line:mt.line, col:mt.col});
+          }
+          continue;
+        }
+        const ty = parseType();
+        const fname = eatId();
+        eat(';');
+        fields.push({ty, name:fname, vis:vis || 'hermetic', line:mt.line, col:mt.col});
+      }
+      eat('}');
+      items.push({t:'skeleton', name, fields, methods, ctor, line:t.line, col:t.col});
+      continue;
+    }
+    if (T().t === 'id' && T(1).v === '(' && looksLikeDecl()){
+      const name = eatId();
+      const params = parseParams();
+      let ret = 'void';
+      if (at(':')){ adv(); ret = parseType(); }
+      const body = parseBlock();
+      items.push({t:'fn', name, params, ret, body, line:t.line, col:t.col});
+      continue;
+    }
+    items.push({t:'stmt', node:parseStmt()});
+  }
+  return items;
+}
+/* ============================================================ interpreter */
+class Env {
+  constructor(parent){ this.vars = new Map(); this.parent = parent; this.defers = []; }
+  has(n){ return this.vars.has(n) || (this.parent && this.parent.has(n)); }
+  get(n){
+    if (this.vars.has(n)) return this.vars.get(n);
+    if (this.parent) return this.parent.get(n);
+    throw new FzError("there exists no '" + n + "' here", 0, 0);
+  }
+  declare(n, v){ this.vars.set(n, v); }
+  set(n, v){
+    if (this.vars.has(n)){ this.vars.set(n, v); return; }
+    if (this.parent) return this.parent.set(n, v);
+    throw new FzError("there exists no '" + n + "' here", 0, 0);
+  }
 }
 
-function sync(){
-  hl.innerHTML = highlight(ed.value) + '\n';
-  hl.scrollTop = ed.scrollTop; hl.scrollLeft = ed.scrollLeft;
-  const count = ed.value.split('\n').length;
-  let g = '';
-  for (let i = 1; i <= count; i++) g += i + '\n';
-  gutter.textContent = g;
-  gutter.scrollTop = ed.scrollTop;
-  document.getElementById('lines').textContent = count + ' lines';
+class Ret { constructor(v){ this.v = v; } }
+class Brk {}
+class Cont {}
+
+const isFloat = v => v !== null && typeof v === 'object' && v.__float === true;
+const isInst  = v => v !== null && typeof v === 'object' && typeof v.__sk === 'string';
+const isChoice= v => v !== null && typeof v === 'object' && typeof v.__ch === 'string';
+const isArr   = v => v !== null && typeof v === 'object' && Array.isArray(v.__arr);
+const isRange = v => v !== null && typeof v === 'object' && Array.isArray(v.__range);
+
+function fnum(v){ return isFloat(v) ? v.v : v; }
+function fstr(v){
+  if (typeof v === 'string') return v;
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (isFloat(v)) return Number.isInteger(v.v) ? String(v.v) : String(parseFloat(v.v.toPrecision(10)));
+  if (typeof v === 'number') return String(v);
+  if (isArr(v)) return '[' + v.__arr.map(fstr).join(', ') + ']';
+  if (isInst(v)) return v.__sk;
+  if (isChoice(v)) return v.__ch + '.' + v.tag;
+  return String(v);
 }
 
-ed.addEventListener('input', sync);
-ed.addEventListener('scroll', () => { hl.scrollTop = ed.scrollTop; hl.scrollLeft = ed.scrollLeft; gutter.scrollTop = ed.scrollTop; });
-
-// tab inserts two spaces, ⌘/Ctrl+Enter runs
-ed.addEventListener('keydown', e => {
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    const s = ed.selectionStart, t = ed.selectionEnd;
-    ed.value = ed.value.slice(0, s) + '    ' + ed.value.slice(t);
-    ed.selectionStart = ed.selectionEnd = s + 4;
-    sync();
+class Interp {
+  constructor(items, opts){
+    this.items = items;
+    this.opts = opts || {};
+    this.skels = new Map();
+    this.traits = new Map();
+    this.choices = new Map();
+    this.fns = new Map();
+    this.out = [];
+    this.stdin = (this.opts.stdin || '').split('\n');
+    this.stdinAt = 0;
+    this.instances = new Map();   // fnName -> Set(concrete skeleton names)
+    this.global = new Env(null);
+    this.steps = 0;
   }
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); }
-});
 
-// tabs
-document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
-  for (const id of ['out','c','audit'])
-    document.getElementById(id).classList.toggle('hidden', id !== t.dataset.p);
-}));
+  collect(){
+    for (const it of this.items){
+      if (it.t === 'skeleton') this.skels.set(it.name, it);
+      else if (it.t === 'trait') this.traits.set(it.name, it);
+      else if (it.t === 'choice') this.choices.set(it.name, it);
+      else if (it.t === 'fn') this.fns.set(it.name, it);
+    }
+  }
 
-const START = `// flowerzzz - a small static language that compiles to readable C.
-// Hit Run (or Cmd/Ctrl+Enter).
+  staticCheck(){
+    const walkStmt = n => {
+      if (!n) return;
+      if (n.t === 'match'){
+        const names = n.arms.map(a => a.variant);
+        for (const ch of this.choices.values()){
+          const all = ch.variants.map(v => v.name);
+          const covers = names.every(x => all.includes(x));
+          if (!covers) continue;
+          const missing = all.filter(v => !names.includes(v));
+          if (missing.length)
+            throw new FzError("match on '" + ch.name + "' does not handle: " + missing.join(', '), n.line, n.col);
+          for (const arm of n.arms){
+            const v = ch.variants.find(x => x.name === arm.variant);
+            if (arm.binds.length !== v.fields.length)
+              throw new FzError("'" + arm.variant + "' holds " + v.fields.length + ' value(s), this arm binds ' + arm.binds.length, arm.line, arm.col);
+          }
+        }
+        walkStmt(n.subj ? null : null);
+      }
+      for (const key of ['then','other','body']){
+        const v = n[key];
+        if (v && v.t === 'block') v.body.forEach(walkStmt);
+        else if (v && v.t) walkStmt(v);
+      }
+      if (n.arms) n.arms.forEach(a => a.body.body.forEach(walkStmt));
+    };
+    const walkBlock = b => { if (b && b.body) b.body.forEach(walkStmt); };
+    for (const it of this.items){
+      if (it.t === 'fn') walkBlock(it.body);
+      else if (it.t === 'skeleton'){
+        if (it.ctor) walkBlock(it.ctor.body);
+        it.methods.forEach(m => walkBlock(m.body));
+      } else if (it.t === 'stmt') walkStmt(it.node);
+    }
+  }
+
+  run(){
+    this.collect();
+    this.staticCheck();
+    const env = new Env(this.global);
+    for (const it of this.items){
+      if (it.t === 'stmt') this.exec(it.node, env);
+      else if (it.t === 'use') throw new FzError("'use' needs the real compiler - it reads files from disk", it.line, it.col);
+    }
+    this.runDefers(env);
+    return this.out.join('\n');
+  }
+
+  tick(line, col){
+    if (++this.steps > 4e6) throw new FzError('the program ran too long - 4,000,000 steps', line, col);
+  }
+
+  runDefers(env){
+    const ds = env.defers.slice().reverse();
+    env.defers.length = 0;
+    for (const d of ds){
+      for (const s of d.body) this.exec(s, env);
+    }
+  }
+
+  /* ---------------- statements ---------------- */
+  execBlock(block, parent){
+    const env = new Env(parent);
+    try {
+      for (const s of block.body) this.exec(s, env);
+    } finally {
+      this.runDefers(env);
+    }
+  }
+
+  execBlockIn(body, env){
+    for (const s of body) this.exec(s, env);
+  }
+
+  checkType(ty, v, line, col){
+    const base = ty.endsWith('[]') ? ty.slice(0, -2) : ty;
+    if (ty.endsWith('[]')){
+      if (!isArr(v)) throw new FzError('this needs ' + ty + ', but you gave ' + fstr(v), line, col);
+      return;
+    }
+    if (this.traits.has(base)){
+      if (!isInst(v)) throw new FzError(base + ' needs a skeleton that fits it, not ' + fstr(v), line, col);
+      const tr = this.traits.get(base), sk = this.skels.get(v.__sk);
+      for (const want of tr.methods){
+        const got = sk && sk.methods.find(m => m.name === want.name);
+        if (!got) throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+          " - it has no procedure '" + want.name + "'", line, col);
+        if (got.params.length !== want.params.length)
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' takes " + got.params.length + " value(s)", line, col);
+        if (got.ret !== want.ret)
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' returns " + got.ret + ', the trait wants ' + want.ret, line, col);
+        if (got.vis === 'hermetic')
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' is hermetic", line, col);
+      }
+      return;
+    }
+    if (this.skels.has(base)){
+      if (!isInst(v) || v.__sk !== base)
+        throw new FzError(base + ' needs a ' + base + ', not ' + fstr(v), line, col);
+      return;
+    }
+    if (base === 'int'){ if (typeof v !== 'number' || isFloat(v) || !Number.isInteger(v))
+      throw new FzError('this needs int, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'float'){ if (typeof v !== 'number')
+      throw new FzError('this needs float, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'string'){ if (typeof v !== 'string')
+      throw new FzError('this needs string, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'bool'){ if (typeof v !== 'boolean')
+      throw new FzError('this needs bool, but you gave ' + fstr(v), line, col); return; }
+  }
+
+  exec(n, env){
+    if (!n) return;
+    this.tick(n.line, n.col);
+    switch (n.t){
+      case 'exists': {
+        let v = null;
+        if (n.init) v = this.eval(n.init, env);
+        else v = this.zero(n.ty);
+        this.checkType(n.ty, v, n.line, n.col);
+        env.declare(n.name, v);
+        return;
+      }
+      case 'assign': {
+        const v = this.eval(n.value, env);
+        this.store(n.target, v, env);
+        return;
+      }
+      case 'compound': {
+        const cur = this.eval(n.target, env);
+        const rhs = this.eval(n.value, env);
+        const v = this.arith(n.op[0], cur, rhs, n.line, n.col);
+        this.store(n.target, v, env);
+        return;
+      }
+      case 'if': {
+        if (this.truth(this.eval(n.cond, env), n.line, n.col)) this.execBlock(n.then, env);
+        else if (n.other){
+          if (n.other.t === 'block') this.execBlock(n.other, env);
+          else this.exec(n.other, env);
+        }
+        return;
+      }
+      case 'while': {
+        while (this.truth(this.eval(n.cond, env), n.line, n.col)){
+          this.tick(n.line, n.col);
+          try { this.execBlock(n.body, env); }
+          catch (e){ if (e instanceof Brk) break; if (e instanceof Cont) continue; throw e; }
+        }
+        return;
+      }
+      case 'forall': {
+        const it = this.eval(n.iter, env);
+        let list;
+        if (isRange(it)){
+          list = [];
+          for (let k = it.__range[0]; k < it.__range[1]; k++) list.push(k);
+        } else if (isArr(it)) list = it.__arr.slice();
+        else throw new FzError('forall needs something to walk, not ' + fstr(it), n.line, n.col);
+        for (const item of list){
+          this.tick(n.line, n.col);
+          const inner = new Env(env);
+          inner.declare(n.name, item);
+          try { this.execBlockIn(n.body.body, inner); }
+          catch (e){ if (e instanceof Brk) break; if (e instanceof Cont) continue; throw e; }
+          finally { this.runDefers(inner); }
+        }
+        return;
+      }
+      case 'return': {
+        const v = n.e === null ? undefined : this.eval(n.e, env);
+        throw new Ret(v);
+      }
+      case 'break': throw new Brk();
+      case 'continue': throw new Cont();
+      case 'defer': {
+        env.defers.push({body:n.body.body});
+        return;
+      }
+      case 'require': {
+        if (this.opts.release) return;
+        if (!this.truth(this.eval(n.cond, env), n.line, n.col))
+          throw new FzError('require failed: ' + n.src, n.line, n.col);
+        return;
+      }
+      case 'ensure':
+        return;   // checked at each exit, in callFn
+      case 'match': {
+        const v = this.eval(n.subj, env);
+        if (!isChoice(v)) throw new FzError('match needs a choice value, not ' + fstr(v), n.line, n.col);
+        const ch = this.choices.get(v.__ch);
+        const arm = n.arms.find(a => a.variant === v.tag);
+        if (!arm) throw new FzError("match on '" + v.__ch + "' does not handle: " + v.tag, n.line, n.col);
+        const decl = ch.variants.find(x => x.name === v.tag);
+        const inner = new Env(env);
+        decl.fields.forEach((f, k) => inner.declare(arm.binds[k], v.f[f.name]));
+        this.execBlockIn(arm.body.body, inner);
+        this.runDefers(inner);
+        return;
+      }
+      case 'print': {
+        const v = this.eval(n.e, env);
+        this.out.push(fstr(v));
+        return;
+      }
+      case 'free':
+        this.eval(n.e, env);
+        return;
+      case 'expr':
+        this.eval(n.e, env);
+        return;
+      case 'block':
+        this.execBlock(n, env);
+        return;
+      default:
+        throw new FzError('cannot run statement ' + n.t, n.line, n.col);
+    }
+  }
+
+  zero(ty){
+    if (ty === 'int') return 0;
+    if (ty === 'float') return {__float:true, v:0};
+    if (ty === 'bool') return false;
+    if (ty === 'string') return '';
+    return null;
+  }
+
+  truth(v, line, col){
+    if (typeof v === 'boolean') return v;
+    throw new FzError('this needs a bool, but you gave ' + fstr(v), line, col);
+  }
+
+  arith(op, a, b, line, col){
+    if (op === '+' && (typeof a === 'string' || typeof b === 'string')){
+      return fstr(a) + fstr(b);
+    }
+    const fa = isFloat(a), fb = isFloat(b);
+    if ((typeof a !== 'number' && !fa) || (typeof b !== 'number' && !fb))
+      throw new FzError("cannot apply '" + op + "' to " + fstr(a) + ' and ' + fstr(b), line, col);
+    const x = fnum(a), y = fnum(b);
+    if (op === '+' || op === '-' || op === '*'){
+      const r = op === '+' ? x + y : op === '-' ? x - y : x * y;
+      return (fa || fb) ? {__float:true, v:r} : r;
+    }
+    if (op === '/'){
+      if (y === 0) throw new FzError('division by zero', line, col);
+      if (fa || fb) return {__float:true, v:x / y};
+      return Math.trunc(x / y);
+    }
+    if (op === '%'){
+      if (y === 0) throw new FzError('division by zero', line, col);
+      if (fa || fb) throw new FzError('use fmod for floats, % is for ints', line, col);
+      return x % y;
+    }
+    throw new FzError('unknown operator ' + op, line, col);
+  }
+
+  store(target, v, env){
+    if (target.t === 'var'){
+      env.set(target.name, v);
+      return;
+    }
+    if (target.t === 'field'){
+      const obj = this.eval(target.obj, env);
+      if (!isInst(obj)) throw new FzError('cannot set a field on ' + fstr(obj), target.line, target.col);
+      obj.f[target.name] = v;
+      return;
+    }
+    if (target.t === 'index'){
+      const arr = this.eval(target.obj, env);
+      const idx = this.eval(target.idx, env);
+      if (!isArr(arr)) throw new FzError('cannot index ' + fstr(arr), target.line, target.col);
+      arr.__arr[idx] = v;
+      return;
+    }
+    throw new FzError('cannot assign to this', target.line, target.col);
+  }
+
+  /* ---------------- expressions ---------------- */
+  eval(e, env){
+    if (!e) return undefined;
+    switch (e.t){
+      case 'int': return e.v;
+      case 'float': return {__float:true, v:e.v};
+      case 'str': return e.v;
+      case 'bool': return e.v;
+      case 'var': {
+        if (e.name === 'my') return env.get('my');
+        return env.get(e.name);
+      }
+      case 'bin': {
+        if (e.op === '&&'){
+          const l = this.truth(this.eval(e.l, env), e.line, e.col);
+          return l ? this.truth(this.eval(e.r, env), e.line, e.col) : false;
+        }
+        if (e.op === '||'){
+          const l = this.truth(this.eval(e.l, env), e.line, e.col);
+          return l ? true : this.truth(this.eval(e.r, env), e.line, e.col);
+        }
+        const l = this.eval(e.l, env), r = this.eval(e.r, env);
+        if (['+','-','*','/','%'].includes(e.op)) return this.arith(e.op, l, r, e.line, e.col);
+        if (e.op === '==' || e.op === '!='){
+          let eq;
+          if (typeof l === 'number' && typeof r === 'number') eq = fnum(l) === fnum(r);
+          else if (typeof l === 'string' && typeof r === 'string') eq = l === r;
+          else if (typeof l === 'boolean' && typeof r === 'boolean') eq = l === r;
+          else if (isInst(l) && isInst(r)) eq = l === r;
+          else eq = false;
+          return e.op === '==' ? eq : !eq;
+        }
+        const x = fnum(l), y = fnum(r);
+        if (e.op === '<') return x < y;
+        if (e.op === '>') return x > y;
+        if (e.op === '<=') return x <= y;
+        if (e.op === '>=') return x >= y;
+        throw new FzError('unknown operator ' + e.op, e.line, e.col);
+      }
+      case 'un': {
+        const v = this.eval(e.e, env);
+        if (e.op === '!') return !this.truth(v, e.line, e.col);
+        if (typeof v !== 'number') throw new FzError('cannot negate ' + fstr(v), e.line, e.col);
+        return isFloat(v) ? {__float:true, v:-v.v} : -v;
+      }
+      case 'field': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name))
+          return this.construct(e.obj.name, e.name, [], e.line, e.col);
+        const obj = this.eval(e.obj, env);
+        if (isArr(obj) && e.name === 'len') return obj.__arr.length;
+        if (isInst(obj)){
+          if (!(e.name in obj.f)) throw new FzError("skeleton '" + obj.__sk + "' has no field '" + e.name + "'", e.line, e.col);
+          return obj.f[e.name];
+        }
+        throw new FzError('cannot read a field of ' + fstr(obj), e.line, e.col);
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name))
+          return this.construct(e.obj.name, e.name, e.args.map(a => this.eval(a, env)), e.line, e.col);
+        const obj = this.eval(e.obj, env);
+        const args = e.args.map(a => this.eval(a, env));
+        if (isArr(obj) && e.name === 'push'){ obj.__arr.push(args[0]); return undefined; }
+        if (isArr(obj) && e.name === 'pop'){ return obj.__arr.pop(); }
+        if (!isInst(obj)) throw new FzError('cannot call a method on ' + fstr(obj), e.line, e.col);
+        const sk = this.skels.get(obj.__sk);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        if (!m) throw new FzError("skeleton '" + obj.__sk + "' has no procedure '" + e.name + "'", e.line, e.col);
+        if (args.length !== m.params.length)
+          throw new FzError("'" + e.name + "' takes " + m.params.length + ' value(s), you gave ' + args.length, e.line, e.col);
+        return this.callBody(m, args, obj);
+      }
+      case 'call': return this.callFn(e, env);
+      case 'new': {
+        const sk = this.skels.get(e.ty);
+        if (!sk) throw new FzError("there is no skeleton called '" + e.ty + "'", e.line, e.col);
+        const inst = {__sk:e.ty, f:{}};
+        for (const f of sk.fields) inst.f[f.name] = this.zero(f.ty);
+        const args = e.args.map(a => this.eval(a, env));
+        if (sk.ctor) this.callBody(sk.ctor, args, inst);
+        return inst;
+      }
+      case 'arraylit': {
+        const vals = e.items.map(x => this.eval(x, env));
+        return {__arr: vals};
+      }
+      case 'index': {
+        const obj = this.eval(e.obj, env);
+        const idx = this.eval(e.idx, env);
+        if (!isArr(obj)) throw new FzError('cannot index ' + fstr(obj), e.line, e.col);
+        if (idx < 0 || idx >= obj.__arr.length)
+          throw new FzError('index ' + idx + ' is outside the array (size ' + obj.__arr.length + ')', e.line, e.col);
+        return obj.__arr[idx];
+      }
+      default:
+        throw new FzError('cannot evaluate ' + e.t, e.line, e.col);
+    }
+  }
+
+  construct(chname, vname, args, line, col){
+    const ch = this.choices.get(chname);
+    const v = ch.variants.find(x => x.name === vname);
+    if (!v) throw new FzError("choice '" + chname + "' has no variant '" + vname + "'", line, col);
+    if (args.length !== v.fields.length)
+      throw new FzError("'" + chname + '.' + vname + "' takes " + v.fields.length + ' value(s), you gave ' + args.length, line, col);
+    const f = {};
+    v.fields.forEach((fd, k) => f[fd.name] = args[k]);
+    return {__ch:chname, tag:vname, f};
+  }
+
+  callFn(e, env){
+    const args = e.args.map(a => this.eval(a, env));
+    if (e.name === 'range'){
+      if (args.length !== 2) throw new FzError('range takes two numbers', e.line, e.col);
+      return {__range:[fnum(args[0]), fnum(args[1])]};
+    }
+    if (e.name === 'to_string'){
+      if (args.length !== 1) throw new FzError('to_string takes one value', e.line, e.col);
+      return fstr(args[0]);
+    }
+    if (e.name === 'read_line'){
+      const s = this.stdinAt < this.stdin.length ? this.stdin[this.stdinAt++] : '';
+      return s;
+    }
+    const f = this.fns.get(e.name);
+    if (!f) throw new FzError("there exists no '" + e.name + "' here", e.line, e.col);
+    if (args.length !== f.params.length)
+      throw new FzError("'" + e.name + "' takes " + f.params.length + ' value(s), you gave ' + args.length, e.line, e.col);
+    f.params.forEach((p, k) => this.checkType(p.ty, args[k], e.line, e.col));
+    const tps = f.params.filter(p => this.traits.has(p.ty));
+    if (tps.length){
+      const key = f.name;
+      const set = this.instances.get(key) || new Set();
+      f.params.forEach((p, k) => { if (this.traits.has(p.ty)) set.add(args[k].__sk); });
+      this.instances.set(key, set);
+    }
+    return this.callBody(f, args, null);
+  }
+
+  callBody(f, args, self){
+    const env = new Env(this.global);
+    if (self) env.declare('my', self);
+    f.params.forEach((p, k) => env.declare(p.name, args[k]));
+    let res;
+    try {
+      try {
+        this.execBlockIn(f.body.body, env);
+        res = undefined;
+      } catch (e){
+        if (e instanceof Ret) res = e.v;
+        else throw e;
+      }
+      const ensures = f.body ? f.body.body.filter(s => s.t === 'ensure') : [];
+      if (!this.opts.release){
+        for (const c of ensures){
+          env.declare('result', res);
+          if (!this.truth(this.eval(c.cond, env), c.line, c.col))
+            throw new FzError('ensure failed: ' + c.src, c.line, c.col);
+        }
+      }
+    } finally {
+      this.runDefers(env);
+    }
+    return res;
+  }
+}
+/* ============================================================ C emitter */
+const CTYPE = {int:'long', float:'double', bool:'int', string:'char *', void:'void'};
+
+function cstr(s){
+  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t') + '"';
+}
+
+const PRELUDE = `/* generated by the flowerzzz playground - the real emitter is \`fz --emit-c\` */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+static void fz_panic(const char *m, const char *f, int l) {
+    fprintf(stderr, "flowerzzz: %s\\n  at %s:%d\\n", m, f, l);
+    exit(70);
+}
+static char *fz_cat(const char *a, const char *b) {
+    size_t n = strlen(a) + strlen(b) + 1;
+    char *r = malloc(n);
+    snprintf(r, n, "%s%s", a, b);
+    return r;
+}
+static char *fz_i2s(long v) { char *r = malloc(32); snprintf(r, 32, "%ld", v); return r; }
+static char *fz_f2s(double v) {
+    char *r = malloc(64);
+    if (v == (double)(long)v) snprintf(r, 64, "%ld", (long)v);
+    else snprintf(r, 64, "%.10g", v);
+    return r;
+}
+static char *fz_b2s(int v) { return (char *)(v ? "true" : "false"); }
+static void fz_pi(long v) { printf("%ld\\n", v); }
+static void fz_pf(double v) { if (v == (double)(long)v) printf("%ld\\n", (long)v); else printf("%.10g\\n", v); }
+static void fz_ps(const char *v) { printf("%s\\n", v); }
+static void fz_pb(int v) { printf("%s\\n", v ? "true" : "false"); }
+`;
+
+class CEmitter {
+  constructor(items, interp){
+    this.items = items;
+    this.interp = interp;
+    this.skels = new Map();
+    this.traits = new Map();
+    this.choices = new Map();
+    this.fns = new Map();
+    this.buf = [];
+    this.ind = 0;
+    this.scopes = [];
+    this.types = new Map();
+    this.fname = 'main.fz';
+    this.release = !!(interp && interp.opts && interp.opts.release);
+  }
+
+  collect(){
+    for (const it of this.items){
+      if (it.t === 'skeleton') this.skels.set(it.name, it);
+      else if (it.t === 'trait') this.traits.set(it.name, it);
+      else if (it.t === 'choice') this.choices.set(it.name, it);
+      else if (it.t === 'fn') this.fns.set(it.name, it);
+    }
+  }
+
+  emit(line){ this.buf.push('    '.repeat(this.ind) + line); }
+  ctypeOf(ty){
+    if (ty.endsWith('[]')) return this.ctypeOf(ty.slice(0, -2)) + ' *';
+    if (this.skels.has(ty) || this.traits.has(ty)) return ty + ' *';
+    if (this.choices.has(ty)) return 'Fz' + ty;
+    return CTYPE[ty] || 'void *';
+  }
+
+  mangle(name){ return 'v_' + name; }
+
+  lookupType(name){
+    for (let k = this.scopes.length - 1; k >= 0; k--) if (this.scopes[k].has(name)) return this.scopes[k].get(name);
+    return 'int';
+  }
+  declareType(name, ty){ this.scopes[this.scopes.length - 1].set(name, ty); }
+
+  generate(){
+    this.collect();
+    const out = [PRELUDE];
+    const fwd = [];
+
+    for (const c of this.choices.values()){
+      out.push('typedef struct Fz' + c.name + ' { int tag; union {');
+      for (const v of c.variants){
+        if (!v.fields.length) continue;
+        out.push('    struct { ' + v.fields.map(f => this.ctypeOf(f.ty) + ' ' + f.name + ';').join(' ') + ' } v_' + v.name + ';');
+      }
+      out.push('} u; } Fz' + c.name + ';');
+      out.push('');
+    }
+
+    for (const s of this.skels.values()){
+      out.push('typedef struct ' + s.name + ' {');
+      for (const f of s.fields) out.push('    ' + this.ctypeOf(f.ty) + ' ' + f.name + ';');
+      if (!s.fields.length) out.push('    char _empty;');
+      out.push('} ' + s.name + ';');
+      out.push('');
+    }
+
+    const bodies = [];
+    for (const s of this.skels.values()){
+      if (s.ctor) fwd.push(this.proto('fz_new_' + s.name, s.ctor.params, s.name + ' *'));
+      for (const m of s.methods) fwd.push(this.proto('fz_' + s.name + '_' + m.name, m.params, m.ret, s.name));
+    }
+    for (const f of this.fns.values()){
+      const tps = f.params.filter(p => this.traits.has(p.ty));
+      if (!tps.length) fwd.push(this.proto('fz_' + f.name, f.params, f.ret));
+      else {
+        const insts = this.interp.instances.get(f.name);
+        if (!insts || !insts.size) fwd.push('/* fz_' + f.name + ' is generic over a trait - never called, so no instance was emitted */');
+        else for (const c of insts) fwd.push(this.proto('fz_' + f.name + '__' + c, this.concreteParams(f, c), f.ret));
+      }
+    }
+    out.push(...fwd);
+    out.push('');
+
+    for (const s of this.skels.values()){
+      if (s.ctor) bodies.push(this.fnBody('fz_new_' + s.name, s.ctor.params, s.name + ' *', s.ctor.body, null, s.name));
+      for (const m of s.methods) bodies.push(this.fnBody('fz_' + s.name + '_' + m.name, m.params, m.ret, m.body, s.name));
+    }
+    for (const f of this.fns.values()){
+      const tps = f.params.filter(p => this.traits.has(p.ty));
+      if (!tps.length){ bodies.push(this.fnBody('fz_' + f.name, f.params, f.ret, f.body, null)); continue; }
+      const insts = this.interp.instances.get(f.name);
+      if (!insts) continue;
+      for (const c of insts)
+        bodies.push(this.fnBody('fz_' + f.name + '__' + c, this.concreteParams(f, c), f.ret, f.body, null));
+    }
+
+    out.push(...bodies.filter(Boolean));
+
+    // main
+    const mainStmts = this.items.filter(i => i.t === 'stmt').map(i => i.node);
+    this.buf = []; this.ind = 0; this.scopes = [new Map()]; this.deferStack = [];
+    out.push('int main(void) {');
+    this.ind = 1;
+    const mainDefers = mainStmts.filter(s => s.t === 'defer');
+    this.deferStack.push(mainDefers);
+    for (const st of mainStmts){ if (st.t === 'defer') continue; this.stmt(st); }
+    this.emitDefers(mainDefers);
+    this.ind = 0;
+    out.push(...this.buf);
+    out.push('    return 0;');
+    out.push('}');
+    return out.join('\n') + '\n';
+  }
+
+  concreteParams(f, c){
+    return f.params.map(p => this.traits.has(p.ty) ? {ty:c, name:p.name} : p);
+  }
+
+  proto(name, params, ret, selfTy){
+    const ps = [];
+    if (selfTy) ps.push(selfTy + ' *my');
+    for (const p of params) ps.push(this.ctypeOf(p.ty) + ' ' + this.mangle(p.name));
+    return 'static ' + this.ctypeOf(ret) + ' ' + name + '(' + (ps.length ? ps.join(', ') : 'void') + ');';
+  }
+
+  fnBody(name, params, ret, body, selfTy, ctorName){
+    const save = {buf:this.buf, ind:this.ind, scopes:this.scopes};
+    this.buf = []; this.ind = 1; this.scopes = [new Map()];
+    const ps = [];
+    if (selfTy) ps.push(selfTy + ' *my');
+    for (const p of params){
+      ps.push(this.ctypeOf(p.ty) + ' ' + this.mangle(p.name));
+      this.declareType(p.name, p.ty);
+    }
+    const head = 'static ' + this.ctypeOf(ret) + ' ' + name + '(' + (ps.length ? ps.join(', ') : 'void') + ') {';
+    if (selfTy) this.myType = selfTy;
+    if (ctorName) this.emit(ctorName + ' *my = malloc(sizeof(' + ctorName + '));');
+    const stmts = body.body;
+    const ensures = stmts.filter(s => s.t === 'ensure');
+    this.ensures = ensures;
+    this.retType = ret;
+    this.deferStack = [];
+    const fdefers = stmts.filter(x => x.t === 'defer');
+    this.deferStack.push(fdefers);
+    for (const st of stmts){
+      if (st.t === 'ensure' || st.t === 'defer') continue;
+      this.stmt(st);
+    }
+    this.emitDefers(fdefers);
+    this.deferStack.pop();
+    if (ctorName) this.emit('return my;');
+    else if (ret === 'void') this.emit('return;');
+    const lines = [head, ...this.buf, '}'];
+    this.buf = save.buf; this.ind = save.ind; this.scopes = save.scopes;
+    return lines.join('\n') + '\n';
+  }
+
+  /* ---- expressions ---- */
+  expr(e){
+    switch (e.t){
+      case 'int': return String(e.v);
+      case 'float': return String(e.v);
+      case 'str': return cstr(e.v);
+      case 'bool': return e.v ? '1' : '0';
+      case 'var': return e.name === 'my' ? 'my' : this.mangle(e.name);
+      case 'field': {
+        if (this.typeOf(e.obj).endsWith('[]')) return '/* array length */ 0';
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)){
+          const c = this.choices.get(e.obj.name);
+          const idx = c.variants.findIndex(v => v.name === e.name);
+          return '(Fz' + e.obj.name + '){ .tag = ' + idx + ' }';
+        }
+        return this.expr(e.obj) + '->' + e.name;
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)){
+          const c = this.choices.get(e.obj.name);
+          const idx = c.variants.findIndex(v => v.name === e.name);
+          const v = c.variants[idx];
+          const init = v.fields.map((f, k) => '.' + f.name + ' = ' + this.expr(e.args[k])).join(', ');
+          return '(Fz' + e.obj.name + '){ .tag = ' + idx + (init ? ', .u.v_' + e.name + ' = { ' + init + ' }' : '') + ' }';
+        }
+        const objTy = this.typeOf(e.obj);
+        const sk = this.skels.get(objTy);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        const call = 'fz_' + objTy + '_' + e.name + '(' + [this.expr(e.obj), ...e.args.map(a => this.expr(a))].join(', ') + ')';
+        return call;
+      }
+      case 'new': {
+        const sk = this.skels.get(e.ty);
+        if (!sk || !sk.ctor) return '/* new ' + e.ty + ' with no constructor */ 0';
+        return 'fz_new_' + e.ty + '(' + e.args.map(a => this.expr(a)).join(', ') + ')';
+      }
+      case 'call': {
+        if (e.name === 'to_string'){
+          const t = this.typeOf(e.args[0]);
+          const fn = t === 'float' ? 'fz_f2s' : t === 'bool' ? 'fz_b2s' : t === 'string' ? null : 'fz_i2s';
+          const a = this.expr(e.args[0]);
+          return fn ? fn + '(' + a + ')' : a;
+        }
+        if (e.name === 'range') return '/* range is only legal in forall */ 0';
+        const f = this.fns.get(e.name);
+        let suffix = '';
+        if (f && f.params.some(p => this.traits.has(p.ty))){
+          const t0 = this.typeOf(e.args[0]);
+          suffix = '__' + t0;
+        }
+        return 'fz_' + e.name + suffix + '(' + e.args.map(a => this.expr(a)).join(', ') + ')';
+      }
+      case 'index': return this.expr(e.obj) + '[' + this.expr(e.idx) + ']';
+      case 'un': {
+        if (e.op === '!') return '(!' + this.expr(e.e) + ')';
+        return '(-' + this.expr(e.e) + ')';
+      }
+      case 'bin': {
+        const lt = this.typeOf(e.l), rt = this.typeOf(e.r);
+        if (e.op === '+' && (lt === 'string' || rt === 'string')){
+          const side = (x, t) => t === 'string' ? this.expr(x)
+            : t === 'float' ? 'fz_f2s(' + this.expr(x) + ')'
+            : t === 'bool' ? 'fz_b2s(' + this.expr(x) + ')'
+            : 'fz_i2s(' + this.expr(x) + ')';
+          return 'fz_cat(' + side(e.l, lt) + ', ' + side(e.r, rt) + ')';
+        }
+        if ((e.op === '==' || e.op === '!=') && (lt === 'string' || rt === 'string')){
+          const cmp = 'strcmp(' + this.expr(e.l) + ', ' + this.expr(e.r) + ') == 0';
+          return e.op === '==' ? '(' + cmp + ')' : '(!' + cmp + ')';
+        }
+        return '(' + this.expr(e.l) + ' ' + e.op + ' ' + this.expr(e.r) + ')';
+      }
+      default: return '/* unsupported: ' + e.t + ' */ 0';
+    }
+  }
+
+  typeOf(e){
+    if (!e) return 'int';
+    switch (e.t){
+      case 'int': return 'int';
+      case 'float': return 'float';
+      case 'str': return 'string';
+      case 'bool': return 'bool';
+      case 'var': return e.name === 'my' ? (this.myType || 'int') : this.lookupType(e.name);
+      case 'field': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)) return e.obj.name;
+        const ot = this.typeOf(e.obj);
+        const sk = this.skels.get(ot);
+        const f = sk && sk.fields.find(x => x.name === e.name);
+        return f ? f.ty : 'int';
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)) return e.obj.name;
+        const ot = this.typeOf(e.obj);
+        const sk = this.skels.get(ot);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        return m ? m.ret : 'int';
+      }
+      case 'new': return e.ty;
+      case 'call': {
+        if (e.name === 'to_string') return 'string';
+        const f = this.fns.get(e.name);
+        return f ? f.ret : 'int';
+      }
+      case 'index': return this.typeOf(e.obj).replace(/\[\]$/, '');
+      case 'un': return e.op === '!' ? 'bool' : this.typeOf(e.e);
+      case 'bin': {
+        if (['==','!=','<','>','<=','>=','&&','||'].includes(e.op)) return 'bool';
+        const lt = this.typeOf(e.l), rt = this.typeOf(e.r);
+        if (e.op === '+' && (lt === 'string' || rt === 'string')) return 'string';
+        return (lt === 'float' || rt === 'float') ? 'float' : 'int';
+      }
+      default: return 'int';
+    }
+  }
+
+  /* ---- statements ---- */
+  stmt(n){
+    if (!n) return;
+    switch (n.t){
+      case 'exists': {
+        const ty = n.ty;
+        if (ty.endsWith('[]')){
+          this.emit('/* arrays are handled by the real emitter - this page skips them */');
+          this.declareType(n.name, ty);
+          return;
+        }
+        const init = n.init ? this.expr(n.init) : (ty === 'string' ? '""' : '0');
+        this.emit(this.ctypeOf(ty) + ' ' + this.mangle(n.name) + ' = ' + init + ';');
+        this.declareType(n.name, ty);
+        return;
+      }
+      case 'assign':
+        this.emit(this.expr(n.target) + ' = ' + this.expr(n.value) + ';');
+        return;
+      case 'compound':
+        this.emit(this.expr(n.target) + ' ' + n.op + ' ' + this.expr(n.value) + ';');
+        return;
+      case 'if': {
+        this.emit('if (' + this.expr(n.cond) + ') {');
+        this.ind++;
+        this.blockBody(n.then);
+        this.ind--;
+        if (n.other){
+          this.emit('} else {');
+          this.ind++;
+          if (n.other.t === 'block') this.blockBody(n.other);
+          else this.stmt(n.other);
+          this.ind--;
+        }
+        this.emit('}');
+        return;
+      }
+      case 'while':
+        this.emit('while (' + this.expr(n.cond) + ') {');
+        this.ind++; this.blockBody(n.body); this.ind--;
+        this.emit('}');
+        return;
+      case 'forall': {
+        const it = n.iter;
+        if (it.t === 'call' && it.name === 'range'){
+          this.emit('for (long ' + this.mangle(n.name) + ' = ' + this.expr(it.args[0]) +
+                    '; ' + this.mangle(n.name) + ' < ' + this.expr(it.args[1]) +
+                    '; ' + this.mangle(n.name) + '++) {');
+          this.ind++;
+          this.scopes.push(new Map([[n.name, 'int']]));
+          this.blockBody(n.body);
+          this.scopes.pop();
+          this.ind--;
+          this.emit('}');
+          return;
+        }
+        this.emit('/* forall over a collection needs the real compiler */');
+        return;
+      }
+      case 'return': {
+        const val = n.e ? this.expr(n.e) : null;
+        if (!this.release && this.ensures && this.ensures.length){
+          this.emit('{');
+          this.ind++;
+          if (val){
+            this.emit(this.ctypeOf(this.retType || 'int') + ' v_result = ' + val + ';');
+            this.scopes[this.scopes.length - 1].set('result', this.retType || 'int');
+          }
+          for (const e of this.ensures)
+            this.emit('if (!(' + this.expr(e.cond) + ')) fz_panic(' + cstr('ensure failed: ' + e.src) + ', "' + this.fname + '", ' + e.line + ');');
+          if (val) this.emit('return v_result;');
+          this.ind--;
+          this.emit('}');
+          if (val) return;
+        }
+        this.unwindDefers();
+        this.emit(val ? 'return ' + val + ';' : 'return;');
+        return;
+      }
+      case 'break': this.unwindDefers(); this.emit('break;'); return;
+      case 'continue': this.unwindDefers(); this.emit('continue;'); return;
+      case 'defer':
+        this.emit('/* defer: the block runs at scope exit - see the real emitter */');
+        return;
+      case 'require':
+        if (this.release) return;
+        this.emit('if (!(' + this.expr(n.cond) + ')) fz_panic(' + cstr('require failed: ' + n.src) + ', "' + this.fname + '", ' + n.line + ');');
+        return;
+      case 'ensure': return;
+      case 'match': {
+        const t = this.typeOf(n.subj);
+        const sv = '__m' + (this.matchN = (this.matchN || 0) + 1);
+        this.emit('Fz' + t + ' ' + sv + ' = ' + this.expr(n.subj) + ';');
+        this.emit('switch (' + sv + '.tag) {');
+        this.ind++;
+        const ch = this.choices.get(t);
+        for (const arm of n.arms){
+          const idx = ch.variants.findIndex(v => v.name === arm.variant);
+          const v = ch.variants[idx];
+          this.emit('case ' + idx + ': {');
+          this.ind++;
+          this.scopes.push(new Map());
+          v.fields.forEach((f, k) => {
+            this.emit(this.ctypeOf(f.ty) + ' ' + this.mangle(arm.binds[k]) + ' = ' + sv + '.u.v_' + v.name + '.' + f.name + ';');
+            this.declareType(arm.binds[k], f.ty);
+          });
+          this.blockBody(arm.body);
+          this.scopes.pop();
+          this.emit('} break;');
+          this.ind--;
+        }
+        this.ind--;
+        this.emit('}');
+        return;
+      }
+      case 'print': {
+        const t = this.typeOf(n.e);
+        const fn = t === 'float' ? 'fz_pf' : t === 'bool' ? 'fz_pb' : t === 'string' ? 'fz_ps' : 'fz_pi';
+        this.emit(fn + '(' + this.expr(n.e) + ');');
+        return;
+      }
+      case 'free': this.emit('free(' + this.expr(n.e) + ');'); return;
+      case 'expr': this.emit(this.expr(n.e) + ';'); return;
+      case 'block': this.blockBody(n); return;
+      default: this.emit('/* unsupported statement: ' + n.t + ' */');
+    }
+  }
+
+  emitDefers(list){
+    for (const d of list.slice().reverse()){
+      this.emit('/* defer */');
+      for (const st of d.body.body) this.stmt(st);
+    }
+  }
+
+  unwindDefers(){
+    const st = this.deferStack || [];
+    for (let k = st.length - 1; k >= 0; k--) this.emitDefers(st[k]);
+  }
+
+  blockBody(block){
+    this.scopes.push(new Map());
+    this.deferStack = this.deferStack || [];
+    const defers = block.body.filter(s => s.t === 'defer');
+    this.deferStack.push(defers);
+    for (const st of block.body){
+      if (st.t === 'ensure' || st.t === 'defer') continue;
+      this.stmt(st);
+    }
+    this.emitDefers(defers);
+    this.deferStack.pop();
+    this.scopes.pop();
+  }
+}
+
+/* ============================================================ audit */
+function audit(items, interp){
+  const notes = [];
+  const skels = new Map(), choices = new Map();
+  for (const it of items){
+    if (it.t === 'skeleton') skels.set(it.name, it);
+    if (it.t === 'choice') choices.set(it.name, it);
+  }
+  const OWNED = new Set(['split','join','replace','pad_left','pad_right','read_line']);
+
+  function walkBlock(block, scope, seen){
+    const dead = [];
+    let ended = false;
+    for (const st of block.body){
+      if (ended){ notes.push({line:st.line, col:st.col, msg:'this statement can never run - the block already ended'}); continue; }
+      walkStmt(st, scope, seen);
+      if (st.t === 'return' || st.t === 'break' || st.t === 'continue') ended = true;
+    }
+    return dead;
+  }
+
+  function use(scope, seen, name){
+    for (let k = scope.length - 1; k >= 0; k--){
+      if (scope[k].has(name)){ seen.add(name + '@' + k); return; }
+    }
+  }
+
+  function walkStmt(n, scope, seen){
+    if (!n) return;
+    switch (n.t){
+      case 'exists': {
+        if (n.init) walkExpr(n.init, scope, seen);
+        scope[scope.length - 1].set(n.name, n.line);
+        return;
+      }
+      case 'assign': walkExpr(n.value, scope, seen); if (n.target.t === 'var') use(scope, seen, n.target.name); else walkExpr(n.target, scope, seen); return;
+      case 'compound': walkExpr(n.value, scope, seen); walkExpr(n.target, scope, seen); return;
+      case 'if':
+        walkExpr(n.cond, scope, seen);
+        walkBlock(n.then, scope.concat([new Map()]), seen);
+        if (n.other) walkStmt(n.other, scope.concat([new Map()]), seen);
+        return;
+      case 'while': walkExpr(n.cond, scope, seen); walkBlock(n.body, scope.concat([new Map()]), seen); return;
+      case 'forall': {
+        walkExpr(n.iter, scope, seen);
+        const inner = scope.concat([new Map()]);
+        inner[inner.length - 1].set(n.name, n.line);
+        walkBlock(n.body, inner, seen);
+        return;
+      }
+      case 'match': {
+        walkExpr(n.subj, scope, seen);
+        for (const arm of n.arms){
+          const inner = scope.concat([new Map()]);
+          for (const b of arm.binds) inner[inner.length - 1].set(b, arm.line);
+          walkBlock(arm.body, inner, seen);
+        }
+        return;
+      }
+      case 'defer': walkBlock(n.body, scope.concat([new Map()]), seen); return;
+      case 'return': if (n.e) walkExpr(n.e, scope, seen); return;
+      case 'print': walkExpr(n.e, scope, seen); return;
+      case 'free': walkExpr(n.e, scope, seen); return;
+      case 'require': case 'ensure': walkExpr(n.cond, scope, seen); return;
+      case 'expr': {
+        if (n.e.t === 'call' && OWNED.has(n.e.name))
+          notes.push({line:n.e.line, col:n.e.col, msg:"the result of '" + n.e.name + "' is thrown away - it is owned, so free it"});
+        walkExpr(n.e, scope, seen);
+        return;
+      }
+      case 'block': walkBlock(n, scope.concat([new Map()]), seen); return;
+    }
+  }
+
+  function walkExpr(e, scope, seen){
+    if (!e) return;
+    switch (e.t){
+      case 'var': if (e.name !== 'my') use(scope, seen, e.name); return;
+      case 'bin': walkExpr(e.l, scope, seen); walkExpr(e.r, scope, seen); return;
+      case 'un': walkExpr(e.e, scope, seen); return;
+      case 'call': e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'method': walkExpr(e.obj, scope, seen); e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'field': walkExpr(e.obj, scope, seen); return;
+      case 'new': e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'index': walkExpr(e.obj, scope, seen); walkExpr(e.idx, scope, seen); return;
+    }
+  }
+
+  function checkBlock(block){
+    const scope = [new Map()];
+    const seen = new Set();
+    walkBlock(block, scope, seen);
+    for (let k = 0; k < scope.length; k++){
+      for (const [name, line] of scope[k].entries()){
+        if (!seen.has(name + '@' + k))
+          notes.push({line, col:0, msg:"'" + name + "' is declared but never used"});
+      }
+    }
+  }
+
+  for (const it of items){
+    if (it.t === 'fn') checkBlock(it.body);
+    if (it.t === 'skeleton') for (const m of it.methods) checkBlock(m.body);
+  }
+  const top = items.filter(i => i.t === 'stmt').map(i => i.node);
+  if (top.length) checkBlock({body:top});
+
+  notes.sort((a, b) => (a.line || 0) - (b.line || 0));
+  return notes;
+}
+
+/* ============================================================ page */
+const EXAMPLES = [
+  {name:'tour.fz', code:`// flowerzzz 2.0 - traits, choices, contracts, defer.
+// Cmd/Ctrl+Enter runs.
 
 trait Sized {
     size() : int;
@@ -265,74 +1961,442 @@ stock = net(stock, Event.Shipped(3));
 print(stock);
 
 free(c);
-`;
+`},
+  {name:'dog.fz', code:`skeleton Dog {
+    hermetic int age;
+    whory string name;
 
-ed.value = START;
-sync();
-
-async function loadExamples(){
-  const sel = document.getElementById('examples');
-  try {
-    const r = await fetch('/api/examples');
-    const list = await r.json();
-    sel.innerHTML = '<option value="">— examples —</option>';
-    for (const ex of list) {
-      const o = document.createElement('option');
-      o.value = ex.name; o.textContent = ex.name; o.dataset.code = ex.code;
-      sel.appendChild(o);
+    Dog(string n) {
+        my.name = n;
+        my.age = 0;
     }
-    sel.addEventListener('change', () => {
-      const o = sel.selectedOptions[0];
-      if (o && o.dataset.code) { ed.value = o.dataset.code; sync(); }
-    });
-  } catch (e) { sel.innerHTML = '<option>examples unavailable</option>'; }
-}
-loadExamples();
 
+    birthday() : void {
+        my.age = my.age + 1;
+    }
+
+    describe() : string {
+        return my.name + " is " + to_string(my.age);
+    }
+}
+
+exists Dog d = new Dog("Rex");
+print(d.name);
+d.birthday();
+d.birthday();
+print(d.describe());
+free(d);
+`},
+  {name:'loops.fz', code:`// fizzbuzz, the traditional hello world
+forall i in range(1, 21) {
+    if (i % 15 == 0) { print("fizzbuzz"); }
+    else if (i % 3 == 0) { print("fizz"); }
+    else if (i % 5 == 0) { print("buzz"); }
+    else { print(i); }
+}
+`},
+  {name:'contracts.fz', code:`// contracts catch things at the edge of a procedure
+
+safe_div(int a, int b) : int {
+    require b != 0;
+    ensure result >= 0;
+    return a / b;
+}
+
+grade(int score) : string {
+    require score >= 0;
+    require score <= 100;
+    if (score >= 90) { return "A"; }
+    if (score >= 80) { return "B"; }
+    return "C";
+}
+
+print(safe_div(10, 2));
+print(grade(91));
+print(grade(85));
+// uncomment to watch a contract fire:
+// print(safe_div(1, 0));
+`},
+  {name:'shapes.fz', code:`// a tagged union with no heap and no free()
+
+choice Shape {
+    Circle(float r);
+    Rect(float w, float h);
+    Point;
+}
+
+area(Shape s) : float {
+    match (s) {
+        Circle(r) => { return 3.14159 * r * r; }
+        Rect(w, h) => { return w * h; }
+        Point => { return 0.0; }
+    }
+    return 0.0;
+}
+
+label(Shape s) : string {
+    match (s) {
+        Circle(r) => { return "circle r=" + to_string(r); }
+        Rect(w, h) => { return "rect " + to_string(w) + "x" + to_string(h); }
+        Point => { return "point"; }
+    }
+    return "?";
+}
+
+exists Shape a = Shape.Circle(2.0);
+exists Shape b = Shape.Rect(3.0, 4.0);
+exists Shape c = Shape.Point;
+
+print(label(a) + " area " + to_string(area(a)));
+print(label(b) + " area " + to_string(area(b)));
+print(label(c) + " area " + to_string(area(c)));
+`},
+  {name:'defer.fz', code:`// defer runs on the way out of the block - including on return
+
+inner() : void {
+    exists string a = "A";
+    defer { print(a); }
+    exists string b = "B";
+    defer { print(b); }
+    print("body");
+}
+
+early(int x) : void {
+    defer { print("cleanup"); }
+    if (x > 0) {
+        print("returning");
+        return;
+    }
+    print("fell through");
+}
+
+inner();
+early(1);
+early(0);
+`}
+];
+
+const ed = document.getElementById('ed');
+const hl = document.getElementById('hl');
+const gutter = document.getElementById('gutter');
 const outEl = document.getElementById('out');
 const cEl = document.getElementById('c');
 const aEl = document.getElementById('audit');
 
-function setStatus(state, exit, ms){
-  document.getElementById('st-state').textContent = state;
-  const ex = document.getElementById('st-exit');
-  ex.textContent = exit == null ? '' : 'exit ' + exit;
-  ex.className = exit ? 'bad' : '';
-  document.getElementById('st-time').textContent = ms == null ? '' : ms + ' ms';
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+const KW_SET = new Set(['skeleton','exists','forall','in','my','whory','hermetic','if','else',
+  'while','return','new','free','true','false','break','continue','defer','require','ensure',
+  'use','trait','choice','match']);
+const TYPE_SET = new Set(['int','bool','string','float','void']);
+const BUILTIN = new Set(['print','range','to_string','read_line']);
+
+function highlight(src){
+  let out = '', i = 0; const n = src.length;
+  while (i < n){
+    const c = src[i];
+    if (c === '/' && src[i+1] === '/'){ let j = src.indexOf('\n', i); if (j < 0) j = n;
+      out += '<span class="cm">' + esc(src.slice(i, j)) + '</span>'; i = j; continue; }
+    if (c === '/' && src[i+1] === '*'){ let j = src.indexOf('*/', i + 2); j = j < 0 ? n : j + 2;
+      out += '<span class="cm">' + esc(src.slice(i, j)) + '</span>'; i = j; continue; }
+    if (c === '"'){
+      let j = i + 1;
+      while (j < n && src[j] !== '"'){ if (src[j] === '\\') j++; j++; }
+      j = Math.min(j + 1, n);
+      out += '<span class="st">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+    }
+    if (/[0-9]/.test(c) && !/[A-Za-z_]/.test(src[i-1] || '')){
+      let j = i; while (j < n && /[0-9.]/.test(src[j])) j++;
+      out += '<span class="nu">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(c)){
+      let j = i; while (j < n && /[A-Za-z0-9_]/.test(src[j])) j++;
+      const w = src.slice(i, j);
+      let cls = null;
+      if (KW_SET.has(w)) cls = 'k';
+      else if (TYPE_SET.has(w)) cls = 'ty';
+      else if (BUILTIN.has(w)) cls = 'pr';
+      else if (/^[A-Z]/.test(w)) cls = 'ty';
+      else if (src[j] === '(') cls = 'fn';
+      out += cls ? '<span class="' + cls + '">' + esc(w) + '</span>' : esc(w);
+      i = j; continue;
+    }
+    out += esc(c); i++;
+  }
+  return out;
 }
 
-async function run(){
+function sync(){
+  hl.innerHTML = highlight(ed.value) + '\n';
+  hl.scrollTop = ed.scrollTop; hl.scrollLeft = ed.scrollLeft;
+  const count = ed.value.split('\n').length;
+  let g = '';
+  for (let i = 1; i <= count; i++) g += i + '\n';
+  gutter.textContent = g;
+  gutter.scrollTop = ed.scrollTop;
+  document.getElementById('lines').textContent = count + ' lines';
+}
+
+ed.addEventListener('input', sync);
+ed.addEventListener('scroll', () => {
+  hl.scrollTop = ed.scrollTop; hl.scrollLeft = ed.scrollLeft; gutter.scrollTop = ed.scrollTop;
+});
+ed.addEventListener('keydown', e => {
+  if (e.key === 'Tab'){
+    e.preventDefault();
+    const s = ed.selectionStart, t = ed.selectionEnd;
+    ed.value = ed.value.slice(0, s) + '    ' + ed.value.slice(t);
+    ed.selectionStart = ed.selectionEnd = s + 4;
+    sync();
+  }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); run(); }
+});
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  for (const id of ['out','c','audit']) document.getElementById(id).classList.toggle('hidden', id !== t.dataset.p);
+}));
+
+const sel = document.getElementById('examples');
+sel.innerHTML = '';
+for (const ex of EXAMPLES){
+  const o = document.createElement('option');
+  o.value = ex.name; o.textContent = ex.name;
+  sel.appendChild(o);
+}
+sel.addEventListener('change', () => {
+  const ex = EXAMPLES.find(x => x.name === sel.value);
+  if (ex){ ed.value = ex.code; sync(); run(); }
+});
+
+sel.value = EXAMPLES[0].name;
+ed.value = EXAMPLES[0].code;
+sync();
+
+function frame(err, src){
+  const code = errCode(err.msg);
+  const lines = src.split('\n');
+  const out = ['error[' + code + ']: ' + err.msg,
+               '  --> ' + err.fname + ':' + (err.line || 1) + ':' + (err.col || 1)];
+  if (err.line && lines[err.line - 1] !== undefined){
+    const num = String(err.line);
+    const pad = ' '.repeat(num.length);
+    out.push(' ' + pad + ' |');
+    out.push(' ' + num + ' | ' + lines[err.line - 1].replace(/\t/g, '    '));
+    if (err.col) out.push(' ' + pad + ' | ' + ' '.repeat(err.col - 1) + '^');
+  }
+  return out.join('\n');
+}
+
+function errCode(msg){
+  if (/cannot be used as/.test(msg)) return 'FZ0004';
+  if (/match on|does not handle/.test(msg)) return 'FZ0005';
+  if (/require failed|ensure failed/.test(msg)) return 'FZ0007';
+  if (/expected|unexpected|unterminated|only allowed at the top level/.test(msg)) return 'FZ0001';
+  if (/there exists no|there is no|defined twice/.test(msg)) return 'FZ0002';
+  if (/leak/.test(msg)) return 'FZ0006';
+  return 'FZ0003';
+}
+
+function setStatus(state, exit, ms, bad){
+  const st = document.getElementById('st-state');
+  st.textContent = state;
+  st.className = bad ? 'bad' : '';
+  const ex = document.getElementById('st-exit');
+  ex.textContent = exit === null || exit === undefined ? '' : 'exit ' + exit;
+  ex.className = exit ? 'bad' : '';
+  document.getElementById('st-time').textContent = ms === null || ms === undefined ? '' : ms + ' ms';
+}
+
+function run(){
   const btn = document.getElementById('run');
   btn.disabled = true; btn.textContent = 'running…';
-  setStatus('compiling…', null, null);
+  const t0 = performance.now();
+  const src = ed.value;
+  const opts = {
+    release: document.getElementById('release').checked,
+    stdin: document.getElementById('stdin').value
+  };
+  outEl.className = 'out';
   try {
-    const r = await fetch('/api/run', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        code: ed.value,
-        stdin: document.getElementById('stdin').value,
-        audit: document.getElementById('audit').checked,
-        release: document.getElementById('release').checked
-      })
-    });
-    const res = await r.json();
-    outEl.textContent = (res.out || '') + (res.err ? (res.out ? '\n' : '') + res.err : '');
-    outEl.className = 'out' + (res.ok ? '' : ' err');
-    cEl.textContent = res.c || '(no C generated)';
-    aEl.textContent = res.notes || (document.getElementById('audit').checked
-      ? 'the audit pass found nothing to report' : 'tick "audit" to run the audit pass');
-    setStatus(res.ok ? 'ok' : 'failed at ' + (res.phase || 'run'),
-              res.rc == null ? (res.ok ? 0 : 1) : res.rc, res.ms);
-  } catch (e) {
-    outEl.textContent = 'could not reach the playground server: ' + e.message;
-    outEl.className = 'out err';
-    setStatus('offline', null, null);
+    const items = parse(lex(src), 'main.fz');
+    const interp = new Interp(items, opts);
+    const text = interp.run();
+    outEl.textContent = text || '(no output)';
+
+    const wantAudit = document.getElementById('audit').checked;
+    const notes = wantAudit ? audit(items, interp) : [];
+    aEl.textContent = !wantAudit
+      ? 'tick “audit” to run the audit pass'
+      : notes.length
+      ? notes.map(n => 'warning: ' + n.msg + '\n  --> main.fz:' + (n.line || 1) + ':' + (n.col || 1)).join('\n')
+      : 'the audit pass found nothing to report';
+
+    const csrc = new CEmitter(items, interp).generate();
+    cEl.textContent = csrc;
+
+    const ms = Math.round(performance.now() - t0);
+    setStatus('ok', 0, ms, false);
+  } catch (e){
+    if (e instanceof FzError){
+      outEl.textContent = frame(e, src);
+      outEl.className = 'out err';
+      cEl.textContent = '// nothing generated - the program did not compile';
+      aEl.textContent = 'the audit pass does not run on a program that does not compile';
+      setStatus('failed at ' + (/failed:/.test(e.msg) ? 'run' : 'compile'), 1,
+                Math.round(performance.now() - t0), true);
+    } else {
+      outEl.textContent = 'internal error in the playground: ' + (e && e.message ? e.message : String(e));
+      outEl.className = 'out err';
+      setStatus('internal error', 1, Math.round(performance.now() - t0), true);
+    }
   } finally {
-    btn.disabled = false; btn.textContent = 'Run ⌘⏎';
+    btn.disabled = false; btn.textContent = 'Run';
   }
 }
+
+
+/* ============================ docs & tutorials */
+const docsEl = document.getElementById('docs');
+const docsBody = document.getElementById('docsBody');
+function openDocs(){ docsEl.classList.remove('hidden'); }
+function closeDocs(){ docsEl.classList.add('hidden'); }
+document.getElementById('docsBtn').addEventListener('click', openDocs);
+document.getElementById('docsClose').addEventListener('click', closeDocs);
+docsEl.addEventListener('click', e => { if (e.target === docsEl) closeDocs(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeDocs();
+  if ((e.key === 'd' || e.key === 'D') && !/input|textarea|select/i.test((e.target.tagName||''))){
+    e.preventDefault(); docsEl.classList.contains('hidden') ? openDocs() : closeDocs();
+  }
+});
+document.querySelectorAll('.docs-nav a').forEach(a => a.addEventListener('click', () => {
+  document.querySelectorAll('.docs-nav a').forEach(x => x.classList.toggle('on', x === a));
+  document.querySelectorAll('.docs-sec').forEach(sec =>
+    sec.classList.toggle('on', sec.id === 'sec-' + a.dataset.s));
+  docsBody.scrollTop = 0;
+}));
+
+const TUTORIALS = [
+  {title:'Hello, variables', desc:'Declare values, do arithmetic, print them.',
+   code:`print("hello, flowerzzz");
+
+exists int apples = 3;
+exists int pears = 5;
+exists int total = apples + pears;
+print("total fruit: " + to_string(total));`},
+
+  {title:'Loops and fizzbuzz', desc:'Walk a range, branch with if / else if / else.',
+   code:`// fizzbuzz, the traditional hello world
+forall i in range(1, 16) {
+    if (i % 15 == 0) { print("fizzbuzz"); }
+    else if (i % 3 == 0) { print("fizz"); }
+    else if (i % 5 == 0) { print("buzz"); }
+    else { print(i); }
+}`},
+
+  {title:'Arrays', desc:'Build an array, index it, read its length, sum it with forall.',
+   code:`exists int[] nums = [4, 8, 15, 16, 23, 42];
+
+print("count: " + to_string(nums.len));
+print("first: " + to_string(nums[0]));
+print("last:  " + to_string(nums[nums.len - 1]));
+
+exists int sum = 0;
+forall n in nums {
+    sum = sum + n;
+}
+print("sum: " + to_string(sum));`},
+
+  {title:'A skeleton', desc:'A struct with fields, a constructor, and methods.',
+   code:`skeleton Dog {
+    hermetic int age;
+    whory string name;
+
+    Dog(string n) {
+        my.name = n;
+        my.age = 0;
+    }
+
+    birthday() : void {
+        my.age = my.age + 1;
+    }
+
+    describe() : string {
+        return my.name + " is " + to_string(my.age);
+    }
+}
+
+exists Dog d = new Dog("Rex");
+print(d.name);
+d.birthday();
+d.birthday();
+print(d.describe());
+free(d);`},
+
+  {title:'Contracts', desc:'Guard a procedure with require / ensure, then watch one fire.',
+   code:`safe_div(int a, int b) : int {
+    require b != 0;
+    ensure result >= 0;
+    return a / b;
+}
+
+grade(int score) : string {
+    require score >= 0;
+    require score <= 100;
+    if (score >= 90) { return "A"; }
+    if (score >= 80) { return "B"; }
+    return "C";
+}
+
+print(safe_div(10, 2));
+print(grade(91));
+print(grade(85));
+// uncomment to watch a contract fire:
+// print(safe_div(1, 0));`},
+
+  {title:'Choices and match', desc:'A tagged union with no heap and no free(), destructured by match.',
+   code:`choice Shape {
+    Circle(float r);
+    Rect(float w, float h);
+    Point;
+}
+
+area(Shape s) : float {
+    match (s) {
+        Circle(r) => { return 3.14159 * r * r; }
+        Rect(w, h) => { return w * h; }
+        Point => { return 0.0; }
+    }
+    return 0.0;
+}
+
+exists Shape a = Shape.Circle(2.0);
+exists Shape b = Shape.Rect(3.0, 4.0);
+exists Shape c = Shape.Point;
+print(to_string(area(a)));
+print(to_string(area(b)));
+print(to_string(area(c)));`}
+];
+
+const tutList = document.getElementById('tutList');
+if (tutList){
+  TUTORIALS.forEach(t => {
+    const d = document.createElement('div');
+    d.className = 'tut';
+    const b = document.createElement('b'); b.textContent = t.title;
+    const sp = document.createElement('span'); sp.textContent = t.desc;
+    const em = document.createElement('em'); em.textContent = 'click to load into the editor \u2192';
+    d.appendChild(b); d.appendChild(sp); d.appendChild(em);
+    d.addEventListener('click', () => {
+      ed.value = t.code; sync(); closeDocs(); run();
+    });
+    tutList.appendChild(d);
+  });
+}
+
 document.getElementById('run').addEventListener('click', run);
+run();
 </script>
 </body>
 </html>

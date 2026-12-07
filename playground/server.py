@@ -103,9 +103,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/examples'):
             return self._send(200, json.dumps(load_examples()))
-        page = os.path.join(HERE, 'index.html')
+        page = os.path.join(HERE, 'index-server.html')
         if not os.path.exists(page):
-            return self._send(500, 'index.html missing', 'text/plain')
+            return self._send(500, "index-server.html missing", "text/plain")
         with open(page, 'rb') as f:
             self._send(200, f.read(), 'text/html; charset=utf-8')
 
