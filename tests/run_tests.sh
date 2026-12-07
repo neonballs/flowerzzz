@@ -1,0 +1,41 @@
+#!/bin/bash
+cd "$(dirname "$0")/.."
+pass=0; fail=0
+check() {
+  local name="$1" expect="$2" got
+  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  if [ "$got" = "$expect" ]; then
+    echo "  PASS  $name"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
+checkerr() {
+  local name="$1" needle="$2" out rc
+  out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
+  if [ $rc -ne 0 ] && echo "$out" | grep -q "$needle"; then
+    echo "  PASS  $name (rejected: $needle)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name  (rc=$rc)"; echo "$out" | head -3; fail=$((fail+1))
+  fi
+}
+
+check t_hello   $'hello\n7\nn=5'
+check t_loops   $'0\n1\n2\n3\n4\n3'
+check t_arrays  $'3\n10\n30\n30\n2'
+check t_dog     $'Mog has 8\nMog'
+check t_strings $'abcd\nabcd1\n1abcd\ntrue\nfalse'
+
+check t_stress  $'120\nGT -> 300\n150\ni=1\ni=3\nann?\nbo?\ncy?'
+
+checkerr e_hermetic "hermetic"
+checkerr e_type     "exists as int"
+checkerr e_undef    "there exists no 'nope'"
+checkerr e_index    "out of bounds"
+
+echo
+echo "  $pass passed, $fail failed"
+[ $fail -eq 0 ]

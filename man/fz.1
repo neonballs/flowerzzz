@@ -1,0 +1,381 @@
+.\" fz(1) - flowerzzz compiler
+.TH FZ 1 "December 2026" "flowerzzz 1.0.0" "User Commands"
+.SH NAME
+fz \- compile flowerzzz programs to plain C
+.SH SYNOPSIS
+.B fz
+.I FILE
+.RB [ \-o
+.IR PATH ]
+.RB [ \-\-emit-c | \-\-check | \-\-run ]
+.RB [ \-\-tokens | \-\-ast ]
+.br
+.B fz
+.BR \-h | \-v
+.SH DESCRIPTION
+.B fz
+compiles a
+.I flowerzzz
+source file into a single, readable C file, then hands that C file to
+.BR gcc (1).
+There is no runtime library to link, no build system to configure, and no
+generated code you cannot read. The output C is deliberately unoptimised in
+form and obvious in structure: what you wrote is what appears, one statement per
+line, with every allocation visible.
+.PP
+The language is statically typed and small on purpose. It has one object model
+(skeletons), one collection type (growable arrays), three scalar types, and
+manual memory with a leak checker that tells the truth at exit.
+.PP
+Compilation happens in four passes: lex, parse, check, emit. The checker and the
+emitter are fused: types are resolved while C is being written. That is why a
+type error and a code-generation error look the same to you, and why the
+compiler is about a thousand lines rather than ten thousand.
+.SH OPTIONS
+.TP
+.BI \-o " PATH, \-\-output " PATH
+Write the generated C to
+.IR PATH .
+Default is the input filename with its extension replaced by
+.BR .c .
+The binary is written next to the C file with no extension.
+.TP
+.B \-\-emit-c
+Stop after writing the C file. Print its path to stdout. Do not invoke
+.BR gcc .
+Use this to read the generated code, to inspect it with
+.BR valgrind (1),
+or to ship it to a machine that has no
+.BR fz .
+.TP
+.B \-\-check
+Run the full front end and the code generator, write the C file, then stop
+without invoking
+.BR gcc .
+Prints
+.IB FILE ": ok"
+on success. Useful in editor hooks and pre-commit checks, since it is roughly
+fifty times faster than a full build.
+.TP
+.B \-\-run
+Build, then execute the program immediately, passing through its exit status.
+This is the mode you want while writing.
+.TP
+.B \-\-tokens
+Print the token stream and stop before parsing. Each line is a kind
+.RB ( KW ", " ID ", " INT ", " STR ", " P ", " EOF ),
+its value, and its source line. This is the first thing to look at when a syntax
+error makes no sense: usually the lexer is fine and your idea of where a token
+ends is not.
+.TP
+.B \-\-ast
+Print the parse tree as an indented tree and stop before type checking. Every
+node shows its resolved shape. This is the second thing to look at, because a
+parse tree that does not match what you meant tells you exactly which precedence
+rule surprised you.
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.TP
+.BR \-v ", " \-\-version
+Print the version and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A compile error, a
+.BR gcc
+failure, or a bad invocation.
+.TP
+.B 70
+A runtime abort inside the compiled program: an out-of-bounds index, a division
+by zero, a null string, or exhausted memory. Chosen to match
+.BR sysexits.h 's
+.B EX_SOFTWARE
+so shell scripts can distinguish "your program broke" from "your program
+returned 1".
+.PP
+When
+.B \-\-run
+is used, the program's own exit status is passed through unchanged and may be
+any value.
+.SH THE LANGUAGE
+.SS Declarations
+A variable is introduced with
+.BR exists ,
+and the type comes first:
+.PP
+.RS 4
+.EX
+exists int count = 0;
+exists string name = "Rex";
+exists Dog d = new Dog("Rex");
+.EE
+.RE
+.PP
+There is no declaration without a value except for
+.B int
+and
+.BR bool ,
+which default to zero and false. A
+.B string
+or an array or a skeleton must be given a value when it exists, because there is
+no such thing as an empty one and the compiler refuses to invent one.
+.SS Skeletons
+.B skeleton
+is the object construct. Fields are
+.B hermetic
+(private) unless marked
+.BR whory .
+.PP
+.RS 4
+.EX
+skeleton Dog {
+    hermetic int age;
+    whory string name;
+
+    Dog(string n) {
+        my.name = n;
+        my.age = 0;
+    }
+
+    birthday() : void {
+        my.age = my.age + 1;
+    }
+
+    describe() : string {
+        return my.name + " is " + my.age;
+    }
+}
+.EE
+.RE
+.PP
+A constructor is a procedure whose name is the skeleton's name and which has no
+return type. It must not declare one; that is the whole distinction. There is
+exactly one constructor per skeleton, and it is optional.
+.PP
+.B my
+is the receiver. It is spelled like a variable and behaves like one; there is no
+.B this
+and no arrow.
+.SS Procedures
+.PP
+.RS 4
+.EX
+add(int a, int b) : int {
+    return a + b;
+}
+.EE
+.RE
+.PP
+A procedure is a name, a parameter list, a colon, a return type, a body. There is
+no keyword. If you omit the return type it defaults to
+.BR bool ,
+and the checker rejects the body if it does not return one, so the default
+cannot silently drift.
+.SS Types
+.BR int ,
+.BR bool ,
+.BR string ,
+.BR void ,
+.IB T []
+for a growable array of
+.IR T ,
+and any skeleton name. Arrays may hold
+.BR int ,
+.B bool
+or
+.BR string ;
+arrays of arrays and arrays of skeletons are not supported.
+.SS Arrays
+.PP
+.RS 4
+.EX
+exists int[] xs = [1, 2, 3];
+xs.push(4);
+print(xs.len);      // 4
+print(xs[0]);       // 1
+print(xs.pop());    // 4
+free(xs);
+.EE
+.RE
+.PP
+Arrays grow by doubling. Every index is bounds-checked at runtime and an
+out-of-range index aborts with the file and line of the indexing expression, not
+of the allocation.
+.SS Strings
+.B +
+joins a string to a string, an int, or a bool, in either order. Joining two
+non-strings is an error, not an implicit conversion:
+.PP
+.RS 4
+.EX
+print("x is " + 5);       // x is 5
+print(5 + " is x");       // 5 is x
+print("ok: " + true);     // ok: true
+print(1 + 2);             // 3, integer addition, not "12"
+.EE
+.RE
+.PP
+.B ==
+and
+.B !=
+on strings compare contents, not pointers. On every other type they compare
+values. There is no
+.B .equals
+and no identity comparison, because pointer equality is never what you meant.
+.SS Control flow
+.PP
+.RS 4
+.EX
+if (x > 0) { ... } else { ... }
+while (x < 10) { x = x + 1; }
+forall item in xs { ... }
+forall i in range(0, 10) { ... }   // 0 .. 9
+break;
+continue;
+.EE
+.RE
+.PP
+.B forall
+iterates an array in order, or a
+.B range
+of two ints. The upper bound of a range is exclusive, matching both Python and
+the mental model of "the number of things". The loop variable is a fresh binding
+per iteration and is copied, so assigning to it does not write back into the
+array.
+.SH MEMORY
+There is no garbage collector and no destructor that runs behind your back.
+Three kinds of value are owned by you: a string produced by
+.BR + ,
+a fresh array, and a fresh
+.BR new .
+Anything a procedure returns is also owned by you.
+.PP
+.B free
+on a skeleton frees the skeleton and everything it owns: its string fields, its array fields,
+and any skeleton fields, recursively. One call, no
+.B destructor
+to write, no
+.B drop
+to implement.
+.PP
+Every allocation is registered at the moment it is made. At exit the runtime
+prints anything still alive:
+.PP
+.RS 4
+.EX
+fz: 4 leaked allocation(s) - you forgot free():
+  string.body at 0x5600b2afd0d0
+  string at 0x5600b2afd090
+  int[].body at 0x5600b2afd050
+  int[] at 0x5600b2afd010
+.EE
+.RE
+.PP
+No report means no leaks. This is the entire memory model: there is no hidden
+ownership, no reference counting, and no question about whether a function took
+your pointer. If the report is empty, you were correct.
+.SH DIAGNOSTICS
+Errors are printed to standard error as
+.IP
+.IB file ":" line ": error: " message
+.PP
+and exit 1. Messages name the rule and, where the rule has an escape hatch, the
+word that opens it:
+.PP
+.RS 4
+.EX
+dog.fz:4: error: field 'age' of skeleton 'Dog' is hermetic - only Dog's own
+procedures may touch it (say whory if you want it open)
+.EE
+.RE
+.PP
+.PP
+.RS 4
+.EX
+dog.fz:2: error: 'x' exists as int, but you gave it string
+.EE
+.RE
+.PP
+.PP
+.RS 4
+.EX
+a.fz:7: error: there exists no 'nope' here
+.EE
+.RE
+.PP
+Runtime aborts print to standard error with a two-line form, because the line of
+the failing expression is usually not the line you would guess:
+.PP
+.RS 4
+.EX
+flowerzzz: index 5 out of bounds for length 1
+  at a.fz:3
+.EE
+.RE
+.SH FILES
+.TP
+.B ~/Downloads/flowerzzz/runtime/fz_runtime.h
+The entire runtime, included verbatim by every generated C file. Strings,
+arrays, the allocation registry, and the abort routines. About two hundred
+lines. Read it; there is nothing else to learn.
+.TP
+.B ~/Downloads/flowerzzz/flowerzzz.py
+The compiler. Lexer, parser, checker and C emitter in one file.
+.TP
+.B ~/Downloads/flowerzzz/examples/
+Four worked programs: hello, loops, dog, strings.
+.TP
+.B ~/Downloads/flowerzzz/tests/run_tests.sh
+The test suite: six behavioural tests and four programs that must be rejected.
+.SH EXAMPLES
+Compile and run:
+.PP
+.RS 4
+.EX
+fz hello.fz --run
+.EE
+.RE
+.PP
+See what the compiler thinks you wrote:
+.PP
+.RS 4
+.EX
+fz hello.fz --ast
+.EE
+.RE
+.PP
+Read the C, then check it with a real tool:
+.PP
+.RS 4
+.EX
+fz dog.fz --emit-c
+less dog.c
+gcc -g -o dog dog.c && valgrind --leak-check=full ./dog
+.EE
+.RE
+.PP
+The last line should report zero leaks and zero errors. That is not a boast; it
+is a test, and it is how the runtime was verified.
+.SH LIMITATIONS
+No inheritance; compose instead. No generics; arrays are of the three scalars
+only. No exceptions; the runtime aborts. No modules; one file in, one file out.
+No
+.B exists(x, type)
+runtime test: types are static, so such a test would always be true, and a
+predicate that cannot be false is not a feature.
+.PP
+Global state is permitted at file scope but has no
+.B free
+path, so prefer
+.B exists
+inside a procedure body for anything you allocate.
+.SH SEE ALSO
+.BR gcc (1),
+.BR valgrind (1),
+.BR cpp (1)
+.SH AUTHORS
+Written for Tamsin, December 2026.

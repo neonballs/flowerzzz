@@ -1,0 +1,7 @@
+exists string a = "ab" + "cd";
+print(a);
+print(a + 1);
+print(1 + a);
+print(a == "abcd");
+print(a != "abcd");
+free(a);

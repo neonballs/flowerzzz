@@ -1,0 +1,32 @@
+skeleton Dog {
+    hermetic int age;
+    whory string name;
+
+    Dog(string n) {
+        my.name = n;
+        my.age = 0;
+    }
+
+    birthday() : void {
+        my.age = my.age + 1;
+    }
+
+    getAge() : int {
+        return my.age;
+    }
+
+    describe() : string {
+        return my.name + " is " + my.age;
+    }
+}
+
+exists Dog d = new Dog("Rex");
+print(d.name);
+print(d.getAge());
+d.birthday();
+d.birthday();
+print(d.getAge());
+exists string line = d.describe();
+print(line);
+free(line);
+free(d);

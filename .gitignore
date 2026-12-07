@@ -1,0 +1,26 @@
+# generated C — the compiler emits these next to every .fz
+*.c
+
+# compiled binaries — extensionless files next to test/example sources
+tests/t_*
+tests/e_*
+!tests/*.fz
+!tests/*.sh
+examples/hello
+examples/dog
+examples/loops
+examples/strings
+
+# python
+__pycache__/
+*.pyc
+
+# release output
+dist/
+*.tar.gz
+
+# editor / os
+.vscode/
+.idea/
+*.swp
+.DS_Store

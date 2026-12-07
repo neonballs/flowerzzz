@@ -1,0 +1,44 @@
+fact(int n) : int {
+    if (n <= 1) { return 1; }
+    return n * fact(n - 1);
+}
+
+skeleton Engine {
+    hermetic int hp;
+    Engine(int h) { my.hp = h; }
+    spin() : int { return my.hp * 2; }
+    secret() : int { return my.hp; }
+}
+
+skeleton Car {
+    whory string model;
+    hermetic Engine eng;
+
+    Car(string m, int hp) {
+        my.model = m;
+        my.eng = new Engine(hp);
+    }
+    describe() : string { return my.model + " -> " + my.eng.spin(); }
+    peek() : int { return my.eng.secret(); }
+}
+
+print(fact(5));
+exists Car c = new Car("GT", 150);
+exists string d = c.describe();
+print(d);
+print(c.peek());
+free(d);
+free(c);
+
+exists int i = 0;
+while (i < 10) {
+    i = i + 1;
+    if (i == 2) { continue; }
+    if (i == 4) { break; }
+    print("i=" + i);
+}
+
+exists string[] names = ["ann", "bo"];
+names.push("cy");
+forall n in names { print(n + "?"); }
+free(names);
