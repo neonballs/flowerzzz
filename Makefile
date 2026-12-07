@@ -11,7 +11,7 @@ PREFIX     ?= $(HOME)/.local
 BINDIR     ?= $(PREFIX)/bin
 MANDIR     ?= $(PREFIX)/share/man/man1
 DATADIR    ?= $(PREFIX)/share/flowerzzz
-VERSION    := 2.1.0
+VERSION    := 2.2.1
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 
@@ -38,11 +38,15 @@ install:
 	install -d $(DESTDIR)$(MANDIR)
 	install -m 0644 man/fz.1              $(DESTDIR)$(MANDIR)/fz.1
 	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR)/fzlib.7
+	install -d $(DESTDIR)$(DATADIR)/lib
+	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
 	@echo "done. 'fz --version' should print $(VERSION)"
+	@echo "libraries installed to $(DATADIR)/lib, found by 'use' automatically"
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fz
 	rm -f $(DESTDIR)$(MANDIR)/fz.1
+	rm -f $(DESTDIR)$(MANDIR)/fzlib.7
 	rm -rf $(DESTDIR)$(DATADIR)
 	-rmdir -p $(DESTDIR)$(BINDIR) 2>/dev/null || true
 	@echo "removed from $(PREFIX)"

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.2.2 — `use` has a search path, and `make install` ships the libraries
+
+Before this, `make install` installed the compiler and the runtime header but
+not `lib/`, and `use` resolved only relative to the including file. So the
+libraries were usable inside the repo and nowhere else.
+
+`use` now searches, in order:
+
+1. the directory of the including file (a project's own copy always wins)
+2. the directory holding the compiler
+3. `lib/` beside the compiler
+4. each directory in `$FZPATH`, colon-separated
+
+and `make install` copies all thirteen libraries to
+`$PREFIX/share/flowerzzz/lib`. Together that means any program, anywhere, can
+`use "lib/strx.fz"` with nothing vendored and no include flag.
+
+Also fixed: `VERSION` still said 2.1.0, and `make uninstall` did not remove
+`fzlib.7`.
+
+
 ## 2.2.1 — ownership bugs fixed, and the libraries documented
 
 ### Four compiler bugs

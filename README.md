@@ -400,6 +400,10 @@ error[FZ0005]: match on 'C' does not handle: B
 
 Full API reference: `docs/LIBS.md`, or `man fzlib`. Tests: `tests/t_libs.fz`.
 
+`make install` copies them to `$PREFIX/share/flowerzzz/lib`, and `use`
+finds them from anywhere — the including file's own directory wins, then
+the compiler's `lib/`, then `$FZPATH`.
+
 Everything under `lib/` is ordinary flowerzzz that compiles to the same auditable
 C as the rest of your program. Nothing is a builtin, nothing is magic.
 

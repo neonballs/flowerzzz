@@ -14,6 +14,43 @@ use "lib/httpx.fz";
 Run everything here against `tests/t_libs.fz`, which exercises each library and
 diffs the output.
 
+## How `use` finds a library
+
+`use` searches for the named file in this order:
+
+1. the directory of the file doing the including — a project that ships its own
+   copy of a library always gets that copy, never the installed one
+2. the directory holding the compiler itself (the repo layout)
+3. `lib/` beside the compiler
+4. each directory in `$FZPATH`, colon-separated
+
+So all of these work once `make install` has run:
+
+```
+use "lib/strx.fz";    // found in the installed library dir
+use "strx.fz";        // same file, short form
+use "./local.fz";     // next to your own source
+```
+
+To add your own library directory:
+
+```
+export FZPATH=$HOME/fzlibs:$FZPATH
+```
+
+`make install` puts the compiler in `$PREFIX/bin`, the runtime and all thirteen
+libraries in `$PREFIX/share/flowerzzz/`, and the manual pages in
+`$PREFIX/share/man/man1`. `$PREFIX` defaults to `~/.local`, so with
+`~/.local/bin` on your `PATH` the libraries are available to every program you
+write, anywhere, with no `-I` flag and no vendored copy.
+
+Check it took:
+
+```
+$ fz --version
+$ ls ~/.local/share/flowerzzz/lib/
+```
+
 ---
 
 ## Ownership: read this first

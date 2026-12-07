@@ -15,6 +15,32 @@ use "lib/strx.fz";
 use "lib/jsonx.fz";
 .fi
 .RE
+.SH WHERE LIBRARIES ARE FOUND
+A
+.B use
+directive searches, in order: the directory of the including file, the
+directory holding the compiler, the
+.I lib/
+directory beside it, and each directory named in the
+.B FZPATH
+environment variable, colon-separated. The including file's own directory wins,
+so a project that ships its own copy of a library keeps it.
+.PP
+.B make install
+places the compiler in
+.IR PREFIX /bin
+and the runtime, the thirteen libraries and these manual pages under
+.IR PREFIX /share .
+.I PREFIX
+defaults to
+.IR ~/.local ,
+so with
+.I ~/.local/bin
+on the
+.B PATH
+every program on the machine can
+.B use "lib/strx.fz"
+with nothing vendored and no include flag.
 .PP
 Every function that returns a
 .I string

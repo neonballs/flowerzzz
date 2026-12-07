@@ -7,6 +7,27 @@ my = this             exists   = declare            forall i in range(a,b) = loo
 import sys, os, re, argparse, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+def use_roots(base):
+    """directories searched for a `use` target, in order.
+
+    The including file's own directory always wins, so a project that ships its
+    own copy of a library keeps it. After that come the library roots: beside
+    the compiler (the repo layout), beside the installed data dir, and finally
+    anything named in $FZPATH.
+    """
+    roots = [base, HERE, os.path.join(HERE, 'lib')]
+    env = os.environ.get('FZPATH')
+    if env:
+        roots.extend(p for p in env.split(os.pathsep) if p)
+    seen, out = set(), []
+    for r in roots:
+        r = os.path.realpath(r)
+        if r not in seen:
+            seen.add(r)
+            out.append(r)
+    return out
+
 def _find_runtime():
     """Locate fz_runtime.h in every layout the compiler is shipped in:
     source tree, release tarball, or `make install` (share/flowerzzz)."""
@@ -2268,10 +2289,20 @@ def expand_uses(items, fname, seen=None, stack=None):
             out.append(it)
             continue
         base = os.path.dirname(os.path.abspath(fname))
-        path = it['path']
-        if not os.path.isabs(path):
-            path = os.path.join(base, path)
-        path = os.path.realpath(path)
+        raw = it['path']
+        path = raw
+        if not os.path.isabs(raw):
+            # searched in order: next to the including file, then the
+            # installed/repo library roots, then FZPATH
+            found = None
+            for root in use_roots(base):
+                cand = os.path.realpath(os.path.join(root, raw))
+                if os.path.exists(cand):
+                    found = cand
+                    break
+            path = found if found is not None else os.path.realpath(os.path.join(base, raw))
+        else:
+            path = os.path.realpath(path)
         if path in stack:
             chain = ' -> '.join(os.path.basename(p) for p in stack + [path])
             raise FzError('use cycle: %s' % chain, it['line'])
