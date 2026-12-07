@@ -1259,7 +1259,7 @@ class Compiler:
         return obj
 
     def choice_struct(self, ch):
-        out = ['typedef struct Fz%s { int tag; union {' % ch['name']]
+        out = ['struct Fz%s { int tag; union {' % ch['name']]
         for v in ch['variants']:
             if not v['fields']:
                 continue
@@ -1267,7 +1267,7 @@ class Compiler:
             out.append('    struct { %s } v_%s;' % (mem, v['name']))
         if len(out) == 1:
             out.append('    char _empty;')
-        out.append('} u; } Fz%s;' % ch['name'])
+        out.append('} u; };')
         return out
 
     def construct(self, chname, vname, args, env, line):
@@ -1357,6 +1357,7 @@ class Compiler:
             head.append('static FzString %s = { (char *)%s, %d, 0 };'
                         % (name, cstr(s), len(s.encode('utf-8'))))
         head.append('')
+        head.extend(self.fwd_decls())
         for c in self.ch.values(): head.extend(self.choice_struct(c))
         head.append('')
         for s in self.sk.values(): head.extend(self.skel_struct(s))
@@ -1373,12 +1374,28 @@ class Compiler:
 
     # ---- skeletons
     def skel_struct(self, s):
-        out = ['typedef struct %s {' % s['name']]
+        out = ['struct %s {' % s['name']]
         for f in s['fields']:
             out.append('    %s f_%s;' % (ctype(f['type']), f['name']))
         if not s['fields']:
             out.append('    char fz_empty;')
-        out.append('} %s;' % s['name'])
+        out.append('};')
+        return out
+
+    def fwd_decls(self):
+        """Forward-typedef every skeleton and choice before any body.
+
+        A choice variant may carry a pointer to a skeleton, and a skeleton
+        field may carry a choice, in either declaration order. Without this
+        the earlier struct refers to a name C has not seen yet, silently
+        reads it as `int`, and the failure surfaces far away - a mismatch
+        between `Line *` and `int *` in a union, or garbage on access.
+        """
+        out = []
+        for name in self.sk:
+            out.append('typedef struct %s %s;' % (name, name))
+        for name in self.ch:
+            out.append('typedef struct Fz%s Fz%s;' % (name, name))
         return out
 
     def ctor_params(self, s):
