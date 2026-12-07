@@ -6,6 +6,10 @@
 # by extension: an ELF in examples/ is never source.
 tests/t_*
 tests/e_*
+tests/_*
+tests/fz_runtime.h
+!tests/_*.fz
+!tests/_*.sh
 !tests/*.fz
 !tests/*.sh
 examples/*
@@ -14,6 +18,10 @@ examples/*
 # python
 __pycache__/
 *.pyc
+
+# scratch: stray .c and its binary in the repo root
+/t0tmp
+/t0tmp.c
 
 # release output
 dist/

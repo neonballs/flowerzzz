@@ -28,6 +28,50 @@ def use_roots(base):
             out.append(r)
     return out
 
+def _sync_runtime_header(cpath):
+    """Keep the fz_runtime.h next to the generated C in step with ours.
+
+    The C says #include "fz_runtime.h", and a quoted include is resolved against
+    the source file's own directory before any -I path. So a stale copy left
+    behind by an older fz silently wins, and the failure surfaces as something
+    unrelated ("implicit declaration of fz_set_args"). Overwrite it and say so.
+    """
+    if not RUNTIME or not os.path.exists(RUNTIME):
+        return
+    srcdir = os.path.dirname(os.path.abspath(cpath))
+    local = os.path.join(srcdir, 'fz_runtime.h')
+    if os.path.abspath(local) == os.path.abspath(RUNTIME):
+        return
+    try:
+        with open(RUNTIME, 'rb') as fh:
+            good = fh.read()
+    except OSError:
+        return
+    stale = None
+    if os.path.exists(local):
+        try:
+            with open(local, 'rb') as fh:
+                stale = fh.read()
+        except OSError:
+            stale = b''
+        if stale == good:
+            return
+    try:
+        with open(local, 'wb') as fh:
+            fh.write(good)
+    except OSError as e:
+        sys.stderr.write('fz: warning: %s shadows the runtime header and could '
+                         'not be replaced (%s)\n' % (local, e.strerror))
+        return
+    if stale is None:
+        sys.stderr.write('fz: placed fz_runtime.h next to %s\n'
+                         % os.path.basename(cpath))
+    else:
+        sys.stderr.write('fz: replaced a stale fz_runtime.h in %s - it would '
+                         'have been used instead of the current one\n'
+                         % (srcdir or '.'))
+
+
 def _find_runtime():
     """Locate fz_runtime.h in every layout the compiler is shipped in:
     source tree, release tarball, or `make install` (share/flowerzzz)."""
@@ -2649,7 +2693,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.4.1'
+VERSION = '2.4.2'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -2898,6 +2942,7 @@ def main():
     cpath = a.output or os.path.splitext(a.file)[0] + '.c'
     with open(cpath, 'w') as fh:
         fh.write(csrc)
+    _sync_runtime_header(cpath)
 
     if a.emit_c:
         print(cpath)
