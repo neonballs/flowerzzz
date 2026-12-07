@@ -37,7 +37,7 @@ pad_to(string s, int w) : string {
 }
 
 hline(int[] widths, string left, string mid, string right) : string {
-    exists string out = left;
+    exists string out = left.copy();
     exists int i = 0;
     while (i < widths.len) {
         if (i > 0) { out = out + mid; }
@@ -45,9 +45,12 @@ hline(int[] widths, string left, string mid, string right) : string {
         exists int j = 0;
         while (j < widths[i] + 2) { bar = bar + "-"; j = j + 1; }
         out = out + bar;
+        free(bar);
         i = i + 1;
     }
-    return out + right;
+    exists string r = out + right;
+    free(out);
+    return r;
 }
 
 render(string[][] rows, bool header) : string {
@@ -60,15 +63,17 @@ render(string[][] rows, bool header) : string {
 
     exists string[] lines = [""];
     lines.clear();
-    exists string top = hline(widths, "+", "+", "+");
-    lines.push(top.copy());
+    // push retains the pointer, so the value is pushed directly and never
+    // held in a local that could later be reassigned
+    lines.push(hline(widths, "+", "+", "+"));
 
     exists int i = 0;
     while (i < rows.len) {
         exists string[] row = rows[i];
-        exists string line = "|";
+        exists string line = "|".copy();
         exists int j = 0;
         while (j < nc) {
+            // no intermediate: pad_to always returns something we own
             exists string cell = "";
             if (j < row.len) { cell = row[j]; }
             exists string padded = pad_to(cell, widths[j]);
@@ -76,16 +81,14 @@ render(string[][] rows, bool header) : string {
             free(padded);
             j = j + 1;
         }
-        lines.push(line.copy());
+        lines.push(line);
         if (header && i == 0) {
-            exists string sep = hline(widths, "+", "+", "+");
-            lines.push(sep.copy());
+            lines.push(hline(widths, "+", "+", "+"));
         }
         i = i + 1;
     }
 
-    exists string bottom = hline(widths, "+", "+", "+");
-    lines.push(bottom.copy());
+    lines.push(hline(widths, "+", "+", "+"));
     exists string r = lines.join("\n");
     free(lines);
     free(widths);

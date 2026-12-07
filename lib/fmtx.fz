@@ -22,7 +22,8 @@ thousands(int n) : string {
     exists int i = 0;
     exists int len = digits.len;
     while (i < len) {
-        exists string c = digits[i];
+        // an indexed character is a view: take a real substring instead
+        exists string c = digits.substr(i, i + 1);
         out = out + c;
         free(c);
         exists int remaining = len - i - 1;

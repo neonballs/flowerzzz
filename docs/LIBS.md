@@ -1,0 +1,495 @@
+# The flowerzzz libraries
+
+Thirteen libraries under `lib/`, plus the proof-checking trio. None of them is
+a builtin: every one is ordinary flowerzzz that compiles to the same auditable
+C as your own code. Read them, fork them, copy a function out — that is the
+point of the language.
+
+```
+use "lib/strx.fz";
+use "lib/jsonx.fz";
+use "lib/httpx.fz";
+```
+
+Run everything here against `tests/t_libs.fz`, which exercises each library and
+diffs the output.
+
+---
+
+## Ownership: read this first
+
+Four rules govern every function in these libraries. They are not optional and
+they are not obvious, because all four fail silently.
+
+### 1. Assignment frees the old value
+
+```java
+string s = "a".copy();
+free(s);            // wrong
+s = "b".copy();     // double free: the assignment already freed it
+```
+
+`x = y` emits a free of `x` before storing `y`. Never free a variable you are
+about to overwrite.
+
+### 2. `push` stores an alias
+
+```java
+string[] out = [""];
+out.clear();
+string cur = "hello";
+out.push(cur);      // stores the pointer, does not copy
+cur = cur + " world";   // frees the old buffer the array still points at
+```
+
+If the variable will be reassigned, push a copy: `out.push(cur.copy())`.
+
+### 3. An indexed character is a view
+
+```java
+string c = s[i];    // points into s's buffer
+free(c);            // invalid free
+
+string c = s.substr(i, i + 1);   // a real allocation you can free
+```
+
+### 4. `+` consumes its operands
+
+Never return an internal buffer for the caller to concatenate:
+
+```java
+return my.key[i];          // caller does "x" + that -> buffer destroyed
+return my.key[i].copy();
+```
+
+Two more facts worth knowing: `int` is 32-bit, so 64-bit constants wrap
+silently; and `substr(a, b)` takes `(start, end)`, not `(start, length)`.
+
+### The caller's contract
+
+Every library function that returns a `string` or an array returns something
+**you own**. Free it when you are done. Functions that return `int`, `float` or
+`bool` return values and nothing to free.
+
+---
+
+## strx — strings
+
+Case conversion, slugging, wrapping, distances, padding. The builtins already
+cover `split`, `join`, `replace`, `trim`, `upper`, `lower`, `substr`,
+`index_of`, `contains`, `starts_with`, `ends_with`, `repeat`, `count`.
+
+| function | result |
+|---|---|
+| `repeat_n(s, n)` | `s` repeated `n` times |
+| `pad_left(s, w, pad)` / `pad_right(s, w, pad)` | pad to width `w` |
+| `center(s, w, pad)` | centred in `w` columns |
+| `zfill(s, w)` | left-pad with `0` |
+| `indent(s, n)` | every line prefixed with `n` spaces |
+| `is_upper(s)` / `is_lower(s)` | true when cased and consistently so |
+| `title(s)` | `the quick fox` → `The Quick Fox` |
+| `snake(s)` | `helloWorldNow` → `hello_world_now` |
+| `camel(s)` | `hello_world_now` → `helloWorldNow` |
+| `pascal(s)` | `hello-world` → `HelloWorld` |
+| `kebab(s)` | `HelloWorld` → `hello-world` |
+| `slug(s)` | `Hello, World! 2026` → `hello-world-2026` |
+| `split_words(s)` | words on space, `_`, `-`, and camel boundaries |
+| `count_of(hay, needle)` | non-overlapping occurrences |
+| `is_blank(s)` | whitespace-only |
+| `truncate(s, n, ellipsis)` | cut to `n`, adding the ellipsis |
+| `chomp(s)` | strip a trailing newline |
+| `levenshtein(a, b)` | edit distance |
+| `similarity(a, b)` | `0.0` identical … `1.0` unrelated |
+| `wrap(s, width)` | greedy word wrap |
+
+```java
+exists string s = snake("helloWorldNow");
+print(s);            // hello_world_now
+free(s);
+```
+
+---
+
+## fmtx — numbers for humans
+
+There is no `printf` here, so this is the subset people actually reach for.
+
+| function | result |
+|---|---|
+| `thousands(n)` | `1234567` → `1,234,567` |
+| `fixed(x, places)` | round half away from zero, fixed decimals |
+| `money(cents)` | `123456789` → `$1,234,567.89` |
+| `bytes(n)` | `1536` → `1.5 KB` |
+| `ordinal(n)` | `22` → `22nd` |
+| `percent(x)` | `0.1234` → `12.34%` |
+| `signed(n)` | `+5`, `-3`, `+0` |
+| `duration(secs)` | `3725` → `1h 2m 5s` |
+| `align(s, w, left)` | pad to width, either side |
+| `cell(s, w, left)` | truncate then align, so columns never break |
+
+```java
+exists string m = money(123456789);
+print(m);            // $1,234,567.89
+free(m);
+```
+
+---
+
+## validx — input shapes
+
+Shape checks, not proofs of existence. A string that passes `is_email` is a
+well-formed address; that does not make it deliverable.
+
+| function | accepts |
+|---|---|
+| `is_digits_only(s)` | one or more digits |
+| `is_hex_only(s)` | `0-9a-f` |
+| `is_email(s)` | one `@`, dotted domain, 2+ letter TLD |
+| `is_ipv4(s)` | dotted quad, 0–255, no leading zeros |
+| `is_hex_color(s)` | `#rgb` or `#rrggbb` |
+| `is_date_ymd(s)` | `YYYY-MM-DD`, calendar-plausible |
+| `is_uuid(s)` | `8-4-4-4-12` hex |
+| `luhn(s)` | passes the Luhn checksum |
+| `is_phone(s)` | 7–15 digits once punctuation is stripped |
+| `is_url(s)` | `http(s)://`, non-empty host |
+
+```java
+print(is_email("a.b@ex.com"));   // true
+print(is_email("bad@@x"));       // false
+```
+
+---
+
+## mathx — integers
+
+| function | result |
+|---|---|
+| `gcd(a, b)` / `lcm(a, b)` | Euclid |
+| `is_prime(n)` | trial division by odds |
+| `primes_upto(n)` | `int[]`, sieve |
+| `factorial(n)` / `fib(n)` | |
+| `mod_pow(b, e, m)` | never holds `b^e` |
+| `binom(n, k)` | multiplicative form |
+| `digit_sum(n)` / `digit_count(n)` | |
+| `reverse_int(n)` / `is_palindrome_num(n)` | |
+| `to_base(n, base)` | 2–36, lowercase, handles negatives |
+| `from_base(s, base)` | inverse |
+| `to_roman(n)` | 1–3999, subtractive |
+| `collatz_len(n)` | steps to 1 |
+| `divisors(n)` | sorted, including `n` |
+| `is_perfect(n)` | sum of proper divisors |
+| `join_ints(a, sep)` | the builtin `join` is `string[]` only |
+
+```java
+exists string r = to_base(255, 16);
+print(r);            // ff
+free(r);
+```
+
+---
+
+## algox — sequences
+
+| function | result |
+|---|---|
+| `range_arr(a, b)` | `a … b-1` |
+| `repeat_val(v, n)` | `int[]` |
+| `take(a, n)` / `drop(a, n)` | prefix / suffix |
+| `rotate(a, k)` | left by `k`; negative rotates right |
+| `chunk(a, n)` | `int[][]` of runs of at most `n` |
+| `intersect(a, b)` / `union_arr(a, b)` / `diff(a, b)` | set algebra on sorted input |
+| `max_index(a)` / `min_index(a)` | |
+| `longest_run(a)` | longest equal run |
+| `kth_smallest(a, k)` | without mutating the input |
+| `mean(a)` / `stddev(a)` | sample standard deviation |
+| `percentile(a, p)` | nearest rank, `p` in 0–100 |
+| `moving_avg(a, k)` | `float[]` |
+| `zip_sum(a, b)` | elementwise, to the shorter |
+| `flatten(grid)` | `int[][]` → `int[]` |
+| `fz_sqrt(x)` | Newton's method, because libm is not linked |
+
+---
+
+## timex — calendar
+
+Dates as `(year, month, day)` triples, converted through Howard Hinnant's
+civil-from-days algorithm. No timezones: these are calendar dates, not
+instants.
+
+| function | result |
+|---|---|
+| `is_leap(y)` | |
+| `days_in_month(y, m)` | |
+| `day_of_year(y, m, d)` | 1-based |
+| `days_from_civil(y, m, d)` | days since 1970-01-01 |
+| `civil_from_days(z)` | `"YYYY-MM-DD"` |
+| `weekday(y, m, d)` | 0 = Sunday |
+| `weekday_name(y, m, d)` | `"Monday"` |
+| `days_between(...)` | signed |
+| `add_days(y, m, d, n)` | `"YYYY-MM-DD"` |
+| `iso_week(y, m, d)` | 1–53, Monday-based |
+
+```java
+exists string d = add_days(2026, 12, 7, 30);
+print(d);            // 2027-01-06
+free(d);
+```
+
+---
+
+## pathx — paths
+
+String surgery, not filesystem access. Nothing here touches disk.
+
+| function | result |
+|---|---|
+| `join(dir, name)` | one separator, never doubled |
+| `dirname(p)` / `basename(p)` | |
+| `ext(p)` / `stem(p)` | extension with its dot / name without |
+| `is_absolute(p)` | |
+| `normalize(p)` | collapse `//`, resolve `.` and `..`, keep leading `/` |
+| `depth(p)` | non-empty components |
+| `with_suffix(p, sfx)` | `c.txt` → `c_1.txt` |
+
+```java
+exists string p = normalize("/a//b/../c/./d");
+print(p);            // /a/c/d
+free(p);
+```
+
+---
+
+## b64x — base64
+
+flowerzzz cannot read a character's code point and has no bitwise operators, so
+this works through a 95-character printable-ASCII table and arithmetic. That is
+enough for what base64 is reached for here — basic auth, data URLs of text — and
+it is honest about the limit: **bytes outside printable ASCII are not encoded
+correctly.** Use it for text, not binary.
+
+| function | result |
+|---|---|
+| `encode(s)` | standard base64 with padding |
+| `decode(s)` | inverse |
+| `basic_auth(user, pass)` | `"Basic …"` header value |
+
+```java
+exists string h = basic_auth("user", "pass");
+print(h);            // Basic dXNlcjpwYXNz
+free(h);
+```
+
+---
+
+## randx — reproducible randomness
+
+A 32-bit LCG. Three lines, seedable, replayable. **Not cryptographic** — never
+use it for anything secret. Being able to seed it and get the same sequence
+twice is the entire point.
+
+```java
+skeleton Rand {
+    Rand(int seed);
+    int next();
+    int between(int lo, int hi);
+    float unit();          // 0.0 … 1.0
+    bool chance(float p);
+    shuffle(int[] a);      // Fisher-Yates, in place
+    int[] sample(int[] a, int n);
+    string uuid();         // UUID-shaped, not from entropy
+}
+```
+
+```java
+exists Rand r = new Rand(42);
+print(r.between(1, 100));    // same two numbers every run
+free(r);
+```
+
+---
+
+## csvx — CSV
+
+RFC-4180 style: quoted fields, embedded commas, doubled quotes for a literal
+quote.
+
+| function | result |
+|---|---|
+| `parse(text)` | `string[][]`, one entry per record |
+| `split_row(line)` | one record's fields |
+| `field(s)` | quote only when needed |
+| `to_csv(rows)` | `string` |
+
+```java
+exists string[][] rows = parse("a,b\n1,\"x,y\"\n");
+print(rows[1][1]);   // x,y
+free(rows);
+```
+
+---
+
+## tablex — box tables
+
+| function | result |
+|---|---|
+| `render(rows, header)` | a `+---+` boxed table |
+| `column_width(rows, col)` / `columns(rows)` | |
+| `hline(widths, l, m, r)` | a separator rule |
+
+```java
+exists string[][] g = [["name", "n"], ["alpha", "1"]];
+exists string t = render(g, true);
+print(t);
+free(t); free(g);
+```
+
+```
++-------+---+
+| name  | n |
++-------+---+
+| alpha | 1 |
++-------+---+
+```
+
+---
+
+## jsonx — JSON
+
+Values live in a flat arena indexed by integer ids, with children linked
+first/next. There is no nested allocation to get wrong, and one `free` releases
+the whole document. This is the same trick `lib/logic.fz` uses for formulas.
+
+```java
+skeleton Json {
+    Json();
+    int  parse(string text);          // returns the root id
+    bool ok;                          // parse succeeded
+    string err;                       // and why, if not
+
+    int  get(int obj, string key);    // -1 when absent
+    int  at(int arr, int index);      // -1 when absent
+    int  count(int arr);
+
+    string asString(int v);
+    float  asNumber(int v);
+    int    asInt(int v);
+    bool   asBool(int v);
+
+    string emit(int v);               // back to text
+}
+```
+
+Kinds are `0 null`, `1 bool`, `2 number`, `3 string`, `4 array`, `5 object`.
+
+```java
+exists Json j = new Json();
+exists int root = j.parse("{\"name\":\"alpha\",\"n\":42,\"tags\":[\"a\",\"b\"]}");
+if (j.ok) {
+    print(j.asString(j.get(root, "name")));       // alpha
+    print(j.asInt(j.get(root, "n")));             // 42
+    print(j.count(j.get(root, "tags")));          // 2
+    exists string out = j.emit(root);
+    print(out);                                    // round-trips
+    free(out);
+}
+free(j);
+```
+
+`asString` returns a copy, so it is safe to concatenate.
+
+---
+
+## httpx — HTTP client
+
+flowerzzz has no sockets and no FFI, but it can run a process — so this is a
+real HTTP client built on `curl`. That is an honest trade: it depends on curl
+being installed, and it inherits curl's TLS and proxy behaviour, which is
+usually what you wanted anyway.
+
+```java
+skeleton Resp {
+    int    status;
+    string headers;
+    string body;
+    string error;      // non-empty when curl itself failed
+
+    bool   ok();                       // 2xx
+    string header(string name);        // case-insensitive, or ""
+}
+```
+
+| function | result |
+|---|---|
+| `get(url)` | `Resp` |
+| `get_with(url, headers)` | with request headers |
+| `post_json(url, json)` | `Content-Type: application/json` |
+| `post_form(url, params)` | `map[string, string]`, url-encoded |
+| `url_encode(s)` | percent-encoding |
+| `query(params)` | `a=1&b=2` |
+
+```java
+exists Resp r = get("https://example.com");
+if (r.ok()) {
+    print(r.status);                  // 200
+    print(r.header("content-type"));
+    print(r.body);
+}
+free(r);
+```
+
+`Resp` is a skeleton: `free(r)` releases `headers`, `body` and `error` with it.
+Do not free them separately.
+
+---
+
+## The proof trio
+
+Not utilities — this is the checker, and `examples/proof.fz` is how it is used.
+
+| file | contents |
+|---|---|
+| `lib/logic.fz` | formulas as a flat arena; `impl`, `neg`, `all`, `subst`, `same`, `str` |
+| `lib/zfc.fz` | ZFC's nine axioms plus the Separation, Replacement and Leibniz schemas; `Proof` with `ax`, `mp`, `gen`, `inst`, `check` |
+| `lib/hilbert.fz` | the inference axioms — K, S, double negation, two quantifier schemas |
+
+Set theory alone is not a logic: you cannot prove `P -> P` from the axioms of
+ZFC without `hilbert.fz`, because there is no rule that says so. That file is
+what closes the gap.
+
+---
+
+## Writing your own
+
+The pattern every library follows:
+
+```java
+// lib/mine.fz - one sentence on what this is for.
+//
+//   use "mine.fz";
+
+// returns a string you own
+shout(string s) : string {
+    exists string up = s.upper();
+    exists string r = up + "!";
+    free(up);
+    return r;
+}
+
+// returns a value: nothing to free
+length_of(string s) : int {
+    return s.len;
+}
+```
+
+Then `use "lib/mine.fz";` and `free()` what you are given.
+
+Check your work with the leak report — it is on by default:
+
+```
+$ fz program.fz --run
+...
+flowerzzz: 4 leaked allocation(s) - you forgot free():
+  string.body at 0x...
+```
+
+That report is the reason this language exists. Use it.

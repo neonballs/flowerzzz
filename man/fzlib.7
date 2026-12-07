@@ -1,0 +1,265 @@
+.\" fzlib(7) - the flowerzzz libraries
+.TH FZLIB 7 "December 2026" "flowerzzz 2.2.1" "Miscellaneous"
+.SH NAME
+fzlib \- the standard libraries shipped with flowerzzz
+.SH DESCRIPTION
+The libraries under
+.I lib/
+are not builtins. Each one is ordinary flowerzzz source that compiles to the
+same plain C as the rest of a program, so it can be read, copied from, or
+forked. Use one with
+.PP
+.RS
+.nf
+use "lib/strx.fz";
+use "lib/jsonx.fz";
+.fi
+.RE
+.PP
+Every function that returns a
+.I string
+or an array returns memory the caller owns and must
+.BR free .
+Functions returning
+.IR int ,
+.I float
+or
+.I bool
+return values and nothing to free.
+.SH OWNERSHIP RULES
+Four behaviours govern all of these libraries. All four fail silently.
+.TP
+.B Assignment frees the old value
+.B x = y
+frees
+.B x
+first. Freeing a variable and then assigning to it is a double free.
+.TP
+.B push stores an alias
+.B a.push(s)
+does not copy
+.IR s .
+If
+.I s
+is reassigned afterwards the array points at freed memory. Push
+.B s.copy()
+instead.
+.TP
+.B An indexed character is a view
+.B s[i]
+points into
+.IR s .
+Do not free it. Use
+.B s.substr(i, i+1)
+when an owned string is needed.
+.TP
+.B Concatenation consumes its operands
+Returning an internal buffer for the caller to concatenate destroys it. Return
+.B buffer.copy()
+instead.
+.SH THE LIBRARIES
+.SS strx
+Case conversion and text shaping:
+.BR title ,
+.BR snake ,
+.BR camel ,
+.BR pascal ,
+.BR kebab ,
+.BR slug ,
+.BR wrap ,
+.BR truncate ,
+.BR indent ,
+.BR center ,
+.BR zfill ,
+.BR levenshtein ,
+.BR similarity ,
+.BR split_words .
+.SS fmtx
+Numbers for people:
+.BR thousands ,
+.BR money ,
+.BR fixed ,
+.BR bytes ,
+.BR ordinal ,
+.BR percent ,
+.BR signed ,
+.BR duration ,
+.BR align ,
+.BR cell .
+.SS validx
+Input shapes:
+.BR is_email ,
+.BR is_ipv4 ,
+.BR is_hex_color ,
+.BR is_date_ymd ,
+.BR is_uuid ,
+.BR luhn ,
+.BR is_phone ,
+.BR is_url ,
+.BR is_digits_only ,
+.BR is_hex_only .
+These check shape, not existence.
+.SS mathx
+.BR gcd ,
+.BR lcm ,
+.BR is_prime ,
+.BR primes_upto ,
+.BR factorial ,
+.BR fib ,
+.BR mod_pow ,
+.BR binom ,
+.BR digit_sum ,
+.BR to_base ,
+.BR from_base ,
+.BR to_roman ,
+.BR collatz_len ,
+.BR divisors ,
+.BR is_perfect ,
+.BR join_ints .
+.SS algox
+.BR range_arr ,
+.BR take ,
+.BR drop ,
+.BR rotate ,
+.BR chunk ,
+.BR intersect ,
+.BR union_arr ,
+.BR diff ,
+.BR mean ,
+.BR stddev ,
+.BR percentile ,
+.BR moving_avg ,
+.BR flatten ,
+.BR fz_sqrt .
+.SS timex
+Calendar arithmetic by civil-from-days:
+.BR is_leap ,
+.BR days_in_month ,
+.BR day_of_year ,
+.BR days_from_civil ,
+.BR civil_from_days ,
+.BR weekday ,
+.BR weekday_name ,
+.BR days_between ,
+.BR add_days ,
+.BR iso_week .
+No timezone handling: these are calendar dates, not instants.
+.SS pathx
+.BR join ,
+.BR dirname ,
+.BR basename ,
+.BR ext ,
+.BR stem ,
+.BR is_absolute ,
+.BR normalize ,
+.BR depth ,
+.BR with_suffix .
+String surgery only; nothing here touches the filesystem.
+.SS b64x
+.BR encode ,
+.BR decode ,
+.BR basic_auth .
+Works through a printable-ASCII table because there is no way to read a code
+point and no bitwise operators, so
+.B only printable ASCII encodes correctly
+.
+Use it for text, not binary.
+.SS randx
+A seeded 32-bit LCG exposed as a skeleton:
+.BR next ,
+.BR between ,
+.BR unit ,
+.BR chance ,
+.BR shuffle ,
+.BR sample ,
+.BR uuid .
+It is reproducible by design and
+.B not cryptographic
+.
+.SS csvx
+.BR parse ,
+.BR split_row ,
+.BR field ,
+.BR to_csv .
+Quoted fields and embedded commas are handled.
+.SS tablex
+.BR render ,
+.BR column_width ,
+.BR columns ,
+.BR hline .
+Renders a grid of strings as a boxed table.
+.SS jsonx
+A JSON parser and serialiser over a flat arena: values are referred to by
+integer ids with first/next sibling links, so one
+.B free
+releases a whole document. Accessors are
+.BR get ,
+.BR at ,
+.BR count ,
+.BR asString ,
+.BR asNumber ,
+.BR asInt ,
+.BR asBool ,
+and
+.BR emit .
+.SS httpx
+A real HTTP client built on
+.BR curl (1),
+because flowerzzz has no sockets and no FFI. Provides
+.BR get ,
+.BR get_with ,
+.BR post_json ,
+.BR post_form ,
+and the
+.B Resp
+skeleton with
+.BR status ,
+.BR headers ,
+.BR body ,
+.BR ok
+and
+.BR header .
+It requires curl, and inherits curl's TLS and proxy behaviour.
+.SH THE PROOF CHECKER
+.BR lib/logic.fz
+holds formulas in a flat arena.
+.BR lib/zfc.fz
+supplies ZFC's axioms and a
+.B Proof
+with
+.BR ax ,
+.BR mp ,
+.BR gen ,
+.BR inst
+and
+.BR check .
+.BR lib/hilbert.fz
+supplies the inference axioms - K, S, double negation and the two quantifier
+schemas - without which nothing can be derived, because set theory alone is
+not a logic.
+.SH EXAMPLE
+.nf
+    use "lib/jsonx.fz";
+
+    main() {
+        exists Json j = new Json();
+        exists int root = j.parse("{\\e"name\\e":\\e"alpha\\e"}");
+        if (j.ok) {
+            print(j.asString(j.get(root, "name")));
+        }
+        free(j);
+    }
+.fi
+.SH LEAK REPORTING
+The leak report is on by default and is the reason the language exists:
+.PP
+.RS
+.nf
+flowerzzz: 4 leaked allocation(s) - you forgot free():
+  string.body at 0x...
+.fi
+.RE
+.SH SEE ALSO
+.BR fz (1),
+.IR docs/LIBS.md ,
+.IR docs/INTERNALS.md

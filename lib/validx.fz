@@ -55,13 +55,15 @@ is_email(string s) : bool {
             if (tld.len < 2) { ok = false; }
             exists int i = 0;
             while (i < tld.len) {
-                exists string c = tld[i];
+                exists string c = tld.substr(i, i + 1);
                 exists bool a = c.is_alpha();
                 free(c);
                 if (!a) { ok = false; }
                 i = i + 1;
             }
+            free(tld);
         }
+        free(domain);
     }
     free(t);
     return ok;
@@ -96,6 +98,7 @@ is_hex_color(string s) : bool {
     if ((t.len == 4 || t.len == 7) && t.starts_with("#")) {
         exists string body = t.substr(1, t.len);
         ok = is_hex_only(body);
+        free(body);
     }
     free(t);
     return ok;
@@ -120,6 +123,9 @@ is_date_ymd(string s) : bool {
             exists int d = ds.to_int();
             if (m < 1 || m > 12 || d < 1 || d > 31) { ok = false; }
         }
+        free(ys);
+        free(ms);
+        free(ds);
     }
     free(t);
     return ok;

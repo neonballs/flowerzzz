@@ -37,6 +37,7 @@ install:
 	install -m 0755 fz                   $(DESTDIR)$(BINDIR)/fz
 	install -d $(DESTDIR)$(MANDIR)
 	install -m 0644 man/fz.1              $(DESTDIR)$(MANDIR)/fz.1
+	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR)/fzlib.7
 	@echo "done. 'fz --version' should print $(VERSION)"
 
 uninstall:

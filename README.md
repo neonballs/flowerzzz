@@ -13,7 +13,8 @@ fz examples/dog.fz --ast      # dump the parse tree
 fz examples/dog.fz            # compile, print the binary path
 ```
 
-**Documentation:** `man fz` for the full manual, `docs/INTERNALS.md` for how the
+**Documentation:** `man fz` for the compiler, `man fzlib` for the libraries,
+`docs/LIBS.md` for the API reference, `docs/INTERNALS.md` for how the
 compiler works (lexer, parser, fused checker/emitter, escape analysis, runtime),
 and the honest list of its ugly parts.
 
@@ -396,6 +397,8 @@ error[FZ0005]: match on 'C' does not handle: B
 ```
 
 ## Libraries
+
+Full API reference: `docs/LIBS.md`, or `man fzlib`. Tests: `tests/t_libs.fz`.
 
 Everything under `lib/` is ordinary flowerzzz that compiles to the same auditable
 C as the rest of your program. Nothing is a builtin, nothing is magic.

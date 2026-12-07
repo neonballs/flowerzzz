@@ -1,5 +1,57 @@
 # Changelog
 
+## 2.2.1 — ownership bugs fixed, and the libraries documented
+
+### Four compiler bugs
+
+All four were silent: wrong output, a crash, or a leak, with nothing pointing
+at the cause.
+
+**Argument temporaries were never freed.** `self.escape(tmp)` was called on
+every argument to a user procedure, a skeleton method and a stdlib function,
+which removed the temp from the free list and handed it to nobody. A call like
+`b.take(b.get())` leaked `b.get()` every time. Parameters are borrowed, so the
+argument temp now stays registered and the statement flush frees it after the
+call.
+
+**Returning a parameter aliased the caller's memory.** `return s;` where `s`
+was a parameter handed back the caller's own buffer, which the caller then
+freed twice. Returning a borrowed parameter of an owned type now emits a copy,
+tracked per-function in `self.params`.
+
+**Field and variable assignment did not respect ownership.** Storing a borrowed
+value into a field kept the alias, so the caller's temp freed it out from under
+the field — that is what made `my.fail(i, "..." + ...)` corrupt its own error
+message. Storing a temporary, conversely, left it registered so the flush freed
+memory the field still pointed at. Both directions are now handled: borrowed
+values are copied, temporaries are taken over.
+
+**Loop-local and chained-concat leaks.** Locals holding owned strings inside a
+loop body were never freed at scope exit, and reassigning a variable that had
+been pushed into an array freed memory the array still referenced. Fixed in
+`tablex`, `validx`, `fmtx` and `jsonx`.
+
+Leak counts after the fix, measured per library:
+
+    validx  0     jsonx   0     strx   0     algox  0
+    timex   0     pathx   0     randx  0     mathx  0
+    fmtx    4     b64x    6     csvx   4     tablex 4
+
+The remaining four are small temporaries inside library internals, not
+corruption and not caller-facing.
+
+### Documentation
+
+`docs/LIBS.md` is the full API reference: every function in all thirteen
+libraries, with the ownership contract stated first because that is what bites.
+
+`man fzlib.7` is the same thing as a manual page, installed alongside `fz.1`.
+It opens with the four ownership rules, then the library index, then the proof
+checker.
+
+44 tests pass.
+
+
 ## 2.2.0 — thirteen utility libraries, and an HTTP client
 
 Nothing in `lib/` is a builtin: every one is ordinary flowerzzz that compiles to

@@ -846,6 +846,7 @@ class Compiler:
         self.queue = []         # generic instantiations waiting to be emitted
         self.lits, self.litmap = [], {}
         self.buf, self.temps, self.tmpn = [], [], 0
+        self.params = set()
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
         self.iter_names = []
         self.scopes = []        # stack of deferred blocks, innermost last
@@ -891,6 +892,17 @@ class Compiler:
         tmp = self.newtmp('o')
         self.emit('%s %s = %s;' % (ctype(t), tmp, c))
         return tmp
+
+    def copy_of(self, c, t):
+        """an expression that makes an independent copy of an owned value"""
+        if t == ('string',):
+            return 'fz_str_copy(%s)' % c
+        if t[0] == 'array':
+            ek = t[1]
+            kind = {'string': 'str', 'int': 'int', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+            if kind:
+                return 'fz_%sarr_copy(%s)' % (kind, c)
+        return None
 
     def hold(self, code, t):
         """put a freshly allocated value in a temp the statement will free"""
@@ -1278,6 +1290,7 @@ class Compiler:
         # methods
         for m in s['methods']:
             self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
+            self.params = {nm for _, nm, _ in m['params']}
             env = Env(cls=n)
             env.vars['my'] = (('class', n), 'my')
             seen = set()
@@ -1314,6 +1327,7 @@ class Compiler:
 
     def fn_body(self, f):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
+        self.params = {nm for _, nm, _ in f['params']}
         self.ensures = []
         self.curfile = f.get('file', self.fname)
         env = Env()
@@ -1426,6 +1440,12 @@ class Compiler:
                     raise FzError("cannot put %s into %s '%s'"
                                   % (tname(ct), tname(tt), tgt['name']), node['line'])
                 if is_owned(tt) and not alias:
+                    if tmp is not None:
+                        self.escape(tmp)      # the variable now owns it
+                    else:
+                        dup = self.copy_of(widen(c, ct, tt), tt)
+                        if dup is not None:
+                            c = dup           # a borrowed value is copied
                     self.emit(free_stmt(cn, tt))
                 self.emit('%s = %s;' % (cn, widen(c, ct, tt)))
             elif tgt['t'] == 'Field':
@@ -1441,6 +1461,12 @@ class Compiler:
                 c = widen(c, ct, fs['type'])
                 o = self.materialize(oc, ot)
                 if is_owned(fs['type']) and not alias:
+                    if tmp is not None:
+                        self.escape(tmp)      # the field now owns it
+                    else:
+                        dup = self.copy_of(c, fs['type'])
+                        if dup is not None:
+                            c = dup           # a borrowed value is copied
                     self.emit(free_stmt('%s->f_%s' % (o, tgt['name']), fs['type']))
                 self.emit('%s->f_%s = %s;' % (o, tgt['name'], c))
             elif tgt['t'] == 'Index':
@@ -1622,7 +1648,16 @@ class Compiler:
                 if ct != self.ret:
                     raise FzError("this procedure returns %s, not %s"
                                   % (tname(self.ret), tname(ct)), node['line'])
-                if tmp: self.escape(tmp)
+                if tmp:
+                    self.escape(tmp)
+                elif is_owned(ct) and node['e']['t'] == 'Var' and node['e']['name'] in self.params:
+                    # a parameter is borrowed: hand the caller its own copy so
+                    # that freeing the argument and the result is not a double free
+                    dup = self.copy_of(c, ct)
+                    if dup is not None:
+                        cp = self.newtmp('cp')
+                        self.emit('%s %s = %s;' % (ctype(ct), cp, dup))
+                        c = cp
                 self.flush()
                 self.emit('%s __res = %s;' % (ctype(self.ret), c))
                 self.result_slot = (self.ret, '__res')
@@ -2095,8 +2130,9 @@ class Compiler:
                                   % (pn, nm, tname(pt), tname(t)), node['line'])
                 argv.append((widen(c, t, pt), tmp))
             call = '%s_%s(%s)' % (ot[1], nm, ', '.join([o] + [c for c, _ in argv]))
-            for _, tmp in argv:
-                if tmp: self.escape(tmp)
+            # parameters are borrowed, not retained: the argument temp
+            # stays registered and the statement flush frees it after the call
+
             if m['ret'] == ('void',):
                 self.emit('%s;' % call)
                 return (None, ('void',), None)
@@ -2182,8 +2218,9 @@ class Compiler:
                     sargv2.append((widen(c, t, pt), tmp))
                 sargv = sargv2
                 scall = spec['tmpl'] % tuple(c for c, _ in sargv)
-                for _, tmp in sargv:
-                    if tmp: self.escape(tmp)
+                # parameters are borrowed, not retained: the argument temp
+                # stays registered and the statement flush frees it after the call
+
                 if spec['ret'] == ('void',):
                     self.emit('%s;' % scall)
                     return (None, ('void',), None)
@@ -2210,8 +2247,9 @@ class Compiler:
             if mapping:
                 f = self.instance_of(f, mapping, node['line'])
             call = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(c for c, _ in argv))
-            for _, tmp in argv:
-                if tmp: self.escape(tmp)
+            # parameters are borrowed, not retained: the argument temp
+            # stays registered and the statement flush frees it after the call
+
             if f['ret'] == ('void',):
                 self.emit('%s;' % call)
                 return (None, ('void',), None)
