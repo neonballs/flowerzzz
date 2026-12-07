@@ -806,6 +806,10 @@ STDLIB = {
     # The exit status is stashed for status(), so one call gives you both.
     'exec':     {'args': [('string',)], 'ret': ('string',), 'tmpl': 'fz_exec(%s)'},
     'status':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_status()'},
+    # exit(code) ends the program now. main() cannot return a value and the
+    # generated main always returns 0, so without this a tool has no way to
+    # report failure through its exit status.
+    'exit':     {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_exit(%s)'},
     'env':      {'args': [('string',)], 'ret': ('string',), 'tmpl': 'fz_env(%s)'},
     'read_file':{'args': [('string',)], 'ret': ('string',),
                  'tmpl': 'fz_read_file(%s, __FILE__, __LINE__)'},

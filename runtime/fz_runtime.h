@@ -864,6 +864,16 @@ static FzString *fz_env(FzString *name) {
     return fz_str_new(v ? v : "", v ? (int)strlen(v) : 0);
 }
 
+/* exit(code): end the program now, flushing anything buffered.
+   fz_leak_report() is deliberately not run - an error path is allowed to
+   leave allocations behind, and printing a leak report on the way out of a
+   usage error would only be noise. */
+static void fz_exit(int code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit(code);
+}
+
 static FzString *fz_read_file(FzString *path, const char *f, int ln) {
     FILE *fp = fopen(path->data, "rb");
     if (!fp) {

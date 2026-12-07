@@ -1,0 +1,6 @@
+// exit(n) ends the program immediately with status n, skipping the rest.
+main() {
+    println("before");
+    exit(3);
+    println("never");
+}

@@ -29,6 +29,21 @@ checkclean() {
   fi
 }
 # runs with stdin piped in
+# runs the program and checks the exit status as well as stdout
+checkexit() {
+  local name="$1" want_rc="$2" expect="$3" got rc
+  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  rc=$?
+  if [ "$got" = "$expect" ] && [ "$rc" = "$want_rc" ]; then
+    echo "  PASS  $name (exit $rc)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected exit $want_rc, got $rc"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
 checkin() {
   local name="$1" input="$2" expect="$3" got
   got=$(printf "$input" | python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
@@ -123,6 +138,8 @@ checkex proof $'1. P -> P\n   valid derivation, 5 steps\n   proved: (100 in 101 
 # the utility libraries
 check t_libs $'gcd(48,18)=6 lcm(4,6)=12\nprime(97)=true prime(91)=false\nprimes<20=2,3,5,7,11,13,17,19\nbinom(10,3)=120 modpow(2,100,1000)=376\n255 base16=ff\n1994 roman=MCMXCIV\nThe Quick Brown Fox\nhello_world_now\nhelloWorldNow\nhello-world-2026\nlevenshtein(kitten,sitting)=3\nabc...\n1,234,567\n$1,234,567.89\n3.142\n1.5 KB\n22nd\n1h 2m 5s\nemail=truefalse\nipv4=truefalse\nuuid=true\nluhn=truefalse\nurl=truefalse\nsorted=1,3,5,9\ntake2=5,3\nrot1=3,9,1,5\nmean=4.50\nstddev=3.416\nleap2024=true leap1900=false\nroundtrip=2026-12-07\nweekday=Monday\nplus30=2027-01-06\n/a/c/d\n/usr/bin\nc\naGVsbG8gd29ybGQ=\nhello world\nrand=89,30\ncsv rows=2 cell=x,y\na,b\n1,"x,y"\n+---+---+\n| k | v |\n+---+---+\n| a | 1 |\n+---+---+\njson ok=true\nname=alpha\nn=42\ntags=2\nemit={"name":"alpha","n":42,"tags":["a","b"]}\ndone'
 check t_output  $'load.. done\nx=42\nabc\n3.5\ntrue'
+checkexit t_exit 3 $'before'
+checkexit t_exit0 0 $'before'
 checkclean t_fields  $'2\n2\nstuff'
 checkclean t_alias   $'xy\nxy\n2\n3'
 
