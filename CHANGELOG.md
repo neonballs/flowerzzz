@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.9.3 — free() now forgets the pointer
+
+Assigning to an owned variable releases whatever it was holding. So this
+sequence freed the same block twice:
+
+```java
+free(buf);
+buf = "";      // releases the old value again -> glibc: free(): invalid pointer
+```
+
+`free(x)` now emits `x = NULL;` straight after the release, so the implicit
+free on the next assignment is a no-op instead of a second free. Both
+`fz_str_free` and `fz_strarr_free` already treated NULL as a no-op, so nothing
+else had to change. Found while auditing `examples/mandel_ppm.fz`, which
+aborted whenever a row ended exactly on a chunk boundary.
+
+Also: `examples/mandel_ppm.fz` now frees its per-row buffer. Assigning a string
+literal to a variable allocates a copy, so `buf = ""` inside a loop is an
+allocation that has to be released - the example was leaking one string per
+row. It is leak-clean now and its output is byte-identical.
+
 ## 2.9.2 — the allocation registry stops being a traffic jam
 
 Every allocation is registered so the leak report can be honest, and every

@@ -228,6 +228,7 @@ checksetclean t_horseback_trait $'box 7\nend'
 checksetclean t_horseback_many $'0\n1\n2\n3\n4\n5\n6\n7'
 checksetclean t_horseback_wait $'49\n81\nhi tam\nnoisy done'
 checksetclean t_alloc_threads 515560
+checksetclean t_free_reassign 0!,1!,2!
 checksetclean t_horseback_nested 112
 checksetclean t_horseback_abandon $'not waiting\nnoisy'
 checkerr e_horseback_twice "was already waited on"

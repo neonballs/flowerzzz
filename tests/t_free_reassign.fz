@@ -1,0 +1,18 @@
+// free() must null the variable. Assigning to an owned variable releases
+// whatever it held, so without nulling, free(x) followed by x = "" freed the
+// same block twice and glibc aborted with "free(): invalid pointer".
+main() : void {
+    exists string[] out = [""];
+    out.pop();
+    exists int i = 0;
+    while (i < 3) {
+        exists string s = to_string(i) + "!";
+        out.push(s);
+        free(s);
+        s = "";
+        free(s);
+        i = i + 1;
+    }
+    println(join(out, ","));
+    free(out);
+}

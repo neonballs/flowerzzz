@@ -45,9 +45,11 @@ strip(int W, int y0, int y1, float x0, float dx, float yy0, float dy, int c) : s
             if (pend == 32) { chunks.push(buf); buf = ""; pend = 0; }
             x = x + 1;
         }
-        if (pend > 0) { chunks.push(buf); free(buf); }
+        if (pend > 0) { chunks.push(buf); }   // push copies, so buf is still ours
+        free(buf);                            // release it either way
         exists string row = join(chunks, "");
-        if (row.len > 0) { rows.push(row); free(row); }
+        rows.push(row);
+        free(row);
         free(chunks);
         y = y + 1;
     }

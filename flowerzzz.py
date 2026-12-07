@@ -2970,6 +2970,13 @@ class Compiler:
                     raise FzError('free() only works on a string, an array, a map or a '
                                   'skeleton - %s is not owned by anything' % tname(t), node['line'])
                 self.emit(free_stmt(c, t))
+                # Assigning to an owned variable releases whatever it held, so a
+                # freed variable that is still pointing at the old block gets
+                # freed a second time by the next assignment. Null it here and
+                # the release becomes a no-op. Without this,
+                #     free(buf); buf = "";   // double free
+                if a['t'] == 'Var':
+                    self.emit('%s = NULL;' % c)
                 if tmp: self.escape(tmp)
                 return (None, ('void',), None)
             if nm == 'range':
@@ -3285,7 +3292,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.2'
+VERSION = '2.9.3'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
