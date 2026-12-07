@@ -119,11 +119,11 @@ _
 abs	int abs(int)	absolute value
 min	int min(int, int)	smaller of two
 max	int max(int, int)	larger of two
-clamp	int clamp(int v, int lo, int hi)	restrict v to [lo, hi]
+clamp	int clamp(int v, int lo, int hi)	restrict v to the range
 sign	int sign(int)	\-1, 0 or 1
 sqrt	int sqrt(int)	integer square root, truncated
-pow	int pow(int, int)	integer power; negative exponent gives 0
-random	int random(int lo, int hi)	uniform in [lo, hi), seeded
+pow	int pow(int, int)	integer power; negative exp gives 0
+random	int random(int lo, int hi)	uniform in [lo, hi)
 seed	void seed(int)	set the generator seed
 .TE
 .PP
@@ -154,11 +154,11 @@ lb lb lb
 l l l.
 Name	Signature	Meaning
 _
-exec	string exec(string cmd)	run cmd through /bin/sh; stdout+stderr merged
+exec	string exec(string cmd)	run via /bin/sh, output merged
 status	int status()	exit code of the last exec
-env	string env(string name)	value of an environment variable, or ""
-read_file	string read_file(string path)	whole file, aborts if unreadable
-write_file	int write_file(string path, string text)	bytes written, or \-1
+env	string env(string name)	environment value, or ""
+read_file	string read_file(path)	whole file; aborts if unreadable
+write_file	int write_file(path, text)	bytes written, or \-1
 .TE
 .PP
 .B exec
@@ -190,9 +190,9 @@ Name	Signature	Meaning
 _
 split	string[] split(string, string)	cut on a separator
 join	string join(string[], string)	glue with a separator
-replace	string replace(string, string, string)	every occurrence
-pad_left	string pad_left(string, int, string)	pad to a width
-pad_right	string pad_right(string, int, string)	pad to a width
+replace	string replace(string,string,string)	all occurrences
+pad_left	string pad_left(string,int,string)	pad to a width
+pad_right	string pad_right(string,int,string)	pad to a width
 compare	int compare(string, string)	\-1, 0 or 1
 .TE
 .PP
