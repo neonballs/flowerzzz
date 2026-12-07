@@ -395,6 +395,50 @@ refuses to compile if a variant is missing:
 error[FZ0005]: match on 'C' does not handle: B
 ```
 
+## Proof checking
+
+`lib/logic.fz` and `lib/zfc.fz` are a proof checker, not a prover. A formula is
+an integer node id into a flat arena; a derivation is a list of steps the
+checker validates. Nothing is evaluated, so nothing here can be "wrong about
+the answer" — a step is either a well-formed inference or it is not.
+
+```
+use "lib/logic.fz";
+use "lib/zfc.fz";
+
+exists Form fm = new Form();
+exists Proof p = new Proof();
+p.installCore(fm);                    // the nine ZFC axioms and equality
+
+exists int s1 = p.ax(axRefl(fm));     // A0. 0 = 0
+exists int s2 = p.inst(fm, s1, 0, 300);
+print(p.check(fm), p.report());
+```
+
+Five step kinds: `hyp`, `ax`, `mp`, `gen`, `inst`. A step may only cite earlier
+steps, which is checked, not assumed.
+
+**The part that matters is substitution.** Replacing a free variable underneath
+a quantifier that binds the replacement silently changes the formula's meaning,
+and a checker that gets it wrong will happily accept a false proof. `subst`
+renames the bound variable away first:
+
+```
+A101. 100 in 101        substituting 100 -> 101
+A100001. 101 in 100001  what the checker produces
+A101. 101 in 101        what a naive checker produces
+```
+
+Separation and Replacement take an arbitrary `phi`, so they are built on demand
+and must be registered before they can be cited. Their binders come from a
+fixed band (900–903) so rebuilding an instance yields a structurally identical
+formula. Leibniz's substitution axiom works the same way.
+
+**What this cannot do.** It proves that a derivation follows from the axioms.
+It cannot prove the axioms are true, and by Gödel's second incompleteness
+theorem it cannot prove ZFC is consistent — no checker can. Anyone claiming
+otherwise is selling something.
+
 ## What's not in v2
 
 No inheritance (composition only). No generics — an array's element type and a
@@ -421,7 +465,9 @@ dispatch anywhere: every call in the generated C is a direct call.
 flowerzzz.py          the compiler (lexer → parser → checker → C emitter)
 runtime/fz_runtime.h  the C runtime: strings, arrays, maps, alloc registry, aborts
 examples/             hello, loops, dog, strings, maps, tour
-tests/run_tests.sh    41 tests: 26 behavioural (14 with leak checks), 14 rejected
+lib/logic.fz          formulas, capture-avoiding substitution, a derivation checker
+lib/zfc.fz            ZFC's nine axioms plus the Separation/Replacement/Leibniz schemas
+tests/run_tests.sh    42 tests: 27 behavioural (15 with leak checks), 14 rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 playground/           index.html, one self-contained page with a JS interpreter

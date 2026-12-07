@@ -1,0 +1,89 @@
+// t_logic - the proof checker accepts valid derivations and rejects invalid ones.
+
+use "../lib/logic.fz";
+use "../lib/zfc.fz";
+
+main() {
+    exists Form fm = new Form();
+
+    // ---- capture-avoiding substitution --------------------------------
+    // A101. (100 in 101), substituting 100 -> 101. A naive checker produces
+    // A101. (101 in 101), which says every set contains itself. The bound
+    // variable has to be renamed away first.
+    exists int g = fm.all(101, fm.atom(1, 100, 101));
+    print("subst: " + fm.str(fm.subst(g, 100, 101)));
+    print("naive: " + fm.str(fm.all(101, fm.atom(1, 101, 101))));
+
+    // ---- a derivation: from a = b, conclude b = b ---------------------
+    //
+    // Leibniz with phi(v) = (v = v) gives
+    //   A100. A101. (100 = 101 -> (100 = 100 -> 101 = 101))
+    exists Proof p = new Proof();
+    p.installCore(fm);
+    exists int phi = fm.atom(2, 200, 200);
+    p.installLeibniz(fm, phi, 200, 100, 101);
+
+    exists int s1 = p.ax(axLeibniz(fm, phi, 200, 100, 101));
+    exists int s2 = p.inst(fm, s1, 100, 300);
+    exists int s3 = p.inst(fm, s2, 101, 301);
+    exists int s4 = p.hyp(fm.atom(2, 300, 301));
+    exists int s5 = p.mp(fm, s3, s4);
+    exists int s6 = p.ax(axRefl(fm));
+    exists int s7 = p.inst(fm, s6, 0, 300);
+    exists int s8 = p.mp(fm, s5, s7);
+
+    exists bool ok = p.check(fm);
+    print("derive: " + p.report());
+    print("concl:  " + fm.str(p.conclusion(s8)));
+
+    // ---- the same shape, but the implication is misused ---------------
+    exists Proof bad1 = new Proof();
+    bad1.installCore(fm);
+    exists int b1 = bad1.ax(axRefl(fm));
+    exists int b2 = bad1.inst(fm, b1, 0, 400);
+    exists int b3 = bad1.hyp(fm.atom(2, 400, 401));
+    exists int b4 = bad1.mp(fm, b2, b3);
+    bad1.check(fm);
+    print("misuse: " + bad1.report());
+
+    // ---- citing a formula that is not an axiom ------------------------
+    exists Proof bad2 = new Proof();
+    bad2.installCore(fm);
+    exists int c1 = bad2.ax(fm.atom(2, 500, 501));
+    bad2.check(fm);
+    print("fake ax: " + bad2.report());
+
+    // ---- citing a later step -----------------------------------------
+    exists Proof bad3 = new Proof();
+    bad3.installCore(fm);
+    exists int d1 = bad3.ax(axRefl(fm));
+    exists int d2 = bad3.step(3, 5, 1, 0, fm.atom(2, 0, 0));
+    bad3.check(fm);
+    print("forward: " + bad3.report());
+
+    // ---- Separation is an axiom only for a registered phi -------------
+    exists Proof sep = new Proof();
+    sep.installCore(fm);
+    exists int z = 600;
+    exists int psi = fm.neg(fm.atom(1, z, z));
+    exists int axSep = axSeparation(fm, psi, z);
+    exists int e1 = sep.ax(axSep);
+    sep.check(fm);
+    print("separation unregistered: " + sep.report());
+
+    exists Proof sep2 = new Proof();
+    sep2.installCore(fm);
+    sep2.installSeparation(fm, psi, z);
+    exists int e2 = sep2.ax(axSeparation(fm, psi, z));
+    sep2.check(fm);
+    print("separation registered:   " + sep2.report());
+
+    free(p);
+    free(bad1);
+    free(bad2);
+    free(bad3);
+    free(sep);
+    free(sep2);
+    free(fm);
+}
+main();

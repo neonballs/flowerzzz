@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.1.1 — a proof checker for ZFC, as a library
+
+`lib/logic.fz` and `lib/zfc.fz`. A formula is an int node id into a flat arena;
+a derivation is a list of `hyp` / `ax` / `mp` / `gen` / `inst` steps that the
+checker validates. Steps may only cite earlier steps. Nothing is evaluated, so
+this is a checker and not a prover.
+
+The load-bearing part is capture-avoiding substitution. Substituting `w` under a
+quantifier that binds `w` silently changes the formula, and a checker that gets
+that wrong accepts false proofs — so the bound variable is renamed away first,
+and `t_logic` demonstrates both the correct and the naive result.
+
+The nine ZFC axioms ship built in. Separation, Replacement and Leibniz take an
+arbitrary phi, so they are registered explicitly before they can be cited, with
+binders drawn from a fixed 900–903 band so an instance can be rebuilt and
+re-cited.
+
+`t_logic` proves `a = b ⊢ b = b` through Leibniz and reflexivity, then requires
+the checker to reject four invalid derivations: modus ponens against a
+non-implication, an unregistered formula cited as an axiom, a forward reference,
+and Separation before registration. 42 tests pass, no leaks.
+
+Two compiler defects found while writing it, both left alone here:
+
+  * a skeleton-typed field compiles to nothing, silently — no diagnostic, no
+    output, exit code 0. `Proof` takes its `Form` as a parameter instead.
+  * `arr.len()` is listed in the "no procedure" error message as available and
+    then errors when called.
+
+
 ## 2.1.0 — maps, and a deeper string and array toolbox
 
 Same rule as before: nothing hides control flow, and `--emit-c` still prints C a

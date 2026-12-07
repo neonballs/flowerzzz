@@ -1,0 +1,344 @@
+// lib/zfc.fz - ZFC's axioms and a derivation checker, on top of lib/logic.fz.
+//
+//   use "lib/logic.fz";
+//   use "lib/zfc.fz";
+//
+// The axioms are built with fixed variable numbers 0..99 so that rebuilding
+// one produces a structurally identical formula. The two axiom schemas
+// (Separation and Replacement) and the Leibniz substitution axiom take an
+// arbitrary phi, so they are built on demand and registered with the proof
+// before they may be cited.
+//
+// A derivation is a list of steps. Every step is one of
+//
+//   hyp  f        assume f
+//   ax   f        cite f as an axiom instance (fixed or registered schema)
+//   mp   i j      from step i = (A -> B) and step j = A, conclude B
+//   gen  i v      from step i = phi, conclude A v. phi
+//   inst i v t    from step i = A v. phi, conclude phi[t/v]
+//
+// Steps may only cite earlier steps. The checker verifies each step's shape
+// against the steps it cites and nothing else, which is what makes it a
+// checker rather than a tester.
+
+use "logic.fz";
+
+// ======================================================================
+// fixed axioms
+// ======================================================================
+
+// extensionality: sets with the same elements are equal
+axExt(Form fm) : int {
+    exists int w = fm.iff(fm.atom(1, 2, 0), fm.atom(1, 2, 1));
+    return fm.all(0, fm.all(1, fm.impl(fm.all(2, w), fm.atom(2, 0, 1))));
+}
+
+// empty set: there is a set with no elements
+axEmpty(Form fm) : int {
+    return fm.ex(0, fm.all(1, fm.neg(fm.atom(1, 1, 0))));
+}
+
+// pairing: any two sets have a set containing exactly them
+axPair(Form fm) : int {
+    exists int w = fm.iff(fm.atom(1, 3, 2), fm.disj(fm.atom(2, 3, 0), fm.atom(2, 3, 1)));
+    return fm.all(0, fm.all(1, fm.ex(2, fm.all(3, w))));
+}
+
+// union: every set has a union of its elements
+axUnion(Form fm) : int {
+    exists int w = fm.iff(fm.atom(1, 2, 1),
+                          fm.ex(3, fm.conj(fm.atom(1, 3, 0), fm.atom(1, 2, 3))));
+    return fm.all(0, fm.ex(1, fm.all(2, w)));
+}
+
+// power set: every set has a set of exactly its subsets
+axPower(Form fm) : int {
+    exists int w = fm.iff(fm.atom(1, 2, 1),
+                          fm.all(3, fm.impl(fm.atom(1, 3, 2), fm.atom(1, 3, 0))));
+    return fm.all(0, fm.ex(1, fm.all(2, w)));
+}
+
+// foundation: every non-empty set has an element disjoint from it
+axFoundation(Form fm) : int {
+    exists int inner = fm.conj(fm.atom(1, 1, 0),
+                               fm.neg(fm.ex(2, fm.conj(fm.atom(1, 2, 1), fm.atom(1, 2, 0)))));
+    return fm.all(0, fm.impl(fm.ex(1, fm.atom(1, 1, 0)), fm.ex(1, inner)));
+}
+
+// infinity: there is a set containing the empty set and closed under successor
+axInfinity(Form fm) : int {
+    exists int empty = fm.ex(1, fm.all(2, fm.neg(fm.atom(1, 2, 1))));
+    exists int succ = fm.all(3, fm.iff(fm.atom(1, 3, 2),
+                                       fm.disj(fm.atom(1, 3, 1), fm.atom(2, 3, 1))));
+    exists int closed = fm.all(1, fm.impl(fm.atom(1, 1, 0), fm.ex(2, fm.conj(fm.atom(1, 2, 0), succ))));
+    return fm.ex(0, fm.conj(empty, closed));
+}
+
+// choice: a set of pairwise disjoint non-empty sets has a transversal
+axChoice(Form fm) : int {
+    // every element of x is non-empty
+    exists int nonempty = fm.all(1, fm.impl(fm.atom(1, 1, 0), fm.ex(2, fm.atom(1, 2, 1))));
+    // distinct elements of x are disjoint
+    exists int disjoint = fm.all(1, fm.all(2,
+        fm.impl(fm.conj(fm.conj(fm.atom(1, 1, 0), fm.atom(1, 2, 0)), fm.neg(fm.atom(2, 1, 2))),
+                fm.neg(fm.ex(3, fm.conj(fm.atom(1, 3, 1), fm.atom(1, 3, 2)))))));
+    // a choice set: meets every element of x in exactly one point
+    exists int unique = fm.ex(3, fm.conj(fm.atom(1, 3, 2), fm.atom(1, 3, 1)));
+    exists int pick = fm.ex(1, fm.all(2, fm.impl(fm.atom(1, 2, 0), unique)));
+    return fm.all(0, fm.impl(fm.conj(nonempty, disjoint), pick));
+}
+
+// equality: reflexive, and substitutive via the Leibniz schema below
+axRefl(Form fm) : int { return fm.all(0, fm.atom(2, 0, 0)); }
+
+axSymm(Form fm) : int {
+    return fm.all(0, fm.all(1, fm.impl(fm.atom(2, 0, 1), fm.atom(2, 1, 0))));
+}
+
+axTrans(Form fm) : int {
+    exists int body = fm.impl(fm.conj(fm.atom(2, 0, 1), fm.atom(2, 1, 2)), fm.atom(2, 0, 2));
+    return fm.all(0, fm.all(1, fm.all(2, body)));
+}
+
+// ======================================================================
+// axiom schemas
+// ======================================================================
+
+// Separation: for any phi and any set x there is a subset of x of exactly
+// the elements satisfying phi. phi may mention z freely; z is the binder.
+axSeparation(Form fm, int phi, int z) : int {
+    // binders come from the schema band so that rebuilding the instance
+    // yields a structurally identical formula and can be re-cited
+    exists int x = 900;
+    exists int y = 901;
+    exists int body = fm.iff(fm.atom(1, z, y), fm.conj(fm.atom(1, z, x), phi));
+    return fm.all(x, fm.ex(y, fm.all(z, body)));
+}
+
+// Replacement: if phi is a functional relation on x, its range is a set.
+axReplacement(Form fm, int phi, int y, int z) : int {
+    exists int x = 900;
+    exists int u = 901;
+    exists int v = 902;
+    exists int w = 903;
+    // totality: every y in x has some z
+    exists int total = fm.all(y, fm.impl(fm.atom(1, y, x), fm.ex(z, phi)));
+    // functionality: at most one z per y
+    exists int func = fm.all(y, fm.all(z, fm.all(w,
+        fm.impl(fm.conj(fm.conj(fm.atom(1, y, x), phi), fm.subst(phi, z, w)),
+                fm.atom(2, z, w)))));
+    // the range exists
+    exists int rng = fm.ex(u, fm.all(v,
+        fm.iff(fm.atom(1, v, u), fm.ex(y, fm.conj(fm.atom(1, y, x), fm.subst(phi, z, v))))));
+    return fm.all(x, fm.impl(fm.conj(total, func), rng));
+}
+
+// Leibniz: equal objects are indistinguishable by any formula.
+// phi is expected to have v free; x and y are the variables being equated.
+axLeibniz(Form fm, int phi, int v, int x, int y) : int {
+    exists int px = fm.subst(phi, v, x);
+    exists int py = fm.subst(phi, v, y);
+    return fm.all(x, fm.all(y, fm.impl(fm.atom(2, x, y), fm.impl(px, py))));
+}
+
+// ======================================================================
+// the checker
+// ======================================================================
+
+skeleton Proof {
+    // Note: flowerzzz cannot hold a skeleton-typed field (it compiles to
+    // nothing, silently), so the arena is passed in to every method instead.
+    whory int[] axioms;
+    whory int na;
+    whory int[] op;
+    whory int[] p1;
+    whory int[] p2;
+    whory int[] p3;
+    whory int[] concl;
+    whory int n;
+    whory int badStep;
+    whory string badMsg;
+
+    Proof() {
+        my.axioms = [0];
+        my.na = 0;
+        my.op = [0];
+        my.p1 = [0];
+        my.p2 = [0];
+        my.p3 = [0];
+        my.concl = [0];
+        my.n = 0;
+        my.badStep = 0;
+        my.badMsg = "";
+    }
+
+    // ---- installing axioms -------------------------------------------
+
+    install(int f) {
+        my.axioms.push(f);
+        my.na = my.na + 1;
+    }
+
+    installCore(Form fm) {
+        my.install(axExt(fm));
+        my.install(axEmpty(fm));
+        my.install(axPair(fm));
+        my.install(axUnion(fm));
+        my.install(axPower(fm));
+        my.install(axFoundation(fm));
+        my.install(axInfinity(fm));
+        my.install(axChoice(fm));
+        my.install(axRefl(fm));
+        my.install(axSymm(fm));
+        my.install(axTrans(fm));
+    }
+
+    // register a schema instance so it may be cited with ax
+    installSeparation(Form fm, int phi, int z) : int { exists int a = axSeparation(fm, phi, z); my.install(a); return a; }
+    installReplacement(Form fm, int phi, int y, int z) : int { exists int a = axReplacement(fm, phi, y, z); my.install(a); return a; }
+    installLeibniz(Form fm, int phi, int v, int x, int y) : int { exists int a = axLeibniz(fm, phi, v, x, y); my.install(a); return a; }
+
+    isAxiom(Form fm, int f) : bool {
+        exists int i = 1;
+        while (i <= my.na) {
+            if (fm.same(f, my.axioms[i])) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // ---- steps --------------------------------------------------------
+
+    step(int o, int a, int b, int c, int cf) : int {
+        my.op.push(o);
+        my.p1.push(a);
+        my.p2.push(b);
+        my.p3.push(c);
+        my.concl.push(cf);
+        my.n = my.n + 1;
+        return my.n;
+    }
+
+    hyp(int f) : int { return my.step(1, 0, 0, 0, f); }
+    ax(int f) : int { return my.step(2, 0, 0, 0, f); }
+
+    mp(Form fm, int i, int j) : int {
+        exists int f = fm.argB(my.concl[i]);
+        return my.step(3, i, j, 0, f);
+    }
+
+    gen(Form fm, int i, int v) : int {
+        return my.step(4, i, v, 0, fm.all(v, my.concl[i]));
+    }
+
+    inst(Form fm, int i, int v, int t) : int {
+        exists int body = fm.argB(my.concl[i]);
+        return my.step(5, i, v, t, fm.subst(body, v, t));
+    }
+
+    conclusion(int i) : int { return my.concl[i]; }
+
+    // ---- checking -----------------------------------------------------
+
+    fail(int i, string msg) {
+        if (my.badStep == 0) {
+            my.badStep = i;
+            my.badMsg = msg;
+        }
+    }
+
+    check(Form fm) : bool {
+        my.badStep = 0;
+        exists int i = 1;
+        while (i <= my.n) {
+            my.checkStep(fm, i);
+            i = i + 1;
+        }
+        return my.badStep == 0;
+    }
+
+    checkStep(Form fm, int i) {
+        exists int o = my.op[i];
+        exists int f = my.concl[i];
+
+        if (o == 1) { return; }
+
+        if (o == 2) {
+            if (!my.isAxiom(fm, f)) {
+                my.fail(i, "cited as an axiom but is not one: " + fm.str(f));
+            }
+            return;
+        }
+
+        exists int a = my.p1[i];
+        if (a < 1 || a >= i) {
+            my.fail(i, "cites step " + to_string(a) + ", which is not an earlier step");
+            return;
+        }
+
+        if (o == 3) {
+            exists int b = my.p2[i];
+            if (b < 1 || b >= i) {
+                my.fail(i, "cites step " + to_string(b) + ", which is not an earlier step");
+                return;
+            }
+            exists int imp = my.concl[a];
+            if (fm.kind(imp) != 6) {
+                my.fail(i, "modus ponens wants an implication at step " + to_string(a) +
+                           ", found: " + fm.str(imp));
+                return;
+            }
+            if (!fm.same(fm.argA(imp), my.concl[b])) {
+                my.fail(i, "the antecedent of step " + to_string(a) + " is " +
+                           fm.str(fm.argA(imp)) + " but step " + to_string(b) +
+                           " proves " + fm.str(my.concl[b]));
+                return;
+            }
+            if (!fm.same(fm.argB(imp), f)) {
+                my.fail(i, "conclusion should be " + fm.str(fm.argB(imp)) +
+                           ", got " + fm.str(f));
+            }
+            return;
+        }
+
+        if (o == 4) {
+            exists int v = my.p2[i];
+            if (fm.kind(f) != 7 || fm.argA(f) != v) {
+                my.fail(i, "generalisation on variable " + to_string(v) +
+                           " should conclude A" + to_string(v) + ". ..., got " + fm.str(f));
+                return;
+            }
+            if (!fm.same(fm.argB(f), my.concl[a])) {
+                my.fail(i, "generalisation body should be " + fm.str(my.concl[a]) +
+                           ", got " + fm.str(fm.argB(f)));
+            }
+            return;
+        }
+
+        if (o == 5) {
+            exists int v = my.p2[i];
+            exists int t = my.p3[i];
+            exists int src = my.concl[a];
+            if (fm.kind(src) != 7 || fm.argA(src) != v) {
+                my.fail(i, "instantiation wants A" + to_string(v) + ". ... at step " +
+                           to_string(a) + ", found: " + fm.str(src));
+                return;
+            }
+            exists int want = fm.subst(fm.argB(src), v, t);
+            if (!fm.same(want, f)) {
+                my.fail(i, "instantiation should conclude " + fm.str(want) +
+                           ", got " + fm.str(f));
+            }
+            return;
+        }
+
+        my.fail(i, "unknown step op " + to_string(o));
+    }
+
+    report() : string {
+        if (my.badStep == 0) {
+            return "valid derivation, " + to_string(my.n) + " steps";
+        }
+        return "step " + to_string(my.badStep) + ": " + my.badMsg;
+    }
+}

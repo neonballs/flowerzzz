@@ -1,0 +1,148 @@
+// lib/logic.fz - a proof checker for first-order logic over ZFC.
+//
+// A formula is an integer node id into a flat arena. A variable is an
+// integer. Nothing here evaluates anything: a derivation is checked for
+// being a valid derivation, not for being true. The checker can prove
+// "this follows from these axioms". It cannot prove the axioms are true,
+// and by Goedel's second theorem it cannot prove ZFC is consistent.
+//
+//   node kinds
+//     1  IN(x, y)        x is an element of y
+//     2  EQ(x, y)        x equals y
+//     3  NOT(phi)
+//     4  AND(phi, psi)
+//     5  OR(phi, psi)
+//     6  IMP(phi, psi)
+//     7  ALL(v, phi)
+//     8  EX(v, phi)
+//
+// Variables 0..99 belong to the axioms. User variables start at 100.
+// Fresh variables come from 100000 upward, so they cannot collide with
+// anything a caller wrote.
+
+skeleton Form {
+    whory int[] k;
+    whory int[] a;
+    whory int[] b;
+    whory int n;
+    whory int fresh;
+
+    Form() {
+        my.k = [0];
+        my.a = [0];
+        my.b = [0];
+        my.n = 0;
+        my.fresh = 100000;
+    }
+
+    // ---- construction -------------------------------------------------
+
+    atom(int kind, int x, int y) : int {
+        my.k.push(kind);
+        my.a.push(x);
+        my.b.push(y);
+        my.n = my.n + 1;
+        return my.n;
+    }
+
+    neg(int f) : int { return my.atom(3, f, 0); }
+    conj(int f, int g) : int { return my.atom(4, f, g); }
+    disj(int f, int g) : int { return my.atom(5, f, g); }
+    impl(int f, int g) : int { return my.atom(6, f, g); }
+    all(int v, int f) : int { return my.atom(7, v, f); }
+    ex(int v, int f) : int { return my.atom(8, v, f); }
+    iff(int f, int g) : int { return my.conj(my.impl(f, g), my.impl(g, f)); }
+
+    // ---- accessors ----------------------------------------------------
+
+    kind(int f) : int { return my.k[f]; }
+    argA(int f) : int { return my.a[f]; }
+    argB(int f) : int { return my.b[f]; }
+
+    freshVar() : int {
+        my.fresh = my.fresh + 1;
+        return my.fresh;
+    }
+
+    // ---- structural equality ------------------------------------------
+
+    same(int f, int g) : bool {
+        if (f == g) { return true; }
+        if (my.kind(f) != my.kind(g)) { return false; }
+        exists int kk = my.kind(f);
+        // atoms carry two variables, not two subformulas
+        if (kk == 1 || kk == 2) {
+            return my.argA(f) == my.argA(g) && my.argB(f) == my.argB(g);
+        }
+        if (kk == 3) { return my.same(my.argA(f), my.argA(g)); }
+        // quantifiers carry a bound variable and a body
+        if (kk == 7 || kk == 8) {
+            return my.argA(f) == my.argA(g) && my.same(my.argB(f), my.argB(g));
+        }
+        return my.same(my.argA(f), my.argA(g)) && my.same(my.argB(f), my.argB(g));
+    }
+
+    // ---- capture-avoiding substitution --------------------------------
+    //
+    // Replace free occurrences of v with the variable w. The only way this
+    // goes wrong is capture: substituting w underneath a quantifier that
+    // binds w. When that happens the bound variable is renamed away first.
+    // Skipping that step is how every broken proof assistant breaks.
+
+    subst(int f, int v, int w) : int {
+        exists int kk = my.kind(f);
+        if (kk == 1 || kk == 2) {
+            exists int x = my.argA(f);
+            exists int y = my.argB(f);
+            if (x == v) { x = w; }
+            if (y == v) { y = w; }
+            return my.atom(kk, x, y);
+        }
+        if (kk == 3) { return my.neg(my.subst(my.argA(f), v, w)); }
+        if (kk == 4 || kk == 5 || kk == 6) {
+            return my.atom(kk, my.subst(my.argA(f), v, w), my.subst(my.argB(f), v, w));
+        }
+        // quantifier: a = bound variable, b = body
+        exists int bv = my.argA(f);
+        exists int body = my.argB(f);
+        if (bv == v) {
+            // v is bound here, so there is nothing free to replace
+            return my.atom(kk, bv, body);
+        }
+        if (bv == w) {
+            // w would be captured - rename the bound variable away first
+            exists int fv = my.freshVar();
+            exists int renamed = my.subst(body, bv, fv);
+            return my.atom(kk, fv, my.subst(renamed, v, w));
+        }
+        return my.atom(kk, bv, my.subst(body, v, w));
+    }
+
+    // ---- does v occur free in f? --------------------------------------
+
+    freeIn(int f, int v) : bool {
+        exists int kk = my.kind(f);
+        if (kk == 1 || kk == 2) { return my.argA(f) == v || my.argB(f) == v; }
+        if (kk == 3) { return my.freeIn(my.argA(f), v); }
+        if (kk == 4 || kk == 5 || kk == 6) {
+            return my.freeIn(my.argA(f), v) || my.freeIn(my.argB(f), v);
+        }
+        if (my.argA(f) == v) { return false; }
+        return my.freeIn(my.argB(f), v);
+    }
+
+    // ---- rendering ----------------------------------------------------
+
+    str(int f) : string {
+        exists int kk = my.kind(f);
+        if (kk == 1) { return to_string(my.argA(f)) + " in " + to_string(my.argB(f)); }
+        if (kk == 2) { return to_string(my.argA(f)) + " = " + to_string(my.argB(f)); }
+        if (kk == 3) { return "not " + my.str(my.argA(f)); }
+        if (kk == 4) { return "(" + my.str(my.argA(f)) + " and " + my.str(my.argB(f)) + ")"; }
+        if (kk == 5) { return "(" + my.str(my.argA(f)) + " or " + my.str(my.argB(f)) + ")"; }
+        if (kk == 6) { return "(" + my.str(my.argA(f)) + " -> " + my.str(my.argB(f)) + ")"; }
+        if (kk == 7) { return "A" + to_string(my.argA(f)) + ". " + my.str(my.argB(f)); }
+        return "E" + to_string(my.argA(f)) + ". " + my.str(my.argB(f));
+    }
+
+}

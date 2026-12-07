@@ -99,6 +99,8 @@ checkclean t_maps $'3\n36\n41\n0\ntrue\n-1\ntrue\n2\n37\n2\nbob\nada\ntwo\nmany\
 checkerr e_mapkey    "a map key must be int or string"
 checkerr e_mapval    "a map value cannot be"
 checkerr e_sliceskels "skeleton element would come back shared"
+# proof checker: accepts a real derivation, rejects four bad ones
+checkclean t_logic $'subst: A100001. 101 in 100001\nnaive: A101. 101 in 101\nderive: valid derivation, 8 steps\nconcl:  301 = 301\nmisuse: step 4: modus ponens wants an implication at step 2, found: 400 = 400\nfake ax: step 1: cited as an axiom but is not one: 500 = 501\nforward: step 2: cites step 5, which is not an earlier step\nseparation unregistered: step 1: cited as an axiom but is not one: A900. E901. A600. ((600 in 901 -> (600 in 900 and not 600 in 600)) and ((600 in 900 and not 600 in 600) -> 600 in 901))\nseparation registered:   valid derivation, 1 steps'
 
 echo
 echo "  $pass passed, $fail failed"
