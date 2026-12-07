@@ -401,7 +401,11 @@ class Parser:
             vis = None
             if self.val() in ('whory', 'hermetic'):
                 vis = self.adv()[1]
-            if self.tok()[0] == 'ID' and self.at('(', 1):
+            # 'to_string' is a keyword, but it is also the one legal method
+            # name we must accept here: a skeleton's printable face.
+            if (self.tok()[0] == 'ID' or
+                    (self.tok()[0] == 'KW' and self.tok()[1] == 'to_string')) \
+                    and self.at('(', 1):
                 mline = self.line()
                 mname = self.adv()[1]
                 params = self.parse_params()
@@ -1957,6 +1961,33 @@ class Compiler:
             if m['name'] == mname: return m
         raise FzError("skeleton '%s' has no procedure '%s'" % (skname, mname), line)
 
+    def skel_to_string(self, t, c, node):
+        """The printable face of a skeleton.
+
+        print/println/to_string on a skeleton call that skeleton's own
+        'to_string(): string'. This is the language's one designated public
+        member: it is deliberately exempt from hermetic, because an object
+        that cannot be printed from outside is useless, and the class author
+        decides what it exposes by writing the body.
+        """
+        skname = t[1]
+        s = self.sk.get(skname)
+        if s is None:
+            raise FzError("there is no skeleton called '%s'" % skname, node['line'])
+        m = next((cand for cand in s['methods'] if cand['name'] == 'to_string'), None)
+        if m is None:
+            raise FzError("skeleton '%s' cannot be printed - it has no "
+                          "'to_string(): string' procedure" % skname, node['line'])
+        if m['params']:
+            raise FzError("'%s.to_string' must take no arguments to be used by "
+                          "print, println or to_string" % skname, node['line'])
+        if m['ret'] != ('string',):
+            raise FzError("'%s.to_string' must return a string, not %s"
+                          % (skname, tname(m['ret'])), node['line'])
+        tv, _, _ = self.hold('%s_to_string(%s)' % (skname, c), ('string',))
+        return tv
+
+
     def check_vis(self, member, skname, env, line):
         if member.get('vis', 'hermetic') == 'hermetic' and env.clsname() != skname:
             what = 'field' if 'type' in member else 'procedure'
@@ -2358,6 +2389,9 @@ class Compiler:
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_print_int', ('bool',): 'fz_print_bool',
                       ('string',): 'fz_print_str', ('float',): 'fz_print_float'}.get(t)
+                if fn is None and t[0] == 'class':
+                    self.emit('fz_print_str(%s);' % self.skel_to_string(t, c, node))
+                    return (None, ('void',), None)
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -2369,6 +2403,9 @@ class Compiler:
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_println_int', ('bool',): 'fz_println_bool',
                       ('string',): 'fz_println_str', ('float',): 'fz_println_float'}.get(t)
+                if fn is None and t[0] == 'class':
+                    self.emit('fz_println_str(%s);' % self.skel_to_string(t, c, node))
+                    return (None, ('void',), None)
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -2381,6 +2418,11 @@ class Compiler:
                 self.need(c, a)
                 fn = {('int',): 'fz_str_of_int', ('bool',): 'fz_str_of_bool',
                       ('string',): 'fz_str_copy', ('float',): 'fz_str_of_float'}.get(t)
+                if fn is None and t[0] == 'class':
+                    # the object is borrowed, not consumed: leave tmp on the
+                    # free list, only the returned string is ours.
+                    tv = self.skel_to_string(t, c, node)
+                    return (tv, ('string',), tv)
                 if fn is None:
                     raise FzError('cannot turn a %s into a string' % tname(t), node['line'])
                 if tmp: self.escape(tmp)
@@ -2714,7 +2756,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.4.2'
+VERSION = '2.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -2961,6 +3003,12 @@ def main():
         return 1
 
     cpath = a.output or os.path.splitext(a.file)[0] + '.c'
+    # `fz x.fz -o prog` means "call the binary prog", but the C has to land
+    # somewhere too. Without a source suffix the two paths coincide and gcc
+    # dies with "input file is the same as output file", so give the C its
+    # own name and let the binary keep the one the user asked for.
+    if os.path.splitext(cpath)[1].lower() not in ('.c', '.h'):
+        cpath += '.c'
     with open(cpath, 'w') as fh:
         fh.write(csrc)
     _sync_runtime_header(cpath)

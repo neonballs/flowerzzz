@@ -125,6 +125,40 @@ Also `arr.first()`, `arr.last()`, `arr.slice(a, b)`, `arr.count(v)`,
 `copy` are refused on an array of skeletons — copying the pointers would give
 you two owners of one object.
 
+## Printing a skeleton: `to_string`
+
+`print`, `println` and the builtin `to_string(x)` take an int, a bool, a
+string or a float. For a skeleton they dispatch to the skeleton's own
+`to_string(): string` — the format is the class's business, like `toString`
+in Java:
+
+```fz
+skeleton Dog {
+    string name;
+    int age;
+    Dog(string n, int a) { my.name = n; my.age = a; }
+    to_string(): string {
+        return my.name + " the dog, age " + to_string(my.age);
+    }
+}
+
+exists Dog d = new Dog("Rex", 4);
+println(d);                     // Rex the dog, age 4
+exists string s = to_string(d); // same string, but owned by you
+free(s);
+free(d);
+```
+
+`to_string` must take no arguments and return a string. It is the one member
+exempt from `hermetic` — an object you cannot print from outside is useless,
+and the body decides what it exposes. A skeleton without `to_string` is a
+compile error that names the skeleton rather than a silent garbage print.
+`println` frees the string it printed; `to_string(x)` hands ownership to you.
+
+Skeletons nest: a field of skeleton type is owned by its parent, so
+`free(kennel)` frees the `Dog` inside it, and freeing both is a double free.
+`free` on a skeleton releases its string, array and map fields too.
+
 ## Maps
 
 A map is a container, not a language feature with a life of its own. It has a

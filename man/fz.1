@@ -295,7 +295,9 @@ so there is no boxing on the common path.
 .SS Output
 .B print(x)
 writes one value to standard output with no trailing newline. It takes an int,
-a bool, a string, or a float; anything else is a compile error.
+a bool, a string, a float, or a skeleton that defines
+.BR to_string ;
+anything else is a compile error.
 .B println(x)
 writes the same value followed by a newline. Use it when you want a line
 terminated, which is most of the time:
@@ -472,6 +474,48 @@ free(b);                   // frees the array and the map too
 .EE
 .RE
 .PP
+.SS Printing a skeleton: to\fB_string\fR
+A skeleton declares how it is printed by defining
+.B to_string
+as a procedure that takes no arguments and returns a string. Then
+.BR print (x),
+.B println(x)
+and the builtin
+.B to_string(x)
+all use it, the way
+.B toString
+works in Java. The format belongs to the class, not to the caller:
+.PP
+.RS 4
+.EX
+skeleton Dog {
+    string name;
+    int age;
+    Dog(string n, int a) { my.name = n; my.age = a; }
+    to_string() : string {
+        return my.name + " the dog, age " + to_string(my.age);
+    }
+}
+exists Dog d = new Dog("Rex", 4);
+println(d);              // Rex the dog, age 4
+exists string s = to_string(d);
+println(s);              // Rex the dog, age 4
+free(s);
+free(d);
+.EE
+.RE
+.PP
+.B to_string
+is the one member exempt from
+.BR hermetic :
+an object that cannot be printed from outside is useless, and the class author
+decides what the body exposes. A skeleton with no
+.B to_string
+cannot be printed; the compiler says so and names the skeleton. The string it
+returns is owned by the caller, and
+.B println
+frees it for you.
+.PP
 .B free
 on a skeleton frees its string, array and map fields and any skeletons they
 hold. A value handed to an array, a map or a field is copied when a copy is
@@ -604,7 +648,7 @@ s.substr(a, b);        s.index_of(sub);      // [a, b); -1 when absent
 s.contains(sub);       s.starts_with(p);     s.ends_with(p);
 s.upper();             s.lower();            s.trim();
 s.repeat(n);           s.copy();             s.to_int();
-to_string(x);                               // int, bool or string -> string
+to_string(x);                               // int, bool, string, float, or a skeleton
 .EE
 .RE
 .PP

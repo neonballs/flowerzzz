@@ -122,7 +122,9 @@ checkclean t_use $'8\n49\n25'
 checkclean t_trait $'[7] Rex says woof\n[3] Mog says meow\n[7] Rex says woof'
 checkclean t_choice $'circle 2\n12.56636\nrect 3x4\n12\npoint\n0'
 checkclean t_v2 $'ok\n12\n30\n30'
+checkclean t_tostring $'Rex the dog, age 4\nRex the dog, age 4\nRex the dog, age 4\nVictoria: Rex the dog, age 4'
 checkerr e_traitconf "cannot be used as Speaker"
+checkerr e_tostring "cannot be printed"
 checkerr e_nonexh   "does not handle: B"
 checkerr e_usemiss  "use cannot find"
 checkclean t_maps $'3\n36\n41\n0\ntrue\n-1\ntrue\n2\n37\n2\nbob\nada\ntwo\nmany\n2\ntrue\ntrue\n36.6\n2\n200\n289\n39601\n200\n0\n0\nHello, World\n12\nHELLO, WORLD\nhello, world\ndlroW ,olleH\nHello, world\ntrue\n9\n12\n3\ntrue\ntrue\nfalse\nHello, there\nbaa\nbody\nbody\nababab\n43\ntrue\ntrue\ntrue\nfalse\nHello\nH\n3\nb\n3\nthree\n3\nbb\n3\na-b-c\n5\n5\n3\n2\ntrue\n2\n3\n3\n1\n6\n5\n10\n4\n2\n1\n9\n4\ntrue\n0\n0\n4\n10\n2\n2\naa\n1.5\n4\n2\ntrue\n6\n3\n1\n3\n4'

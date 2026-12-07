@@ -12,6 +12,7 @@ PREFIX     ?= $(HOME)/.local
 BINDIR     ?= $(PREFIX)/bin
 MANDIR     ?= $(PREFIX)/share/man/man1
 DATADIR    ?= $(PREFIX)/share/flowerzzz
+MANDIR7    ?= $(PREFIX)/share/man/man7
 # the version lives in exactly one place: VERSION in flowerzzz.py
 VERSION    := $(shell awk -F"'" '/^VERSION = /{print $$2}' flowerzzz.py)
 PYTHON     ?= python3
@@ -44,7 +45,8 @@ install:
 	install -m 0755 fz                   $(DESTDIR)$(BINDIR)/fz
 	install -d $(DESTDIR)$(MANDIR)
 	install -m 0644 man/fz.1              $(DESTDIR)$(MANDIR)/fz.1
-	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR)/fzlib.7
+	install -d $(DESTDIR)$(MANDIR7)
+	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR7)/fzlib.7
 	install -d $(DESTDIR)$(DATADIR)/lib
 	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
 	install -m 0755 editor/fzide          $(DESTDIR)$(BINDIR)/fzide
@@ -56,6 +58,7 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/fz
 	rm -f $(DESTDIR)$(BINDIR)/fzide
 	rm -f $(DESTDIR)$(MANDIR)/fz.1
+	rm -f $(DESTDIR)$(MANDIR7)/fzlib.7
 	rm -f $(DESTDIR)$(MANDIR)/fzlib.7
 	rm -rf $(DESTDIR)$(DATADIR)
 	-rmdir -p $(DESTDIR)$(BINDIR) 2>/dev/null || true

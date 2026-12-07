@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.5.0 — to_string: printing a skeleton
+
+`print`, `println` and the builtin `to_string(x)` now accept a skeleton and
+dispatch to its own `to_string(): string` — the format belongs to the class,
+the way `toString` does in Java.
+
+```fz
+skeleton Dog {
+    string name;
+    int age;
+    Dog(string n, int a) { my.name = n; my.age = a; }
+    to_string(): string {
+        return my.name + " the dog, age " + to_string(my.age);
+    }
+}
+println(new Dog("Rex", 4));   // Rex the dog, age 4
+```
+
+`to_string` is the one member exempt from `hermetic`: an object you cannot
+print from outside is useless, and the body decides what it exposes. A
+skeleton without one is a compile error naming the skeleton, not a garbage
+print. `println` frees the string; `to_string(x)` gives it to you.
+
+Two bugs fell out of this:
+
+- `to_string` is a keyword, so `parse_skeleton` refused it as a method name and
+  the feature was unspellable. The parser now accepts it in the one slot where
+  a keyword is legal.
+- the man page install put `fzlib.7` in `man1/`, so `man fzlib` failed after
+  every `make install`. There is now a `MANDIR7`.
+
+Tests: `t_tostring` (nested skeletons, all three call sites) and `e_tostring`
+(missing `to_string` is rejected). 54 pass.
+
 ## Unreleased — fzide, the bundled editor
 
 `fzide` now lives in `editor/` and installs with `make install`. A modal editor

@@ -1,0 +1,168 @@
+// ---------------------------------------------------------------
+//  flowerzzz showcase - one file, every major feature, no leaks
+//    run:  fz demo.fz --run
+//    C:    fz demo.fz --emit-c      (read the generated C)
+//    ship: fz demo.fz --release     (contracts compiled away)
+// ---------------------------------------------------------------
+
+// ---- a trait: a promise checked at the call site, no vtables ----
+trait Ledger {
+    total() : int;
+    name()  : string;
+}
+
+// ---- sum type: struct + tag + union, copies by value, no free ----
+choice Entry {
+    Sale(int amount, string item);
+    Restock(int amount);
+    Audit;
+}
+
+// ---- two skeletons that both satisfy Ledger ----
+skeleton Shop {
+    whory int revenue;
+    Shop() { my.revenue = 0; }
+
+    total() : int { return my.revenue; }
+    name()  : string { return "shop"; }
+
+    apply(Entry e) : void {
+        match (e) {
+            Sale(amt, item) => {
+                my.revenue = my.revenue + amt;
+                println("    sale    +" + to_string(amt) + "  " + item);
+            }
+            Restock(amt) => {
+                my.revenue = my.revenue - amt;
+                println("    restock -" + to_string(amt));
+            }
+            Audit => {
+                println("    audit    " + to_string(my.revenue));
+            }
+        }
+    }
+}
+
+skeleton Warehouse {
+    whory int units;
+    Warehouse() { my.units = 0; }
+
+    total() : int { return my.units; }
+    name()  : string { return "warehouse"; }
+}
+
+// ---- trait parameter: one static C fn per type, direct call ----
+report(Ledger l) : string {
+    require l.total() >= 0;
+    exists string padded = pad_right(l.name(), 12, " ");
+    exists string num    = to_string(l.total());
+    exists string out    = "    " + padded + num;
+    free(padded);
+    free(num);
+    return out;
+}
+
+// ---- contracts: checked on entry, and on every exit ----
+apply_all(Shop s, int[] amounts) : int {
+    require amounts.len > 0;
+    ensure result >= 0;
+    exists int i = 0;
+    while (i < amounts.len) {
+        s.apply(Entry.Sale(amounts[i], "bulk"));
+        i = i + 1;
+    }
+    return s.total();
+}
+
+main() : void {
+    println("== ledger =====================================");
+
+    exists Shop shop = new Shop();
+    exists Warehouse wh = new Warehouse();
+    wh.units = 40;
+
+    exists int[] sales = [12, 30, 7, 51];
+    exists int rev = apply_all(shop, sales);
+    shop.apply(Entry.Restock(20));
+    shop.apply(Entry.Audit);
+    println("    apply_all returned " + to_string(rev));
+
+    println("== trait dispatch =============================");
+    exists string r1 = report(shop);
+    exists string r2 = report(wh);
+    println(r1);
+    println(r2);
+    free(r1);
+    free(r2);
+
+    println("== strings ====================================");
+    exists string raw = "  bolt, nut ,gear ,  washer ";
+    exists string[] parts = raw.split(",");
+    exists string[] clean = [""];
+    clean.clear();
+    exists int j = 0;
+    while (j < parts.len) {
+        exists string p = parts[j].trim();
+        if (!p.is_empty()) {
+            exists string cap = p.capitalize();
+            clean.push(cap);
+            free(cap);
+        }
+        free(p);
+        j = j + 1;
+    }
+    println("    kept " + to_string(clean.len) + " of " + to_string(parts.len));
+    exists string joined = clean.join(" | ");
+    exists string reversed = joined.reverse();
+    println("    joined   " + joined);
+    println("    reversed " + reversed);
+
+    println("== maps =======================================");
+    exists string word = "flowerzzz";
+    exists map[string, int] freq;
+    exists int k = 0;
+    while (k < word.len) {
+        exists string c = word[k];
+        freq[c] = freq.get_or(c, 0) + 1;
+        free(c);
+        k = k + 1;
+    }
+    println("    distinct letters: " + to_string(freq.len));
+    exists string alpha = "abcdefghijklmnopqrstuvwxyz";
+    exists int q = 0;
+    while (q < alpha.len) {
+        exists string c = alpha[q];
+        if (freq.has(c)) {
+            println("    " + c + " : " + to_string(freq[c]));
+        }
+        free(c);
+        q = q + 1;
+    }
+
+    println("== arrays =====================================");
+    println("    sum   " + to_string(sum(sales)));
+    println("    avg   " + to_string(avg(sales)));
+    println("    max   " + to_string(max_of(sales)));
+    println("    min   " + to_string(min_of(sales)));
+    println("    has30 " + to_string(sales.contains(30)));
+    sales.sort();
+    exists string sorted = to_string(sales[0]) + "," + to_string(sales[1])
+                         + "," + to_string(sales[2]) + "," + to_string(sales[3]);
+    println("    sorted " + sorted);
+    free(sorted);
+
+    // defer runs when the block is left, in reverse order
+    defer { println("== done ======================================="); }
+
+    // ---- every owned value released ----
+    free(reversed);
+    free(joined);
+    free(parts);
+    free(clean);
+    free(freq);
+    free(sales);
+    free(shop);
+    free(wh);
+}
+
+main();
