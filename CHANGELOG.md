@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.1.2 — using the checker: a proof calculus, and a worked example
+
+`lib/hilbert.fz` adds the inference axioms the checker was missing. ZFC alone
+cannot prove `P -> P` — set theory is not a logic — so K, S, double negation and
+the two quantifier schemas are needed before anything can be derived.
+
+`examples/proof.fz` exercises the whole stack:
+
+  1. `|- P -> P`, the textbook five-line derivation from K and S, which is the
+     smallest thing that proves the machinery works end to end.
+  2. symmetry of equality: cite `axSymm`, instantiate down to `300 = 301 ->
+     301 = 300`, then round-trip through vacuous instantiation and
+     generalisation and check it lands back on the axiom.
+  3. a derivation that looks right and is not — the shape is a valid modus
+     ponens, but the step it consumes proves something else. Rejected at step 4.
+
+The example is registered in the suite, so 43 tests pass with no leaks.
+
+
 ## 2.1.1 — a proof checker for ZFC, as a library
 
 `lib/logic.fz` and `lib/zfc.fz`. A formula is an int node id into a flat arena;

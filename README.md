@@ -418,6 +418,21 @@ print(p.check(fm), p.report());
 Five step kinds: `hyp`, `ax`, `mp`, `gen`, `inst`. A step may only cite earlier
 steps, which is checked, not assumed.
 
+`lib/hilbert.fz` supplies the inference axioms — `K`, `S`, double negation, and
+the two quantifier schemas. Without them you cannot prove `P -> P`, because set
+theory alone is not a logic. `examples/proof.fz` runs the textbook five-line
+derivation of `P -> P`, walks an equality axiom down to an instance and back up
+with generalisation, then tries a derivation whose last step does not follow:
+
+```
+1. P -> P
+   valid derivation, 5 steps
+   proved: (100 in 101 -> 100 in 101)
+...
+3. a derivation that does not follow
+   step 4: the antecedent of step 3 is (...) but step 2 proves (...)
+```
+
 **The part that matters is substitution.** Replacing a free variable underneath
 a quantifier that binds the replacement silently changes the formula's meaning,
 and a checker that gets it wrong will happily accept a false proof. `subst`
@@ -467,7 +482,9 @@ runtime/fz_runtime.h  the C runtime: strings, arrays, maps, alloc registry, abor
 examples/             hello, loops, dog, strings, maps, tour
 lib/logic.fz          formulas, capture-avoiding substitution, a derivation checker
 lib/zfc.fz            ZFC's nine axioms plus the Separation/Replacement/Leibniz schemas
-tests/run_tests.sh    42 tests: 27 behavioural (15 with leak checks), 14 rejected
+lib/hilbert.fz        a first-order proof calculus: K, S, double negation, quantifiers
+examples/proof.fz     the library in use: |- P -> P, then a rejected derivation
+tests/run_tests.sh    43 tests: 28 behavioural (16 with leak checks), 14 rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 playground/           index.html, one self-contained page with a JS interpreter

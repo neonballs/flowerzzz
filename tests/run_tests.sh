@@ -41,6 +41,21 @@ checkin() {
     fail=$((fail+1))
   fi
 }
+checkex() {
+  local name="$1" expect="$2" got err
+  err=$(python3 flowerzzz.py "examples/$name.fz" --run 2>&1 >/tmp/fz_ex_out)
+  got=$(cat /tmp/fz_ex_out)
+  if [ "$got" = "$expect" ] && [ -z "$err" ]; then
+    echo "  PASS  examples/$name (no leaks)"; pass=$((pass+1))
+  else
+    echo "  FAIL  examples/$name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    [ -n "$err" ] && echo "        stderr:   $(echo "$err" | head -3 | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
+
 checkerr() {
   local name="$1" needle="$2" out rc
   out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
@@ -101,6 +116,8 @@ checkerr e_mapval    "a map value cannot be"
 checkerr e_sliceskels "skeleton element would come back shared"
 # proof checker: accepts a real derivation, rejects four bad ones
 checkclean t_logic $'subst: A100001. 101 in 100001\nnaive: A101. 101 in 101\nderive: valid derivation, 8 steps\nconcl:  301 = 301\nmisuse: step 4: modus ponens wants an implication at step 2, found: 400 = 400\nfake ax: step 1: cited as an axiom but is not one: 500 = 501\nforward: step 2: cites step 5, which is not an earlier step\nseparation unregistered: step 1: cited as an axiom but is not one: A900. E901. A600. ((600 in 901 -> (600 in 900 and not 600 in 600)) and ((600 in 900 and not 600 in 600) -> 600 in 901))\nseparation registered:   valid derivation, 1 steps'
+# the library, used for something
+checkex proof $'1. P -> P\n   valid derivation, 5 steps\n   proved: (100 in 101 -> 100 in 101)\n\n2. symmetry of equality\n   valid derivation, 7 steps\n   axiom:    A0. A1. (0 = 1 -> 1 = 0)\n   instance: (300 = 301 -> 301 = 300)\n   round trip lands on the axiom: true\n\n3. a derivation that does not follow\n   step 4: the antecedent of step 3 is (100 in 101 -> (100 in 101 -> 100 in 101)) but step 2 proves ((100 in 101 -> ((100 in 101 -> 100 in 101) -> 100 in 101)) -> ((100 in 101 -> (100 in 101 -> 100 in 101)) -> (100 in 101 -> 100 in 101)))\n\nchecker behaves: two proofs accepted, one rejected'
 
 echo
 echo "  $pass passed, $fail failed"
