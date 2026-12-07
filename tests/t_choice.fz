@@ -25,9 +25,9 @@ label(Shape s) : string {
 exists Shape a = Shape.Circle(2.0);
 exists Shape b = Shape.Rect(3.0, 4.0);
 exists Shape c = Shape.Point;
-print(label(a));
-print(area(a));
-print(label(b));
-print(area(b));
-print(label(c));
-print(area(c));
+println(label(a));
+println(area(a));
+println(label(b));
+println(area(b));
+println(label(c));
+println(area(c));

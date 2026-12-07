@@ -185,8 +185,8 @@ one return value and you usually want both:
 .RS 4
 .nf
 exists string out = exec("ls /nope");
-print(out);
-print(status());      // 2
+println(out);
+println(status());      // 2
 free(out);
 .fi
 .RE
@@ -292,6 +292,24 @@ return fresh arrays that you own.
 Underneath: open addressing with linear probing, power-of-two capacity, growing
 at a load factor of 0.7. Numeric keys and values ride in a long inside the slot,
 so there is no boxing on the common path.
+.SS Output
+.B print(x)
+writes one value to standard output with no trailing newline. It takes an int,
+a bool, a string, or a float; anything else is a compile error.
+.B println(x)
+writes the same value followed by a newline. Use it when you want a line
+terminated, which is most of the time:
+.PP
+.RS 4
+.EX
+print("loading"); print("."); print(".");
+println(" done");        // loading... done
+.EE
+.RE
+.PP
+Nothing is flushed until the program ends or the buffer fills, so a bare
+.B print
+with no following newline may not appear on a terminal that line-buffers.
 .SS Input
 .TS
 lb lb lb
@@ -503,9 +521,9 @@ is 3.5.  Dividing a float by zero is an error rather than infinity.
 .EX
 exists int[] xs = [1, 2, 3];
 xs.push(4);
-print(xs.len);      // 4
-print(xs[0]);       // 1
-print(xs.pop());    // 4
+println(xs.len);      // 4
+println(xs[0]);       // 1
+println(xs.pop());    // 4
 free(xs);
 .EE
 .RE
@@ -536,10 +554,10 @@ non-strings is an error, not an implicit conversion:
 .PP
 .RS 4
 .EX
-print("x is " + 5);       // x is 5
-print(5 + " is x");       // 5 is x
-print("ok: " + true);     // ok: true
-print(1 + 2);             // 3, integer addition, not "12"
+println("x is " + 5);       // x is 5
+println(5 + " is x");       // 5 is x
+println("ok: " + true);     // ok: true
+println(1 + 2);             // 3, integer addition, not "12"
 .EE
 .RE
 .PP

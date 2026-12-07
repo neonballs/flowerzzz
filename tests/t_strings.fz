@@ -1,7 +1,7 @@
 exists string a = "ab" + "cd";
-print(a);
-print(a + 1);
-print(1 + a);
-print(a == "abcd");
-print(a != "abcd");
+println(a);
+println(a + 1);
+println(1 + a);
+println(a == "abcd");
+println(a != "abcd");
 free(a);

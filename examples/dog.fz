@@ -21,12 +21,12 @@ skeleton Dog {
 }
 
 exists Dog d = new Dog("Rex");
-print(d.name);
-print(d.getAge());
+println(d.name);
+println(d.getAge());
 d.birthday();
 d.birthday();
-print(d.getAge());
+println(d.getAge());
 exists string line = d.describe();
-print(line);
+println(line);
 free(line);
 free(d);

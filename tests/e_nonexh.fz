@@ -6,4 +6,4 @@ f(C x) : int {
     return 0;
 }
 exists C v = C.A;
-print(f(v));
+println(f(v));

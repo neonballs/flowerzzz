@@ -146,12 +146,11 @@ static int fz_str_eq(FzString *a, FzString *b) {
     return a->len == b->len && (a->len == 0 || memcmp(a->data, b->data, (size_t)a->len) == 0);
 }
 
-static void fz_print_int(int v) { printf("%d\n", v); }
-static void fz_print_bool(int v) { fputs(v ? "true\n" : "false\n", stdout); }
+static void fz_print_int(int v) { printf("%d", v); }
+static void fz_print_bool(int v) { fputs(v ? "true" : "false", stdout); }
 static void fz_print_str(FzString *s) {
     if (!s) fz_panic("print() was given a null string", "?", 0);
     fwrite(s->data, 1, (size_t)s->len, stdout);
-    fputc('\n', stdout);
 }
 
 /* ---------------- arrays ---------------- */
@@ -219,6 +218,17 @@ static void fz_strarr_free(FzStrArr *a) {
     for (int i = 0; i < a->len; i++) fz_str_free(a->d[i]);
     fz_untrack(a->d); free(a->d);
     fz_untrack(a); free(a);
+}
+
+/* --- process arguments ------------------------------------------------ */
+static int fz_argc = 0;
+static char **fz_argv = NULL;
+static void fz_set_args(int c, char **v) { fz_argc = c; fz_argv = v; }
+static FzStrArr *fz_args(void) {
+    FzStrArr *a = fz_strarr_new();
+    for (int i = 1; i < fz_argc; i++)          /* skip argv[0] = program name */
+        fz_strarr_push(a, fz_str_new(fz_argv[i], (int)strlen(fz_argv[i])));
+    return a;
 }
 
 static FzIntArr *fz_range(int lo, int hi) {
@@ -669,7 +679,13 @@ static int fz_read_int(void) {
 
 /* ---------------- float ---------------- */
 
-static void fz_print_float(double v) { printf("%.15g\n", v); }
+static void fz_print_float(double v) { printf("%.15g", v); }
+
+/* println() - print() followed by a newline */
+static void fz_println_str(FzString *s)  { fz_print_str(s);  fputc('\n', stdout); }
+static void fz_println_int(int v)        { fz_print_int(v);  fputc('\n', stdout); }
+static void fz_println_bool(int v)       { fz_print_bool(v); fputc('\n', stdout); }
+static void fz_println_float(double v)   { fz_print_float(v);fputc('\n', stdout); }
 
 static FzString *fz_str_of_float(double v) {
     char buf[64];

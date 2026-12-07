@@ -420,7 +420,7 @@ Honest list of the ugly parts, so you do not have to find them yourself.
   `int v_a = (0 && fz_side());`.
 - **A heap-allocating call is now held, not inlined.** Every call whose return
   type is owned is materialised into a named temp and registered for end of
-  statement, so `print(mk())` and `true && (mk() == "ab")` both release their
+  statement, so `println(mk())` and `true && (mk() == "ab")` both release their
   string at the semicolon. This is *not* general escape analysis - it is the
   narrow case "the value of this call is used by nobody else". If the value
   escapes (returned, assigned, stored in a field) the owning temp is

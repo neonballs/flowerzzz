@@ -271,7 +271,7 @@ not a logic.
         exists Json j = new Json();
         exists int root = j.parse("{\\e"name\\e":\\e"alpha\\e"}");
         if (j.ok) {
-            print(j.asString(j.get(root, "name")));
+            println(j.asString(j.get(root, "name")));
         }
         free(j);
     }

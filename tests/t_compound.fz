@@ -1,5 +1,5 @@
 count() : int {
-    print("tick");
+    println("tick");
     return 1;
 }
 
@@ -17,10 +17,10 @@ b.n += 2;
 s += "b";
 s += 3;
 
-print(xs[0]);
-print(xs[1]);
-print(b.n);
-print(s);
+println(xs[0]);
+println(xs[1]);
+println(b.n);
+println(s);
 
 free(xs);
 free(b);

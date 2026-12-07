@@ -1,2 +1,2 @@
 exists int n = 5;
-print(abs(n, "extra"));
+println(abs(n, "extra"));

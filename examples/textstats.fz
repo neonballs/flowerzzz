@@ -9,21 +9,21 @@ count_words(string text, string word) : int {
 }
 
 report(string name, int score) : void {
-    print(pad_right(name, 8, ".") + " " + score);
+    println(pad_right(name, 8, ".") + " " + score);
 }
 
 exists string text = "the cat sat on the mat and the cat slept";
 exists string[] words = split(text, " ");
 
-print("words: " + words.len);
-print("cat appears: " + count_words(text, "cat"));
-print("the appears: " + count_words(text, "the"));
+println("words: " + words.len);
+println("cat appears: " + count_words(text, "cat"));
+println("the appears: " + count_words(text, "the"));
 
 exists int[] scores = [72, 91, 58];
-print("total " + sum(scores));
-print("best  " + max_of(scores));
-print("worst " + min_of(scores));
-print("mean  " + avg(scores));
+println("total " + sum(scores));
+println("best  " + max_of(scores));
+println("worst " + min_of(scores));
+println("mean  " + avg(scores));
 
 report("alice", 91);
 report("bob", 58);

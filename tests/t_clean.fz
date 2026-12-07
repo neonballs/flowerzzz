@@ -9,12 +9,12 @@ skeleton Thing {
     label() : string { return "tag:" + my.tag; }
 }
 
-print("x" + "y");
-print(make());
+println("x" + "y");
+println(make());
 exists Thing t = new Thing("k");
-print(t.label());
+println(t.label());
 exists string s = "old";
 s = "new";
-print(s);
+println(s);
 free(t);
 free(s);

@@ -101,7 +101,7 @@ def format_error(e, fallback_file=None):
 KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'whory', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
-    'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'break', 'continue',
+    'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
     'map',
 }
@@ -584,7 +584,7 @@ class Parser:
             self.adv(); return {'t': 'Bool', 'v': t[1] == 'true', 'line': line}
         if t[0] == 'KW' and t[1] == 'my':
             self.adv(); return {'t': 'Var', 'name': 'my', 'line': line}
-        if t[0] == 'KW' and t[1] in ('range', 'print', 'free', 'to_string'):
+        if t[0] == 'KW' and t[1] in ('range', 'print', 'println', 'free', 'to_string'):
             self.adv(); return {'t': 'Call', 'name': t[1], 'args': self.parse_args(), 'line': line}
         if t[0] == 'KW' and t[1] == 'new':
             self.adv()
@@ -1204,11 +1204,22 @@ class Compiler:
                     raise FzError("skeleton '%s' is defined twice" % it['name'], it['line'])
                 self.sk[it['name']] = it
             elif it['t'] == 'Function':
-                if it['name'] in self.fn or it['name'] in ('print', 'free', 'range'):
+                if it['name'] in self.fn or it['name'] in ('print', 'println', 'free', 'range', 'args'):
                     raise FzError("'%s' is already taken" % it['name'], it['line'])
                 self.fn[it['name']] = it
             else:
                 self.main.append(it['node'])
+
+        # ---- entry point: main() is the program; a program that neither
+        #      defines main() nor has any top-level statements does nothing.
+        if 'main' not in self.fn and not self.main:
+            raise FzError('program does nothing - define main() or write some statements', 1)
+        if 'main' in self.fn:
+            _m = self.fn['main']
+            if _m['params']:
+                raise FzError('main() must take no parameters', _m['line'])
+            if _m['ret'] != ('void',):
+                raise FzError('main() must not return a value', _m['line'])
 
         self.items = self.norm_types(self.items)
         for it in self.items:
@@ -1374,13 +1385,26 @@ class Compiler:
         for st in self.main:
             self.curfile = st.get('file', self.fname)
             self.stmt(st, env)
+        # auto-run main() if it was defined but never called at top level
+        if 'main' in self.fn and not any(self._calls_main(st) for st in self.main):
+            self.curfile = self.fname
+            self.emit('fz_main();')
         self.emit_defers(self.scopes.pop())
         self.flush()
         out = ['static void fz_main_body(void) {']
         out.extend(self.buf)
         out.append('}')
-        out.append('int main(void) { fz_main_body(); fz_leak_report(); return 0; }')
+        out.append('int main(int argc, char **argv) { fz_set_args(argc, argv); fz_main_body(); fz_leak_report(); return 0; }')
         return out
+
+    def _calls_main(self, node):
+        if isinstance(node, dict):
+            if node.get('t') == 'Call' and node.get('name') == 'main':
+                return True
+            return any(self._calls_main(v) for v in node.values())
+        if isinstance(node, list):
+            return any(self._calls_main(v) for v in node)
+        return False
 
     # ---- statements
     def block(self, node, env):
@@ -2161,6 +2185,14 @@ class Compiler:
 
         if k == 'Call':
             nm = node['name']
+            if nm == 'args':
+                if node['args']:
+                    raise FzError('args() takes no arguments', node['line'])
+                tv = self.newtmp('args')
+                self.emit('FzStrArr *%s = fz_args();' % tv)
+                at = ('array', ('string',))
+                self.add_temp(tv, at)
+                return (tv, at, tv)
             if nm == 'print':
                 if len(node['args']) != 1:
                     raise FzError('print takes exactly one value', node['line'])
@@ -2168,6 +2200,17 @@ class Compiler:
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_print_int', ('bool',): 'fz_print_bool',
                       ('string',): 'fz_print_str', ('float',): 'fz_print_float'}.get(t)
+                if fn is None:
+                    raise FzError('cannot print a %s' % tname(t), node['line'])
+                self.emit('%s(%s);' % (fn, c))
+                return (None, ('void',), None)
+            if nm == 'println':
+                if len(node['args']) != 1:
+                    raise FzError('println takes exactly one value', node['line'])
+                c, t, tmp = self.expr(node['args'][0], env)
+                self.need(c, node['args'][0])
+                fn = {('int',): 'fz_println_int', ('bool',): 'fz_println_bool',
+                      ('string',): 'fz_println_str', ('float',): 'fz_println_float'}.get(t)
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -2512,7 +2555,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.3.0'
+VERSION = '2.4.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -2522,6 +2565,8 @@ usage: fz FILE [options]
       --emit-c        compile to C only; print the C path, do not invoke gcc
       --check         compile to C and type-check, but do not invoke gcc
       --run           build and immediately run the program
+                        (anything after -- is passed to the program; read it
+                         inside main() with args(), which is a string[])
       --tokens        print the token stream and stop
       --ast           print the parse tree and stop
       --audit         report unused locals, dead code and dropped owners
@@ -2535,6 +2580,7 @@ examples:
   fz dog.fz --ast
   fz app.fz --audit --run
   fz app.fz --opt 3 --run        # fastest
+  fz app.fz --run -- a b         # pass a b to the program (see args())
   fz app.fz --opt s              # smallest binary
   fz dog.fz --emit-c && less dog.c
 
@@ -2703,7 +2749,14 @@ def main():
                     help='gcc optimisation level (default: 2)')
     ap.add_argument('-h', '--help', action='store_true')
     ap.add_argument('-v', '--version', action='store_true')
-    a = ap.parse_args(argv)
+    _raw = argv
+    _progargs = []
+    if '--' in _raw:
+        _k = _raw.index('--')
+        _progargs = _raw[_k + 1:]
+        _raw = _raw[:_k]
+    a, _extras = ap.parse_known_args(_raw)
+    progargs = _extras + _progargs
 
     try:
         src = open(a.file).read()
@@ -2773,7 +2826,7 @@ def main():
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
         return 1
     if a.run:
-        return subprocess.run([binp]).returncode
+        return subprocess.run([binp] + progargs).returncode
     print(binp)
     return 0
 

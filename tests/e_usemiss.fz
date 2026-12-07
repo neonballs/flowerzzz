@@ -1,2 +1,2 @@
 use "nowhere.fz";
-print(1);
+println(1);

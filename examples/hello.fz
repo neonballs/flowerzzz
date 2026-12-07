@@ -1,6 +1,6 @@
 // the smallest flowerzzz program
-print("hello from flowerzzz");
+println("hello from flowerzzz");
 exists int x = 2 + 3 * 4;
-print(x);
-print("x is " + x);
-print("that is " + true);
+println(x);
+println("x is " + x);
+println("that is " + true);

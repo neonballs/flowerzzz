@@ -13,16 +13,16 @@ forall w in words {
     tally[w] = tally.get(w) + 1;
 }
 
-print(tally.len);           // 8
-print(tally["the"]);        // 3
-print(tally["fox"]);        // 2
-print(tally.get("cat"));    // 0    - a missing key is the zero value
-print(tally.has("dog"));    // true
+println(tally.len);           // 8
+println(tally["the"]);        // 3
+println(tally["fox"]);        // 2
+println(tally.get("cat"));    // 0    - a missing key is the zero value
+println(tally.has("dog"));    // true
 
 // walk the keys: keys() is a fresh array, so free it when you are done
 exists string[] ks = tally.keys();
 forall k in ks {
-    print(k + " x" + to_string(tally[k]));
+    println(k + " x" + to_string(tally[k]));
 }
 free(ks);
 
@@ -31,24 +31,24 @@ exists map[int, string] rank;
 rank[1] = "gold";
 rank[2] = "silver";
 rank[3] = "bronze";
-print(rank[2]);             // silver
-print(rank.get_or(9, "-")); // -
+println(rank[2]);             // silver
+println(rank.get_or(9, "-")); // -
 
 // a map of bools and a map of floats
 exists map[string, bool] seen;
 seen.set("fox", true);
-print(seen.get_or("wolf", false));  // false
+println(seen.get_or("wolf", false));  // false
 
 exists map[int, float] price;
 price.set(1, 4.5);
 price.set(2, 12.25);
-print(price[1] + price[2]);         // 16.75
+println(price[1] + price[2]);         // 16.75
 
 // remove and clear
-print(tally.remove("dog"));  // true
-print(tally.len);            // 7
+println(tally.remove("dog"));  // true
+println(tally.len);            // 7
 tally.clear();
-print(tally.len);            // 0
+println(tally.len);            // 0
 
 free(tally);
 free(words);

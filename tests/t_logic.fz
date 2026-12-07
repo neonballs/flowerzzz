@@ -11,8 +11,8 @@ main() {
     // A101. (101 in 101), which says every set contains itself. The bound
     // variable has to be renamed away first.
     exists int g = fm.all(101, fm.atom(1, 100, 101));
-    print("subst: " + fm.str(fm.subst(g, 100, 101)));
-    print("naive: " + fm.str(fm.all(101, fm.atom(1, 101, 101))));
+    println("subst: " + fm.str(fm.subst(g, 100, 101)));
+    println("naive: " + fm.str(fm.all(101, fm.atom(1, 101, 101))));
 
     // ---- a derivation: from a = b, conclude b = b ---------------------
     //
@@ -33,8 +33,8 @@ main() {
     exists int s8 = p.mp(fm, s5, s7);
 
     exists bool ok = p.check(fm);
-    print("derive: " + p.report());
-    print("concl:  " + fm.str(p.conclusion(s8)));
+    println("derive: " + p.report());
+    println("concl:  " + fm.str(p.conclusion(s8)));
 
     // ---- the same shape, but the implication is misused ---------------
     exists Proof bad1 = new Proof();
@@ -44,14 +44,14 @@ main() {
     exists int b3 = bad1.hyp(fm.atom(2, 400, 401));
     exists int b4 = bad1.mp(fm, b2, b3);
     bad1.check(fm);
-    print("misuse: " + bad1.report());
+    println("misuse: " + bad1.report());
 
     // ---- citing a formula that is not an axiom ------------------------
     exists Proof bad2 = new Proof();
     bad2.installCore(fm);
     exists int c1 = bad2.ax(fm.atom(2, 500, 501));
     bad2.check(fm);
-    print("fake ax: " + bad2.report());
+    println("fake ax: " + bad2.report());
 
     // ---- citing a later step -----------------------------------------
     exists Proof bad3 = new Proof();
@@ -59,7 +59,7 @@ main() {
     exists int d1 = bad3.ax(axRefl(fm));
     exists int d2 = bad3.step(3, 5, 1, 0, fm.atom(2, 0, 0));
     bad3.check(fm);
-    print("forward: " + bad3.report());
+    println("forward: " + bad3.report());
 
     // ---- Separation is an axiom only for a registered phi -------------
     exists Proof sep = new Proof();
@@ -69,14 +69,14 @@ main() {
     exists int axSep = axSeparation(fm, psi, z);
     exists int e1 = sep.ax(axSep);
     sep.check(fm);
-    print("separation unregistered: " + sep.report());
+    println("separation unregistered: " + sep.report());
 
     exists Proof sep2 = new Proof();
     sep2.installCore(fm);
     sep2.installSeparation(fm, psi, z);
     exists int e2 = sep2.ax(axSeparation(fm, psi, z));
     sep2.check(fm);
-    print("separation registered:   " + sep2.report());
+    println("separation registered:   " + sep2.report());
 
     free(p);
     free(bad1);

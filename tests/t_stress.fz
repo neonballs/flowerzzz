@@ -22,11 +22,11 @@ skeleton Car {
     peek() : int { return my.eng.secret(); }
 }
 
-print(fact(5));
+println(fact(5));
 exists Car c = new Car("GT", 150);
 exists string d = c.describe();
-print(d);
-print(c.peek());
+println(d);
+println(c.peek());
 free(d);
 free(c);
 
@@ -35,10 +35,10 @@ while (i < 10) {
     i = i + 1;
     if (i == 2) { continue; }
     if (i == 4) { break; }
-    print("i=" + i);
+    println("i=" + i);
 }
 
 exists string[] names = ["ann", "bo"];
 names.push("cy");
-forall n in names { print(n + "?"); }
+forall n in names { println(n + "?"); }
 free(names);

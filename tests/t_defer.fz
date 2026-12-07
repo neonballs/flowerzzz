@@ -1,26 +1,26 @@
 // defer runs at scope exit, in reverse order
 inner() : void {
     exists string a = "A";
-    defer { print(a); }
+    defer { println(a); }
     exists string b = "B";
-    defer { print(b); }
-    print("body");
+    defer { println(b); }
+    println("body");
 }
 
 early(int x) : void {
-    defer { print("cleanup"); }
+    defer { println("cleanup"); }
     if (x > 0) {
-        print("returning");
+        println("returning");
         return;
     }
-    print("fell through");
+    println("fell through");
 }
 
 loopdefer() : void {
     forall i in range(0, 3) {
-        defer { print("iter"); }
+        defer { println("iter"); }
         if (i == 1) { continue; }
-        print(i);
+        println(i);
     }
 }
 

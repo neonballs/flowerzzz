@@ -25,12 +25,12 @@ apply(int start, Step s) : int {
 total(Measured m, int extra) : int {
     require extra >= 0;
     ensure result >= 0;
-    defer { print("ok"); }
+    defer { println("ok"); }
     return m.size() + extra;
 }
 
 exists Box b = new Box(10);
-print(total(b, 2));
-print(apply(10, Step.Add(20)));
-print(twice(15));
+println(total(b, 2));
+println(apply(10, Step.Add(20)));
+println(twice(15));
 free(b);

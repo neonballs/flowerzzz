@@ -23,8 +23,8 @@ announce(Speaker s) : string {
 
 exists Dog d = new Dog("Rex");
 exists Cat c = new Cat("Mog");
-print(announce(d));
-print(announce(c));
-print(announce(d));
+println(announce(d));
+println(announce(c));
+println(announce(d));
 free(d);
 free(c);

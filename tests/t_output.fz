@@ -1,0 +1,7 @@
+print("load"); print("."); print(".");
+println(" done");
+println("x=" + 42);
+print("a"); print("b"); print("c");
+println("");
+println(3.5);
+println(true);

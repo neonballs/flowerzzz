@@ -71,7 +71,7 @@ skeleton Dog {
 exists Dog d = new Dog("Rex");
 d.birthday();
 exists string line = d.describe();
-print(line);                   // Rex is 1
+println(line);                   // Rex is 1
 free(line);
 free(d);
 ```
@@ -115,14 +115,14 @@ A map is a container, not a language feature with a life of its own. It has a
 exists map[string, int] tally;   // no initialiser: an empty map
 tally.set("the", 1);
 tally["cat"] = 3;                // m[k] = v is sugar for set
-print(tally["the"]);             // 1
-print(tally.get("nope"));        // 0     - zero value, not an error
-print(tally.get_or("nope", -1)); // -1
-print(tally.has("cat"));         // true
-print(tally.len);                // 2
+println(tally["the"]);             // 1
+println(tally.get("nope"));        // 0     - zero value, not an error
+println(tally.get_or("nope", -1)); // -1
+println(tally.has("cat"));         // true
+println(tally.len);                // 2
 
 forall k in tally.keys() {       // keys() is a fresh string[] you own
-    print(k + " -> " + tally[k]);
+    println(k + " -> " + tally[k]);
 }
 free(tally);
 ```
@@ -148,10 +148,10 @@ A float literal always has a fractional part: `3.0` is a float, `3` is an int.
 exists float r = 2.5;
 exists float area = 3.14159 * r * r;
 
-print(7 / 2);          // 3      integer division
-print(7 / 2.0);        // 3.5    float division
-print(to_int(3.9));    // 3      truncates toward zero
-print(to_float(7));    // 7      explicit widening
+println(7 / 2);          // 3      integer division
+println(7 / 2.0);        // 3.5    float division
+println(to_int(3.9));    // 3      truncates toward zero
+println(to_float(7));    // 7      explicit widening
 ```
 
 **Int widens to float automatically. Float never narrows to int.** Writing a
@@ -164,8 +164,8 @@ be visible in the source.
 `+` joins a string with a string, an int, or a bool:
 
 ```java
-print("x is " + 5);        // x is 5
-print("ready: " + true);   // ready: true
+println("x is " + 5);        // x is 5
+println("ready: " + true);   // ready: true
 ```
 
 `==` and `!=` compare contents, not pointers.
@@ -222,6 +222,15 @@ always see the truth.
 Built in, always in scope, no declaration needed. If you define a procedure with
 the same name, yours shadows the built-in.
 
+Output is two procedures. `print(x)` writes one value and does **not** add a
+newline; `println(x)` writes the same value followed by one. Both take an int,
+a bool, a string, or a float:
+
+```java
+print("loading"); print("."); print(".");
+println(" done");        // loading... done
+```
+
 ```java
 // mathematics — integer versions
 abs(x)  min(a,b)  max(a,b)  clamp(v,lo,hi)  sign(x)
@@ -259,7 +268,7 @@ An array from `split` owns every string inside it, so one `free` releases the lo
 
 ```java
 exists string[] parts = split("a,b,c", ",");
-print(parts.len);        // 3
+println(parts.len);        // 3
 free(parts);             // frees the array and all three strings
 ```
 
@@ -273,7 +282,7 @@ Every diagnostic carries a code, a location and a caret:
 error[FZ0004]: skeleton 'Rock' cannot be used as Speaker - it has no procedure 'speak'
   --> demo.fz:5:7
    |
- 5 | print(use_me(r));
+ 5 | println(use_me(r));
    |       ^
 ```
 
@@ -303,7 +312,7 @@ flowerzzz: index 5 out of bounds for length 1
 ```
 open_report(string name) : string {
     exists string path = name + ".txt";
-    defer { print("closing " + path); }
+    defer { println("closing " + path); }
     if (path == "") { return ""; }
     return path;
 }
@@ -423,10 +432,10 @@ children linked first/next, so there is no nested allocation to leak and one
 exists Json j = new Json();
 exists int root = j.parse("{\"name\":\"alpha\",\"n\":42}");
 if (j.ok) {
-    print(j.asString(j.get(root, "name")));   // alpha
-    print(j.asInt(j.get(root, "n")));         // 42
+    println(j.asString(j.get(root, "name")));   // alpha
+    println(j.asInt(j.get(root, "n")));         // 42
 }
-print(j.emit(root));                          // round-trips
+println(j.emit(root));                          // round-trips
 free(j);
 ```
 
@@ -436,8 +445,8 @@ curl's TLS and proxy handling, which is usually what you wanted anyway.
 
 ```java
 exists Resp r = get("https://example.com");
-print(r.status, r.body);
-print(r.header("content-type"));
+println(r.status, r.body);
+println(r.header("content-type"));
 free(r);
 ```
 
@@ -489,7 +498,7 @@ p.installCore(fm);                    // the nine ZFC axioms and equality
 
 exists int s1 = p.ax(axRefl(fm));     // A0. 0 = 0
 exists int s2 = p.inst(fm, s1, 0, 300);
-print(p.check(fm), p.report());
+println(p.check(fm), p.report());
 ```
 
 Five step kinds: `hyp`, `ax`, `mp`, `gen`, `inst`. A step may only cite earlier

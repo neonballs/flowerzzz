@@ -1,27 +1,27 @@
 exists string out = exec("echo hello; echo world");
-print(out);
-print(status());
-print("---");
+println(out);
+println(status());
+println("---");
 
 exists string bad = exec("exit 3");
-print(status());
+println(status());
 
 exists string ls = exec("printf 'a\\nb\\n'");
 exists string trimmed = ls.trim();
 exists string[] lines = split(trimmed, "\n");
-print(lines.len);
-print(lines[0]);
+println(lines.len);
+println(lines[0]);
 free(lines);
 free(trimmed);
 
 exists string home = env("HOME");
-print(home.len > 0);
+println(home.len > 0);
 free(home);
 
 write_file("/tmp/fz_probe.txt", "written by flowerzzz");
 exists string back = read_file("/tmp/fz_probe.txt");
-print(back);
-print(status());
+println(back);
+println(status());
 
 free(out);
 free(bad);

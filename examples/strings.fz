@@ -1,13 +1,13 @@
 exists string s = "flower" + "zzz";
-print(s);
-print(s + " " + 7);
-print(s == "flowerzzz");
-print(s == "nope");
+println(s);
+println(s + " " + 7);
+println(s == "flowerzzz");
+println(s == "nope");
 
 exists string[] words = ["a", "b", "c"];
-print(words.len);
+println(words.len);
 forall w in words {
-    print(w + "!");
+    println(w + "!");
 }
 free(words);
 free(s);

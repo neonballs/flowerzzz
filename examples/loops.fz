@@ -1,22 +1,22 @@
 forall i in range(0, 10) {
     if (i % 2 == 0) {
-        print(i);
+        println(i);
     }
 }
 
 exists int[] nums = [1, 2, 3];
 nums.push(4);
-print(nums.len);
+println(nums.len);
 
 exists int total = 0;
 forall n in nums {
     total = total + n;
 }
-print(total);
+println(total);
 
 exists int k = 0;
 while (k < 3) {
-    print("tick " + k);
+    println("tick " + k);
     k = k + 1;
 }
 free(nums);

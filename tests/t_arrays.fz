@@ -1,8 +1,8 @@
 exists int[] a = [10, 20];
 a.push(30);
-print(a.len);
-print(a[0]);
-print(a[2]);
-print(a.pop());
-print(a.len);
+println(a.len);
+println(a[0]);
+println(a[2]);
+println(a.pop());
+println(a.len);
 free(a);

@@ -1,5 +1,5 @@
 exists int[] xs = [1, 2, 3];
 forall x in xs {
-    print(x);
+    println(x);
     free(xs);
 }

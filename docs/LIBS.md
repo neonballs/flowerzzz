@@ -141,7 +141,7 @@ cover `split`, `join`, `replace`, `trim`, `upper`, `lower`, `substr`,
 
 ```java
 exists string s = snake("helloWorldNow");
-print(s);            // hello_world_now
+println(s);            // hello_world_now
 free(s);
 ```
 
@@ -166,7 +166,7 @@ There is no `printf` here, so this is the subset people actually reach for.
 
 ```java
 exists string m = money(123456789);
-print(m);            // $1,234,567.89
+println(m);            // $1,234,567.89
 free(m);
 ```
 
@@ -191,8 +191,8 @@ well-formed address; that does not make it deliverable.
 | `is_url(s)` | `http(s)://`, non-empty host |
 
 ```java
-print(is_email("a.b@ex.com"));   // true
-print(is_email("bad@@x"));       // false
+println(is_email("a.b@ex.com"));   // true
+println(is_email("bad@@x"));       // false
 ```
 
 ---
@@ -219,7 +219,7 @@ print(is_email("bad@@x"));       // false
 
 ```java
 exists string r = to_base(255, 16);
-print(r);            // ff
+println(r);            // ff
 free(r);
 ```
 
@@ -268,7 +268,7 @@ instants.
 
 ```java
 exists string d = add_days(2026, 12, 7, 30);
-print(d);            // 2027-01-06
+println(d);            // 2027-01-06
 free(d);
 ```
 
@@ -290,7 +290,7 @@ String surgery, not filesystem access. Nothing here touches disk.
 
 ```java
 exists string p = normalize("/a//b/../c/./d");
-print(p);            // /a/c/d
+println(p);            // /a/c/d
 free(p);
 ```
 
@@ -312,7 +312,7 @@ correctly.** Use it for text, not binary.
 
 ```java
 exists string h = basic_auth("user", "pass");
-print(h);            // Basic dXNlcjpwYXNz
+println(h);            // Basic dXNlcjpwYXNz
 free(h);
 ```
 
@@ -339,7 +339,7 @@ skeleton Rand {
 
 ```java
 exists Rand r = new Rand(42);
-print(r.between(1, 100));    // same two numbers every run
+println(r.between(1, 100));    // same two numbers every run
 free(r);
 ```
 
@@ -359,7 +359,7 @@ quote.
 
 ```java
 exists string[][] rows = parse("a,b\n1,\"x,y\"\n");
-print(rows[1][1]);   // x,y
+println(rows[1][1]);   // x,y
 free(rows);
 ```
 
@@ -376,7 +376,7 @@ free(rows);
 ```java
 exists string[][] g = [["name", "n"], ["alpha", "1"]];
 exists string t = render(g, true);
-print(t);
+println(t);
 free(t); free(g);
 ```
 
@@ -422,11 +422,11 @@ Kinds are `0 null`, `1 bool`, `2 number`, `3 string`, `4 array`, `5 object`.
 exists Json j = new Json();
 exists int root = j.parse("{\"name\":\"alpha\",\"n\":42,\"tags\":[\"a\",\"b\"]}");
 if (j.ok) {
-    print(j.asString(j.get(root, "name")));       // alpha
-    print(j.asInt(j.get(root, "n")));             // 42
-    print(j.count(j.get(root, "tags")));          // 2
+    println(j.asString(j.get(root, "name")));       // alpha
+    println(j.asInt(j.get(root, "n")));             // 42
+    println(j.count(j.get(root, "tags")));          // 2
     exists string out = j.emit(root);
-    print(out);                                    // round-trips
+    println(out);                                    // round-trips
     free(out);
 }
 free(j);
@@ -467,9 +467,9 @@ skeleton Resp {
 ```java
 exists Resp r = get("https://example.com");
 if (r.ok()) {
-    print(r.status);                  // 200
-    print(r.header("content-type"));
-    print(r.body);
+    println(r.status);                  // 200
+    println(r.header("content-type"));
+    println(r.body);
 }
 free(r);
 ```

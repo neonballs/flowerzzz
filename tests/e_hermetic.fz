@@ -3,5 +3,5 @@ skeleton Box {
     Box() { my.secret = 1; }
 }
 exists Box b = new Box();
-print(b.secret);
+println(b.secret);
 free(b);

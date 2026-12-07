@@ -19,7 +19,7 @@ skeleton Cat {
 exists Cat c = new Cat("Mog");
 c.lose();
 exists string r = c.report();
-print(r);
+println(r);
 free(r);
-print(c.name);
+println(c.name);
 free(c);

@@ -46,9 +46,9 @@ main() {
     exists int st5 = p.mp(fm, st3, st4);
 
     exists bool ok1 = p.check(fm);
-    print("1. P -> P");
-    print("   " + p.report());
-    print("   proved: " + fm.str(p.conclusion(st5)));
+    println("1. P -> P");
+    println("   " + p.report());
+    println("   proved: " + fm.str(p.conclusion(st5)));
 
     // ==================================================================
     // 2.  equality is symmetric, as an instance
@@ -76,12 +76,12 @@ main() {
     exists int r4 = q.gen(fm, r3, 0);
 
     exists bool ok2 = q.check(fm);
-    print("");
-    print("2. symmetry of equality");
-    print("   " + q.report());
-    print("   axiom:    " + fm.str(symm));
-    print("   instance: " + fm.str(q.conclusion(t3)));
-    print("   round trip lands on the axiom: " + to_string(fm.same(q.conclusion(r4), symm)));
+    println("");
+    println("2. symmetry of equality");
+    println("   " + q.report());
+    println("   axiom:    " + fm.str(symm));
+    println("   instance: " + fm.str(q.conclusion(t3)));
+    println("   round trip lands on the axiom: " + to_string(fm.same(q.conclusion(r4), symm)));
 
     // ==================================================================
     // 3.  the same shape, with one step that does not follow
@@ -102,19 +102,19 @@ main() {
     exists int u4 = r.mp(fm, u3, u2);      // u2 is S1, not (P -> (P -> P))
 
     exists bool ok3 = r.check(fm);
-    print("");
-    print("3. a derivation that does not follow");
-    print("   " + r.report());
+    println("");
+    println("3. a derivation that does not follow");
+    println("   " + r.report());
 
     // ==================================================================
     // summary
     // ==================================================================
 
-    print("");
+    println("");
     if (ok1 && ok2 && !ok3) {
-        print("checker behaves: two proofs accepted, one rejected");
+        println("checker behaves: two proofs accepted, one rejected");
     } else {
-        print("CHECKER IS WRONG");
+        println("CHECKER IS WRONG");
     }
 
     free(p);

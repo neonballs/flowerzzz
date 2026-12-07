@@ -1,3 +1,3 @@
 exists int[] a = [1];
-print(a[5]);
+println(a[5]);
 free(a);

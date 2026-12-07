@@ -1,5 +1,5 @@
 use "mod/mathlib.fz";
 
-print(twice(4));
-print(square(7));
-print(hypot_sq(3, 4));
+println(twice(4));
+println(square(7));
+println(hypot_sq(3, 4));

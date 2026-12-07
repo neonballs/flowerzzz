@@ -1,11 +1,11 @@
 exists int[] xs = [4, 8, 1, 9];
-print(sum(xs));
-print(avg(xs));
-print(min_of(xs));
-print(max_of(xs));
+println(sum(xs));
+println(avg(xs));
+println(min_of(xs));
+println(max_of(xs));
 free(xs);
 
 exists int[] empty = range(0, 0);
-print(sum(empty));
-print(avg(empty));
+println(sum(empty));
+println(avg(empty));
 free(empty);

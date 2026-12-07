@@ -48,34 +48,34 @@ net(int start, Event e) : int {
 }
 
 run() : void {
-    defer { print("done"); }
+    defer { println("done"); }
 
     exists Crate c = new Crate(5);
     exists Pallet p = new Pallet(2);
 
-    print(describe(c));
-    print(describe(p));
+    println(describe(c));
+    println(describe(p));
 
     exists int stock = 10;
     stock = net(stock, Event.Arrived(4));
     stock = net(stock, Event.Shipped(3));
-    print(stock);
+    println(stock);
 
     // a map: no initialiser, starts empty, you free it
     exists map[string, int] stockByKind;
     stockByKind["crate"] = 5;
     stockByKind["pallet"] = 24;
-    print(stockByKind.len);              // 2
-    print(stockByKind["pallet"]);        // 24
-    print(stockByKind.get_or("bin", 0)); // 0
+    println(stockByKind.len);              // 2
+    println(stockByKind["pallet"]);        // 24
+    println(stockByKind.get_or("bin", 0)); // 0
     free(stockByKind);
 
     // the newer string and array procedures
     exists string csv = "  alpha, beta ,gamma ";
     exists string[] bits = csv.trim().split(",");
-    print(bits.len);                     // 3
-    print(bits[1].trim().capitalize());  // Beta
-    print(bits.join("|"));               // alpha| beta |gamma
+    println(bits.len);                     // 3
+    println(bits[1].trim().capitalize());  // Beta
+    println(bits.join("|"));               // alpha| beta |gamma
     free(bits);
 
     free(c);

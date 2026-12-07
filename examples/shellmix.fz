@@ -1,5 +1,5 @@
 exists string files = exec("ls -1 ~/Downloads | head -3");
-print(files);
+println(files);
 free(files);
 
 exists float total = 0.0;
@@ -7,8 +7,8 @@ exists int i = 0;
 forall n in range(0, 5) {
     total += to_float(n) / 2.0;
 }
-print(total);
+println(total);
 
 exists string where = exec("pwd");
-print(where);
+println(where);
 free(where);

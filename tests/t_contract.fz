@@ -12,5 +12,5 @@ score(int x) : int {
     return x * 2;
 }
 
-print(safe_div(10, 2));
-print(score(30));
+println(safe_div(10, 2));
+println(score(30));
