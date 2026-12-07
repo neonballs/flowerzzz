@@ -1,2 +1,19 @@
 #!/bin/bash
-exec python3 "$(dirname "$(readlink -f "$0")")/flowerzzz.py" "$@"
+# fz — flowerzzz launcher.
+# Works from a source checkout (flowerzzz.py beside this script) and from an
+# installed layout (BINDIR/fz + DATADIR/flowerzzz.py). Resolves its own path
+# through readlink -f so a symlink on PATH still works.
+self=$(readlink -f "$0")
+here=$(dirname "$self")
+
+for cand in \
+    "$here/flowerzzz.py" \
+    "$here/../share/flowerzzz/flowerzzz.py" \
+    "$here/../lib/flowerzzz/flowerzzz.py"
+do
+    [ -f "$cand" ] && exec python3 "$cand" "$@"
+done
+
+echo "fz: cannot locate flowerzzz.py near $here" >&2
+echo "fz: reinstall with 'make install' or run it from the source tree" >&2
+exit 1

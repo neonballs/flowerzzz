@@ -7,7 +7,21 @@ my = this             exists   = declare            forall i in range(a,b) = loo
 import sys, os, re, argparse, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUNTIME = os.path.join(HERE, 'runtime', 'fz_runtime.h')
+def _find_runtime():
+    """Locate fz_runtime.h in every layout the compiler is shipped in:
+    source tree, release tarball, or `make install` (share/flowerzzz)."""
+    for cand in (
+        os.path.join(HERE, 'runtime', 'fz_runtime.h'),
+        os.path.join(HERE, 'fz_runtime.h'),
+        os.path.join(HERE, '..', 'share', 'flowerzzz', 'fz_runtime.h'),
+        os.path.join(HERE, '..', 'share', 'flowerzzz', 'runtime', 'fz_runtime.h'),
+    ):
+        if os.path.isfile(cand):
+            return os.path.abspath(cand)
+    return os.path.join(HERE, 'runtime', 'fz_runtime.h')
+
+
+RUNTIME = _find_runtime()
 
 
 class FzError(Exception):
