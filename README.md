@@ -83,13 +83,32 @@ return one, so it can't silently drift).
 
 ## Types
 
-`int` · `bool` · `string` · `void` · `T[]` · any `skeleton`.
+`int` · `float` · `bool` · `string` · `void` · `T[]` · any `skeleton`.
 
 Arrays are always growable and may hold any type, including skeletons
 (`Dog[]`). `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
 `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.contains(v)`,
-`arr.index_of(v)`, and `arr.sort()` on `int[]`. Bounds are checked at runtime
-and the program aborts with a file and line.
+`arr.index_of(v)`, and `arr.sort()` on `int[]` and `float[]`. Bounds are
+checked at runtime and the program aborts with a file and line.
+
+## Floats
+
+A float literal always has a fractional part: `3.0` is a float, `3` is an int.
+
+```java
+exists float r = 2.5;
+exists float area = 3.14159 * r * r;
+
+print(7 / 2);          // 3      integer division
+print(7 / 2.0);        // 3.5    float division
+print(to_int(3.9));    // 3      truncates toward zero
+print(to_float(7));    // 7      explicit widening
+```
+
+**Int widens to float automatically. Float never narrows to int.** Writing a
+float into an int is a compile error, and `to_int(x)` is how you say you meant
+it. That asymmetry is the whole rule — anything that loses information has to
+be visible in the source.
 
 ## Strings
 
@@ -136,20 +155,33 @@ Built in, always in scope, no declaration needed. If you define a procedure with
 the same name, yours shadows the built-in.
 
 ```java
-// mathematics — all integer, all truncating
+// mathematics — integer versions
 abs(x)  min(a,b)  max(a,b)  clamp(v,lo,hi)  sign(x)
 sqrt(x)  pow(b,e)  random(lo,hi)  seed(n)
+
+// the numeric ones above have float overloads, picked automatically when any
+// argument is a float. % is refused on floats; use fmod(x, y) instead.
 
 // strings — all of these return an owned allocation you must free
 split(s, sep) -> string[]      join(arr, sep) -> string
 replace(s, from, to)           pad_left(s, n, pad)   pad_right(s, n, pad)
 compare(a, b) -> int           // -1, 0, 1
 
-// arrays of int
+// arrays of int (sum and avg also take float[])
 sum(arr)  avg(arr)  min_of(arr)  max_of(arr)
 
 // input
 read_line() -> string          read_int() -> int
+
+// conversions
+to_int(float) -> int           to_float(int) -> float       fmod(float,float)
+
+// process and files — exec is the one you will use every day
+exec(cmd) -> string            // runs through /bin/sh, stdout+stderr merged
+status() -> int                // exit code of the last exec
+env(name) -> string            // "" if unset
+read_file(path) -> string      // aborts if unreadable
+write_file(path, text) -> int  // bytes written, or -1
 ```
 
 `sqrt` and `pow` are integer routines — `sqrt(50)` is `7`. There are no floats in

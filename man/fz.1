@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 1.2.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 1.3.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -105,11 +105,58 @@ seed	void seed(int)	set the generator seed
 .B sqrt
 and
 .B pow
-are integer routines.  There are no floats in flowerzzz, so
+are integer routines, so
 .B sqrt(50)
-is 7, not 7.07.  That is deliberate: the language has exactly one numeric
-type and adding a second would change every rule about what a procedure
-returns.
+is 7, not 7.07.  Give them a float and you get the floating-point versions
+back instead: each of
+.BR abs ,
+.BR min ,
+.BR max ,
+.BR clamp ,
+.BR sqrt
+and
+.B pow
+has a float overload that is chosen automatically when any argument is a
+float.  Use
+.B fmod
+for the remainder of two floats;
+.B %
+is refused on them because it means two different things in the two
+languages people are coming from.
+.SS Process and files
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+exec	string exec(string cmd)	run cmd through /bin/sh; stdout+stderr merged
+status	int status()	exit code of the last exec
+env	string env(string name)	value of an environment variable, or ""
+read_file	string read_file(string path)	whole file, aborts if unreadable
+write_file	int write_file(string path, string text)	bytes written, or \-1
+.TE
+.PP
+.B exec
+runs the command with
+.BR popen (3)
+and appends
+.B 2>&1
+so the terminal output arrives as one string, in the order the shell wrote
+it.  The exit status is stored rather than returned, because a procedure has
+one return value and you usually want both:
+.PP
+.RS 4
+.nf
+exists string out = exec("ls /nope");
+print(out);
+print(status());      // 2
+free(out);
+.fi
+.RE
+.PP
+The returned string is owned and must be freed.
+.B write_file
+writes exactly the bytes of the string, with no newline added.
 .SS Strings
 .TS
 lb lb lb
@@ -302,6 +349,7 @@ so a procedure that only does something needs no annotation, and one that
 answers a question says so.
 .SS Types
 .BR int ,
+.BR float ,
 .BR bool ,
 .BR string ,
 .BR void ,
@@ -310,10 +358,40 @@ for a growable array of
 .IR T ,
 and any skeleton name. Arrays may hold
 .BR int ,
+.BR float ,
 .BR bool ,
 .B string
 or a skeleton type. An array of skeletons owns every skeleton in it: freeing the
 array frees them all. Arrays of arrays are not supported.
+.SS Floats
+A float literal always has a fractional part:
+.B 3.0
+is a float,
+.B 3
+is an int.  There is no silent coercion from float to int anywhere: writing
+an
+.B int
+into a
+.B float
+widens automatically, but the reverse is an error and you must say
+.BR to_int (x).
+That rule is the whole design.  Narrowing loses information, so it is
+visible in the source rather than hidden in an implicit cast.
+.PP
+.PD 0
+.TP
+.B to_int(float) : int
+truncates toward zero; aborts if the value is out of int range or NaN
+.TP
+.B to_float(int) : float
+exact, for the rare case where you want the widening to be explicit
+.PD
+.PP
+Division follows the operand types:
+.B 7 / 2
+is 3, and
+.B 7 / 2.0
+is 3.5.  Dividing a float by zero is an error rather than infinity.
 .SS Arrays
 .PP
 .RS 4

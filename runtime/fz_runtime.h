@@ -3,9 +3,12 @@
 #ifndef FZ_RUNTIME_H
 #define FZ_RUNTIME_H
 
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <sys/wait.h>
 #include <ctype.h>
 
 /* ---------------- allocation registry ---------------- */
@@ -663,4 +666,213 @@ static int fz_read_int(void) {
     return v;
 }
 
+
+/* ---------------- float ---------------- */
+
+static void fz_print_float(double v) { printf("%.15g\n", v); }
+
+static FzString *fz_str_of_float(double v) {
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "%.15g", v);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
+    return fz_str_new(buf, n);
+}
+
+static FzString *fz_concat_sf(FzString *a, double b) {
+    FzString *x = fz_str_of_float(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r;
+}
+static FzString *fz_concat_fs(double a, FzString *b) {
+    FzString *x = fz_str_of_float(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r;
+}
+
+static int fz_float_to_int(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot convert NaN to int\n", f, ln); exit(1); }
+    if (v > 2147483647.0 || v < -2147483648.0) {
+        fprintf(stderr, "fz: %s:%d: error: %g is out of int range\n", f, ln, v);
+        exit(1);
+    }
+    return (int)v;
+}
+
+static double fz_fdiv(double a, double b, const char *f, int ln) {
+    if (b == 0.0) { fprintf(stderr, "fz: %s:%d: error: float division by zero\n", f, ln); exit(1); }
+    return a / b;
+}
+
+static double fz_fsqrt(double v, const char *f, int ln) {
+    if (v < 0.0) { fprintf(stderr, "fz: %s:%d: error: sqrt of a negative number\n", f, ln); exit(1); }
+    return sqrt(v);
+}
+static double fz_fpow(double a, double b) { return pow(a, b); }
+static double fz_fabs(double v) { return v < 0.0 ? -v : v; }
+static double fz_fmin(double a, double b) { return a < b ? a : b; }
+static double fz_fmax(double a, double b) { return a > b ? a : b; }
+static double fz_fclamp(double v, double lo, double hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+typedef struct FzFloatArr { double *d; int len; int cap; } FzFloatArr;
+
+static FzFloatArr *fz_floatarr_new(void) {
+    FzFloatArr *a = (FzFloatArr *)fz_alloc(sizeof(FzFloatArr), "float[]");
+    a->len = 0; a->cap = 4;
+    a->d = (double *)fz_alloc(sizeof(double) * (size_t)a->cap, "float[].body");
+    return a;
+}
+static void fz_floatarr_push(FzFloatArr *a, double v) {
+    if (a->len == a->cap) {
+        a->cap *= 2;
+        a->d = (double *)fz_realloc(a->d, sizeof(double) * (size_t)a->cap);
+    }
+    a->d[a->len++] = v;
+}
+static double fz_floatarr_pop(FzFloatArr *a) {
+    if (a->len <= 0) fz_panic("pop() from an empty float[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_floatarr_free(FzFloatArr *a) {
+    if (!a) return;
+    fz_untrack(a->d); free(a->d);
+    fz_untrack(a); free(a);
+}
+
+static double fz_floatarr_get(FzFloatArr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        fprintf(stderr, "fz: %s:%d: error: index %d is out of bounds (len %d)\n", f, ln, i, a->len);
+        exit(1);
+    }
+    return a->d[i];
+}
+static void fz_floatarr_set(FzFloatArr *a, int i, double v, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        fprintf(stderr, "fz: %s:%d: error: index %d is out of bounds (len %d)\n", f, ln, i, a->len);
+        exit(1);
+    }
+    a->d[i] = v;
+}
+static double fz_floatarr_sum(FzFloatArr *a) {
+    double s = 0.0; int i;
+    for (i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static double fz_floatarr_avg(FzFloatArr *a) {
+    if (a->len == 0) return 0.0;
+    return fz_floatarr_sum(a) / (double)a->len;
+}
+
+static void fz_floatarr_insert(FzFloatArr *a, int i, double v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        fprintf(stderr, "fz: %s:%d: error: insert index %d out of range (len %d)\n", f, ln, i, a->len);
+        exit(1);
+    }
+    fz_floatarr_push(a, 0.0);
+    int k;
+    for (k = a->len - 1; k > i; k--) a->d[k] = a->d[k - 1];
+    a->d[i] = v;
+}
+static double fz_floatarr_remove(FzFloatArr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        fprintf(stderr, "fz: %s:%d: error: remove index %d out of range (len %d)\n", f, ln, i, a->len);
+        exit(1);
+    }
+    double v = a->d[i];
+    int k;
+    for (k = i; k < a->len - 1; k++) a->d[k] = a->d[k + 1];
+    a->len--;
+    return v;
+}
+static void fz_floatarr_clear(FzFloatArr *a) { a->len = 0; }
+static void fz_floatarr_reverse(FzFloatArr *a) {
+    int i, j;
+    for (i = 0, j = a->len - 1; i < j; i++, j--) {
+        double t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static void fz_floatarr_sort(FzFloatArr *a) {
+    int i, j;
+    for (i = 1; i < a->len; i++) {
+        double v = a->d[i];
+        for (j = i - 1; j >= 0 && a->d[j] > v; j--) a->d[j + 1] = a->d[j];
+        a->d[j + 1] = v;
+    }
+}
+
+/* ---------------- process + file ---------------- */
+
+static int fz_last_status = 0;
+
+/* Run a shell command, return stdout+stderr as one owned string.
+   The exit status is stashed for status(). */
+static FzString *fz_exec(FzString *cmd) {
+    size_t n = (size_t)cmd->len;
+    const char *cs = cmd->data;
+    char *full = (char *)fz_alloc(n + 8, "exec.cmd");
+    memcpy(full, cs, n);
+    memcpy(full + n, " 2>&1", 6);
+
+    FILE *p = popen(full, "r");
+    if (!p) {
+        fz_last_status = -1;
+        return fz_str_new("", 0);
+    }
+    size_t cap = 256, len = 0;
+    char *buf = (char *)fz_alloc(cap, "string.body");
+    size_t got;
+    while ((got = fread(buf + len, 1, cap - len - 1, p)) > 0) {
+        len += got;
+        if (len + 1 >= cap) {
+            size_t nc = cap * 2;
+            char *nb = (char *)fz_alloc(nc, "string.body");
+            memcpy(nb, buf, len);
+            buf = nb; cap = nc;
+        }
+    }
+    buf[len] = 0;
+    int rc = pclose(p);
+    if (rc == -1) fz_last_status = -1;
+    else if (WIFEXITED(rc)) fz_last_status = WEXITSTATUS(rc);
+    else fz_last_status = 128 + (WIFSIGNALED(rc) ? WTERMSIG(rc) : 0);
+    FzString *out = fz_str_new(buf, (int)len);
+    fz_untrack(full); free(full);
+    fz_untrack(buf);  free(buf);
+    return out;
+}
+
+static int fz_status(void) { return fz_last_status; }
+
+static FzString *fz_env(FzString *name) {
+    const char *v = getenv(name->data);
+    return fz_str_new(v ? v : "", v ? (int)strlen(v) : 0);
+}
+
+static FzString *fz_read_file(FzString *path, const char *f, int ln) {
+    FILE *fp = fopen(path->data, "rb");
+    if (!fp) {
+        fprintf(stderr, "fz: %s:%d: error: cannot open '%s' for reading\n", f, ln, path->data);
+        exit(1);
+    }
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz < 0) sz = 0;
+    char *buf = (char *)fz_alloc((size_t)sz + 1, "string.body");
+    size_t rd = fread(buf, 1, (size_t)sz, fp);
+    buf[rd] = 0;
+    fclose(fp);
+    FzString *out = fz_str_new(buf, (int)rd);
+    fz_untrack(buf); free(buf);
+    return out;
+}
+
+static int fz_write_file(FzString *path, FzString *text) {
+    FILE *fp = fopen(path->data, "wb");
+    if (!fp) return -1;
+    size_t n = (size_t)text->len;
+    size_t wr = fwrite(text->data, 1, n, fp);
+    fclose(fp);
+    return (int)wr;
+}
 #endif /* FZ_RUNTIME_H */

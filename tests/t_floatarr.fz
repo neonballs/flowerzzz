@@ -1,0 +1,14 @@
+exists float[] xs = [1.5, 2.5, 3.0];
+print(xs.len);
+print(xs[0]);
+xs.push(4.5);
+print(xs.len);
+print(sum(xs));
+print(avg(xs));
+xs.sort();
+print(xs[0]);
+print(xs[3]);
+print(xs.pop());
+xs.reverse();
+print(xs[0]);
+free(xs);

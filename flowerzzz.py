@@ -35,7 +35,7 @@ class FzError(Exception):
 KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'whory', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
-    'void', 'int', 'bool', 'string', 'range', 'print', 'break', 'continue',
+    'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'break', 'continue',
     'to_string',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||',
@@ -76,6 +76,11 @@ def lex(src, fname):
         if c.isdigit():
             j = i
             while j < n and src[j].isdigit(): j += 1
+            # 12.5 is a float; 12.len and arr[0].x stay int + member access
+            if j + 1 < n and src[j] == '.' and src[j + 1].isdigit():
+                j += 1
+                while j < n and src[j].isdigit(): j += 1
+                toks.append(('FLOAT', src[i:j], line)); i = j; continue
             toks.append(('INT', src[i:j], line)); i = j; continue
         if c.isalpha() or c == '_':
             j = i
@@ -145,7 +150,7 @@ class Parser:
 
     def parse_type(self):
         t = self.tok()
-        if t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'void'):
+        if t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'float', 'void'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID':
             self.adv(); ty = ('class', t[1])
@@ -363,6 +368,8 @@ class Parser:
         t = self.tok(); line = t[2]
         if t[0] == 'INT':
             self.adv(); return {'t': 'Int', 'v': int(t[1]), 'line': line}
+        if t[0] == 'FLOAT':
+            self.adv(); return {'t': 'Float', 'v': t[1], 'line': line}
         if t[0] == 'STR':
             self.adv(); return {'t': 'Str', 'v': t[1], 'line': line}
         if t[0] == 'KW' and t[1] in ('true', 'false'):
@@ -396,8 +403,40 @@ class Parser:
 
 
 # ---------------------------------------------------------------- types
-CT = {'int': 'int', 'bool': 'int', 'string': 'FzString *', 'void': 'void'}
-AK = {'int': 'int', 'string': 'str', 'bool': 'bool'}
+CT = {'int': 'int', 'bool': 'int', 'string': 'FzString *', 'void': 'void',
+      'float': 'double'}
+AK = {'int': 'int', 'string': 'str', 'bool': 'bool', 'float': 'float'}
+
+
+def numeric(a, b):
+    """Common numeric type of two operands, or None if either is not a number."""
+    if a == ('float',) or b == ('float',):
+        if a in (('int',), ('float',)) and b in (('int',), ('float',)):
+            return 'float'
+        return None
+    if a == ('int',) and b == ('int',):
+        return 'int'
+    return None
+
+
+def coerce(code, have, want):
+    """Emit an implicit widening conversion. Only int -> float exists."""
+    if have == want:
+        return code
+    if want == 'float' and have == ('int',):
+        return '((double)(%s))' % code
+    return code
+
+
+def assignable(dst, src):
+    """dst = src is legal when the types match, or when an int widens to a float."""
+    return dst == src or (dst == ('float',) and src == ('int',))
+
+
+def widen(code, src, dst):
+    if src == dst:
+        return code
+    return coerce(code, src, dst)
 
 
 def tname(t):
@@ -410,7 +449,8 @@ def ctype(t):
     if t[0] == 'array':
         e = t[1]
         if e[0] == 'class': return 'FzPtrArr *'
-        return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *'}[e[0]]
+        return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
+                'float': 'FzFloatArr *'}[e[0]]
     if t[0] == 'class': return t[1] + ' *'
     return CT[t[0]]
 
@@ -453,6 +493,38 @@ STDLIB = {
 
     'read_line':{'args': [], 'ret': ('string',), 'tmpl': 'fz_read_line()'},
     'read_int': {'args': [], 'ret': ('int',), 'tmpl': 'fz_read_int()'},
+
+    # ---- process and file ----
+    # exec runs the command through /bin/sh and hands back stdout+stderr merged.
+    # The exit status is stashed for status(), so one call gives you both.
+    'exec':     {'args': [('string',)], 'ret': ('string',), 'tmpl': 'fz_exec(%s)'},
+    'status':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_status()'},
+    'env':      {'args': [('string',)], 'ret': ('string',), 'tmpl': 'fz_env(%s)'},
+    'read_file':{'args': [('string',)], 'ret': ('string',),
+                 'tmpl': 'fz_read_file(%s, __FILE__, __LINE__)'},
+    'write_file':{'args': [('string',), ('string',)], 'ret': ('int',),
+                 'tmpl': 'fz_write_file(%s, %s)'},
+
+    # ---- conversions ----
+    'to_int':   {'args': [('float',)], 'ret': ('int',),
+                 'tmpl': 'fz_float_to_int(%s, __FILE__, __LINE__)'},
+    'to_float': {'args': [('int',)], 'ret': ('float',), 'tmpl': '((double)(%s))'},
+    'fmod':     {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fmod(%s, %s)'},
+}
+
+# float variants of the numeric builtins. Chosen automatically when any
+# argument is a float; otherwise the int version in STDLIB is used.
+FSTDLIB = {
+    'abs':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_fabs(%s)'},
+    'min':      {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fz_fmin(%s, %s)'},
+    'max':      {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fz_fmax(%s, %s)'},
+    'clamp':    {'args': [('float',), ('float',), ('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_fclamp(%s, %s, %s)'},
+    'sqrt':     {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_fsqrt(%s, __FILE__, __LINE__)'},
+    'pow':      {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fz_fpow(%s, %s)'},
+    'sum':      {'args': [('array', ('float',))], 'ret': ('float',), 'tmpl': 'fz_floatarr_sum(%s)'},
+    'avg':      {'args': [('array', ('float',))], 'ret': ('float',), 'tmpl': 'fz_floatarr_avg(%s)'},
 }
 
 def is_owned(t):
@@ -783,16 +855,17 @@ class Compiler:
         elif k == 'Exists':
             t = node['type']
             if node['init'] is None:
-                if t not in (('int',), ('bool',)):
+                if t not in (('int',), ('bool',), ('float',)):
                     raise FzError("a %s must be given a value when it exists" % tname(t), node['line'])
-                self.emit('%s v_%s = 0;' % (ctype(t), node['name']))
+                self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
+                                            '0.0' if t == ('float',) else '0'))
             else:
                 c, ct, tmp = self.expr(node['init'], env)
                 self.need(c, node['init'])
-                if ct != t:
+                if not assignable(t, ct):
                     raise FzError("'%s' exists as %s, but you gave it %s"
                                   % (node['name'], tname(t), tname(ct)), node['line'])
-                self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
+                self.emit('%s v_%s = %s;' % (ctype(t), node['name'], widen(c, ct, t)))
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
             self.flush()
@@ -807,12 +880,12 @@ class Compiler:
                 if slot is None:
                     raise FzError("there exists no '%s' here" % tgt['name'], node['line'])
                 tt, cn = slot
-                if tt != ct:
+                if not assignable(tt, ct):
                     raise FzError("cannot put %s into %s '%s'"
                                   % (tname(ct), tname(tt), tgt['name']), node['line'])
                 if is_owned(tt) and not alias:
                     self.emit(free_stmt(cn, tt))
-                self.emit('%s = %s;' % (cn, c))
+                self.emit('%s = %s;' % (cn, widen(c, ct, tt)))
             elif tgt['t'] == 'Field':
                 oc, ot, otmp = self.expr(tgt['obj'], env)
                 self.need(oc, tgt['obj'])
@@ -820,9 +893,10 @@ class Compiler:
                     raise FzError("only a skeleton has fields", node['line'])
                 fs = self.field_of(ot[1], tgt['name'], node['line'])
                 self.check_vis(fs, ot[1], env, node['line'])
-                if fs['type'] != ct:
+                if not assignable(fs['type'], ct):
                     raise FzError("field '%s' is %s, not %s"
                                   % (tgt['name'], tname(fs['type']), tname(ct)), node['line'])
+                c = widen(c, ct, fs['type'])
                 o = self.materialize(oc, ot)
                 if is_owned(fs['type']) and not alias:
                     self.emit(free_stmt('%s->f_%s' % (o, tgt['name']), fs['type']))
@@ -832,8 +906,9 @@ class Compiler:
                 self.need(oc, tgt['obj'])
                 if ot[0] != 'array':
                     raise FzError("only an array can be indexed", node['line'])
-                if ot[1] != ct:
+                if not assignable(ot[1], ct):
                     raise FzError("array holds %s, not %s" % (tname(ot[1]), tname(ct)), node['line'])
+                c = widen(c, ct, ot[1])
                 ic, it_, itmp = self.expr(tgt['idx'], env)
                 if it_ != ('int',):
                     raise FzError("an index must be int, not %s" % tname(it_), node['line'])
@@ -883,17 +958,19 @@ class Compiler:
             c, ct, tmp = self.expr(node['value'], env)
             self.need(c, node['value'])
             if tt == ('string',) and op == '+':
-                if ct not in (('string',), ('int',), ('bool',)):
+                if ct not in (('string',), ('int',), ('bool',), ('float',)):
                     raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
                 fn = {('string',): 'fz_concat_ss', ('int',): 'fz_concat_si',
-                      ('bool',): 'fz_concat_sb'}[ct]
+                      ('bool',): 'fz_concat_sb', ('float',): 'fz_concat_sf'}[ct]
                 self.emit('{ FzString *__cat = %s(%s, %s); fz_str_free(%s); %s = __cat; }'
                           % (fn, lv, c, lv, lv))
-            elif tt != ('int',):
-                raise FzError('%s= only works on int and string, not %s'
+            elif tt not in (('int',), ('float',)):
+                raise FzError('%s= only works on numbers and strings, not %s'
                               % (op, tname(tt)), node['line'])
-            elif tt != ct:
+            elif not assignable(tt, ct):
                 raise FzError('cannot put %s into %s' % (tname(ct), tname(tt)), node['line'])
+            elif tt == ('float',):
+                self.emit('%s = %s %s (double)(%s);' % (lv, lv, op, c))
             elif op == '+':
                 self.emit('%s = %s + %s;' % (lv, lv, c))
             elif op == '-':
@@ -1022,6 +1099,7 @@ class Compiler:
         k = node['t']
 
         if k == 'Int': return (str(node['v']), ('int',), None)
+        if k == 'Float': return (node['v'], ('float',), None)
         if k == 'Bool': return ('1' if node['v'] else '0', ('bool',), None)
         if k == 'Str': return (self.lit(node['v']), ('string',), None)
 
@@ -1037,8 +1115,9 @@ class Compiler:
             if node['op'] == '!':
                 if t != ('bool',): raise FzError('! needs a bool, got %s' % tname(t), node['line'])
                 return ('(!%s)' % c, ('bool',), None)
-            if t != ('int',): raise FzError('unary - needs an int, got %s' % tname(t), node['line'])
-            return ('(-%s)' % c, ('int',), None)
+            if t not in (('int',), ('float',)):
+                raise FzError('unary - needs a number, got %s' % tname(t), node['line'])
+            return ('(-%s)' % c, t, None)
 
         if k == 'Bin':
             lc, lt, ltmp = self.expr(node['left'], env)
@@ -1054,6 +1133,8 @@ class Compiler:
                         (('int',), ('string',)): 'fz_concat_is',
                         (('string',), ('bool',)): 'fz_concat_sb',
                         (('bool',), ('string',)): 'fz_concat_bs',
+                        (('string',), ('float',)): 'fz_concat_sf',
+                        (('float',), ('string',)): 'fz_concat_fs',
                     }
                     fn = table.get((lt, rt))
                     if fn is None:
@@ -1063,19 +1144,28 @@ class Compiler:
                     self.emit('FzString *%s = %s(%s, %s);' % (tmp, fn, lc, rc))
                     self.add_temp(tmp, ('string',))
                     return (tmp, ('string',), tmp)
-                if lt != ('int',) or rt != ('int',):
-                    raise FzError('+ needs two ints or a string, got %s and %s'
+                num = numeric(lt, rt)
+                if num is None:
+                    raise FzError('+ needs two numbers or a string, got %s and %s'
                                   % (tname(lt), tname(rt)), node['line'])
-                return ('(%s + %s)' % (lc, rc), ('int',), None)
+                return ('(%s + %s)' % (coerce(lc, lt, num), coerce(rc, rt, num)), (num,), None)
 
             if op in ('-', '*'):
-                if lt != ('int',) or rt != ('int',):
-                    raise FzError('%s needs two ints, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
-                return ('(%s %s %s)' % (lc, op, rc), ('int',), None)
+                num = numeric(lt, rt)
+                if num is None:
+                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                return ('(%s %s %s)' % (coerce(lc, lt, num), op, coerce(rc, rt, num)), (num,), None)
 
             if op in ('/', '%'):
-                if lt != ('int',) or rt != ('int',):
-                    raise FzError('%s needs two ints, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                num = numeric(lt, rt)
+                if num is None:
+                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                if num == 'float':
+                    if op == '%':
+                        raise FzError('% on floats is not defined - use fmod(x, y)', node['line'])
+                    return ('fz_fdiv(%s, %s, "%s", %d)'
+                            % (coerce(lc, lt, 'float'), coerce(rc, rt, 'float'),
+                               os.path.basename(self.fname), node['line']), ('float',), None)
                 fn = 'fz_div' if op == '/' else 'fz_mod'
                 return ('%s(%s, %s, "%s", %d)' % (fn, lc, rc, os.path.basename(self.fname), node['line']),
                         ('int',), None)
@@ -1085,15 +1175,19 @@ class Compiler:
                     e = 'fz_str_eq(%s, %s)' % (lc, rc)
                 elif lt == rt and lt in (('int',), ('bool',)):
                     e = '(%s %s %s)' % (lc, op, rc)
+                elif numeric(lt, rt) is not None:
+                    m = numeric(lt, rt)
+                    e = '(%s %s %s)' % (coerce(lc, lt, m), op, coerce(rc, rt, m))
                 else:
                     raise FzError('cannot compare %s with %s' % (tname(lt), tname(rt)), node['line'])
                 if op == '!=': e = '(!%s)' % e
                 return (e, ('bool',), None)
 
             if op in ('<', '>', '<=', '>='):
-                if lt != ('int',) or rt != ('int',):
-                    raise FzError('%s needs two ints, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
-                return ('(%s %s %s)' % (lc, op, rc), ('bool',), None)
+                m = numeric(lt, rt)
+                if m is None:
+                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                return ('(%s %s %s)' % (coerce(lc, lt, m), op, coerce(rc, rt, m)), ('bool',), None)
 
             if op in ('&&', '||'):
                 if lt != ('bool',) or rt != ('bool',):
@@ -1174,10 +1268,10 @@ class Compiler:
             for a, (pt, pn, _) in zip(node['args'], params):
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t != pt:
+                if not assignable(pt, t):
                     raise FzError("parameter '%s' of '%s' is %s, not %s"
                                   % (pn, node['name'], tname(pt), tname(t)), node['line'])
-                argv.append((c, tmp))
+                argv.append((widen(c, t, pt), tmp))
             tv = self.newtmp('n')
             self.emit('%s *%s = %s_new(%s);' % (node['name'], tv, node['name'], ', '.join(c for c, _ in argv)))
             for _, tmp in argv:
@@ -1203,10 +1297,10 @@ class Compiler:
                         raise FzError('%s needs a %s' % (nm, what), ln)
                     c, ct, tmp = self.expr(args[i], env)
                     self.need(c, args[i])
-                    if ct != t:
+                    if not assignable(t, ct):
                         raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
                     if tmp: self.escape(tmp)
-                    return c
+                    return widen(c, ct, t)
 
                 if nm == 'push':
                     if len(args) != 1:
@@ -1244,9 +1338,10 @@ class Compiler:
                     return ('fz_%sarr_find(%s, %s)' % (kind, o, c), ('int',), None)
                 if nm == 'sort':
                     if args: raise FzError('sort takes no arguments', ln)
-                    if et != ('int',):
-                        raise FzError('sort() only works on int[] for now', ln)
-                    self.emit('fz_intarr_sort(%s);' % o)
+                    if et not in (('int',), ('float',)):
+                        raise FzError('sort() needs an int[] or a float[], not %s'
+                                      % tname(ot), ln)
+                    self.emit('fz_%sarr_sort(%s);' % (arr_kind(ot), o))
                     return (None, ('void',), None)
                 raise FzError('an array has no procedure %r - it has push, pop, insert, '
                               'remove, clear, reverse, contains, index_of, sort, len' % nm, ln)
@@ -1261,10 +1356,10 @@ class Compiler:
             for a, (pt, pn, _) in zip(node['args'], m['params']):
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t != pt:
+                if not assignable(pt, t):
                     raise FzError("parameter '%s' of '%s' is %s, not %s"
                                   % (pn, nm, tname(pt), tname(t)), node['line'])
-                argv.append((c, tmp))
+                argv.append((widen(c, t, pt), tmp))
             call = '%s_%s(%s)' % (ot[1], nm, ', '.join([o] + [c for c, _ in argv]))
             for _, tmp in argv:
                 if tmp: self.escape(tmp)
@@ -1281,7 +1376,7 @@ class Compiler:
                 c, t, tmp = self.expr(node['args'][0], env)
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_print_int', ('bool',): 'fz_print_bool',
-                      ('string',): 'fz_print_str'}.get(t)
+                      ('string',): 'fz_print_str', ('float',): 'fz_print_float'}.get(t)
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -1293,7 +1388,7 @@ class Compiler:
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
                 fn = {('int',): 'fz_str_of_int', ('bool',): 'fz_str_of_bool',
-                      ('string',): 'fz_str_copy'}.get(t)
+                      ('string',): 'fz_str_copy', ('float',): 'fz_str_of_float'}.get(t)
                 if fn is None:
                     raise FzError('cannot turn a %s into a string' % tname(t), node['line'])
                 if tmp: self.escape(tmp)
@@ -1327,19 +1422,31 @@ class Compiler:
                 self.add_temp(tv, at)
                 return (tv, at, tv)
             f = self.fn.get(nm)
-            if f is None and nm in STDLIB:
-                spec = STDLIB[nm]
+            if f is None and (nm in STDLIB or nm in FSTDLIB):
+                spec = STDLIB.get(nm) or FSTDLIB[nm]
                 if len(node['args']) != len(spec['args']):
                     raise FzError("'%s' takes %d argument(s), you gave %d"
                                   % (nm, len(spec['args']), len(node['args'])), node['line'])
-                sargv = []
-                for a, pt in zip(node['args'], spec['args']):
+                sargv, stypes = [], []
+                for a in node['args']:
                     c, t, tmp = self.expr(a, env)
                     self.need(c, a)
-                    if t != pt:
+                    sargv.append((c, tmp)); stypes.append(t)
+                # if any argument is a float and a float overload exists, take it
+                def _has_float(t):
+                    return t == ('float',) or (t[0] == 'array' and t[1] == ('float',))
+                if nm in FSTDLIB and any(_has_float(t) for t in stypes) \
+                        and len(FSTDLIB[nm]['args']) == len(stypes):
+                    spec = FSTDLIB[nm]
+                elif nm in STDLIB and len(STDLIB[nm]['args']) == len(stypes):
+                    spec = STDLIB[nm]
+                sargv2 = []
+                for (c, tmp), pt, t in zip(sargv, spec['args'], stypes):
+                    if not assignable(pt, t):
                         raise FzError("argument %d of '%s' must be %s, not %s"
-                                      % (len(sargv) + 1, nm, tname(pt), tname(t)), node['line'])
-                    sargv.append((c, tmp))
+                                      % (len(sargv2) + 1, nm, tname(pt), tname(t)), node['line'])
+                    sargv2.append((widen(c, t, pt), tmp))
+                sargv = sargv2
                 scall = spec['tmpl'] % tuple(c for c, _ in sargv)
                 for _, tmp in sargv:
                     if tmp: self.escape(tmp)
@@ -1356,10 +1463,10 @@ class Compiler:
             for a, (pt, pn, _) in zip(node['args'], f['params']):
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t != pt:
+                if not assignable(pt, t):
                     raise FzError("parameter '%s' of '%s' is %s, not %s"
                                   % (pn, nm, tname(pt), tname(t)), node['line'])
-                argv.append((c, tmp))
+                argv.append((widen(c, t, pt), tmp))
             call = 'fz_%s(%s)' % (nm, ', '.join(c for c, _ in argv))
             for _, tmp in argv:
                 if tmp: self.escape(tmp)
@@ -1377,7 +1484,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

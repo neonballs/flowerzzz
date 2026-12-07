@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 — floats and the shell
+
+**Floats.** A real second numeric type. `3.0` is a float, `3` is an int, and
+int widens to float automatically while float never narrows — `to_int(x)` is
+how you say you meant it. Float division, float comparisons, float struct
+fields, `float[]` with the full array API including `sort()`, and float
+overloads of `abs min max clamp sqrt pow`. `%` is refused on floats; use
+`fmod`. Division by zero on floats aborts instead of producing infinity.
+
+**Process and files.** `exec(cmd)` runs a command through `/bin/sh` with
+stderr merged into stdout and returns it as an owned string; `status()` gives
+the exit code of that call. Also `env(name)`, `read_file(path)` and
+`write_file(path, text)`.
+
 ## 1.2.0 - standard library
 
 Built-in procedures: math (abs, min, max, clamp, sign, sqrt, pow, random, seed),
