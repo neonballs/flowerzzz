@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.9.4" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.9.5" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -39,6 +39,13 @@ Write the generated C to
 Default is the input filename with its extension replaced by
 .BR .c .
 The binary is written next to the C file with no extension.
+.TP
+.BI \-\-threads " N"
+Cap the horseback worker pool at
+.I N
+threads instead of one per core. The pool is created on the first
+.B horseback
+statement; setting this changes nothing for a program that never uses one.
 .TP
 .B \-\-emit-c
 Stop after writing the C file. Print its path to stdout. Do not invoke
@@ -175,6 +182,7 @@ status	int status()	exit code of the last exec
 env	string env(string name)	environment value, or ""
 read_file	string read_file(path)	whole file; aborts if unreadable
 write_file	int write_file(path, text)	bytes written, or \-1
+args	string[] args()	the arguments, owned; no program name
 .TE
 .PP
 .B exec
@@ -198,6 +206,20 @@ free(out);
 The returned string is owned and must be freed.
 .B write_file
 writes exactly the bytes of the string, with no newline added.
+.PP
+.B args()
+returns a fresh array of the arguments the program was started with,
+.I excluding
+the program name. It is owned: free the array when you are done.
+Passing arguments through to a tool is the usual reason to want it.
+.PP
+.RS 4
+.nf
+forall a in args() { println(a); }
+exists string[] av = args();
+free(av);
+.fi
+.RE
 .SS Strings
 .TS
 lb lb lb
@@ -227,21 +249,33 @@ lb lb lb
 l l l.
 Name	Signature	Meaning
 _
-first	T first(T[])	first; aborts if empty
-last	T last(T[])	last; aborts if empty
-slice	T[] slice(T[], int, int)	elements [a, b) copied
-count	int count(T[], T)	how many equal it
-concat	T[] concat(T[], T[])	both, as a fresh array
-copy	T[] copy(T[])	a fresh array, same elements
-fill	void fill(T[], T)	set every element
-unique	T[] unique(T[])	first wins, order kept
-shuffle	void shuffle(T[])	reorder in place
-binary_search	int binary_search(int[], int)	index, or \-(insertion)\-1
-join	string join(string[], string)	join with a separator
-sum	int sum(int[])	total
-avg	int avg(int[])	mean, truncated; 0 for an empty array
-min_of	int min_of(int[])	smallest; 0 for an empty array
-max_of	int max_of(int[])	largest; 0 for an empty array
+push	void a.push(T)	append; copied, or moved for a skeleton
+pop	T a.pop()	remove and return the last; aborts if empty
+insert	void a.insert(int, T)	insert before an index
+remove	T a.remove(int)	remove at an index, shifting the rest
+clear	void a.clear()	drop every element, keep the array
+first	T a.first()	first; aborts if empty
+last	T a.last()	last; aborts if empty
+slice	T[] a.slice(int, int)	elements [a, b) copied
+count	int a.count(T)	how many equal it
+concat	T[] a.concat(T[])	both, as a fresh array
+copy	T[] a.copy()	a fresh array, same elements
+fill	void a.fill(T)	set every element
+unique	T[] a.unique()	first wins, order kept
+shuffle	void a.shuffle()	reorder in place
+reverse	void a.reverse()	reverse in place
+sort	void a.sort()	ascending, in place
+contains	bool a.contains(T)	whether any element equals it
+index_of	int a.index_of(T)	first match, or \-1
+binary_search	int a.binary_search(T)	index or \-(insertion)\-1; sorted only
+join	string a.join(string)	join with a separator
+sum	int sum(int[])	total; also a.sum()
+avg	int avg(int[])	mean, truncated; 0 for an empty array; also a.avg()
+min_of	int min_of(int[])	smallest; aborts on an empty array
+max_of	int max_of(int[])	largest; aborts on an empty array
+min	T a.min()	smallest; aborts if empty
+max	T a.max()	largest; aborts if empty
+len	int a.len	how many elements
 .TE
 .PP
 .BR slice ,

@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.9.5 — the man pages, audited against the compiler
+
+Documentation only, plus one real index bug. Every claim below was tested by
+compiling it.
+
+**The array table was describing functions that do not exist.** `man fz` listed
+`first`, `last`, `slice`, `count`, `concat`, `copy`, `fill`, `unique`,
+`shuffle` and `binary_search` as free functions with signatures like
+`T first(T[])`. They are methods. Every one of them failed to compile as
+written. The table now reads `T a.first()` and includes the methods that were
+missing entirely: `push`, `pop`, `insert`, `remove`, `clear`, `reverse`,
+`sort`, `contains`, `index_of`, `len`. `min_of`/`max_of` (free) and
+`min`/`max` (method) are now distinguished instead of conflated.
+
+**The ownership rules in `man fzlib` were three releases stale.** It said
+freeing a variable and then assigning to it is a double free — 2.9.3 made that
+safe. It said `a.push(s)` stores an alias — it copies, and freeing `s`
+afterwards is fine. It said `s[i]` is a view you must not free — it is an owned
+one-character string you must free. All three rewritten, and a fifth rule added
+for the one case the compiler catches for you: a skeleton pushed into a
+container is moved, and using it afterwards is a compile error.
+
+**`nnx` was missing from `man fzlib` entirely**, as were the module's public
+procedures in `fz search`. `man fzlib` also said "thirteen libraries"; there
+are seventeen.
+
+**Twenty library procedures had no man entry** and are now listed: `algox`
+(`kth_smallest`, `longest_run`, `max_index`, `min_index`, `repeat_val`,
+`zip_sum`), `strx` (`chomp`, `count_of`, `is_blank`, `is_lower`, `is_upper`,
+`repeat_n`, `pad_left`, `pad_right`), `mathx` (`digit_count`, `reverse_int`,
+`is_palindrome_num`), `httpx` (`query`, `url_encode`), `jsonx` (`quote`).
+
+**`args()` and `--threads` were undocumented.** `args()` returns the arguments
+without the program name.
+
+**The compiler's own error hints named eight functions that do not exist** —
+`getenv`, `exists_file`, `append_file`, `remove_file`, `str`, `len`, `eprint`,
+`eprintln`. A typo would have been answered with a suggestion that also fails
+to compile. The hint table now holds only real names, and `env` (the actual
+spelling) is in it.
+
+**Index bug: signatures that wrap across lines were invisible.** The lib parser
+matched a whole declaration on one line, so any procedure whose parameter list
+wrapped was silently absent from `fz search` and from the audit. `nn_train_step`
+is written that way, which is how it surfaced. The parser now folds an
+unbalanced parameter list onto one line. Library procedure count in the index
+went from 152 to 279 — those ~127 were there all along, just unsearchable.
+
+Audit clean: 36 builtins, 279 library procedures, 196 man-page names, no
+lies in either direction. Suite still 77 passing.
+
 ## 2.9.4 — nnx, and a leak in `+=`
 
 `lib/nnx.fz` — a tiny neural network. Neurons, a flat row-major layer, a

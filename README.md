@@ -64,7 +64,7 @@ them against each other:
   audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
             checked against fz.1, fzlib.7
 
-  36 builtins, 152 library procedures, 170 names in the man pages
+  36 builtins, 279 library procedures, 196 names in the man pages
 
   clean — every builtin is documented, typed right, and every row is real
 ```

@@ -1,6 +1,6 @@
 # The flowerzzz libraries
 
-Thirteen libraries under `lib/`, plus the proof-checking trio. None of them is
+Seventeen libraries under `lib/`, three of which are the proof checker. None of them is
 a builtin: every one is ordinary flowerzzz that compiles to the same auditable
 C as your own code. Read them, fork them, copy a function out — that is the
 point of the language.
@@ -38,7 +38,7 @@ To add your own library directory:
 export FZPATH=$HOME/fzlibs:$FZPATH
 ```
 
-`make install` puts the compiler in `$PREFIX/bin`, the runtime and all thirteen
+`make install` puts the compiler in `$PREFIX/bin`, the runtime and all seventeen
 libraries in `$PREFIX/share/flowerzzz/`, and the manual pages in
 `$PREFIX/share/man/man1`. `$PREFIX` defaults to `~/.local`, so with
 `~/.local/bin` on your `PATH` the libraries are available to every program you

@@ -827,23 +827,16 @@ DOC = {
     ('global', 'read_int'): 'one int from stdin, 0 if it is not one',
     ('global', 'exec'): 'run through /bin/sh, return stdout and stderr merged',
     ('global', 'status'): 'exit status of the last exec',
-    ('global', 'getenv'): 'an environment variable, or ""',
-    ('global', 'exists_file'): 'true if the path exists',
+    ('global', 'env'): 'an environment variable, or ""',
     ('global', 'read_file'): 'whole file as a string, owned',
     ('global', 'write_file'): 'write a string, replacing the file',
-    ('global', 'append_file'): 'add to the end of a file',
-    ('global', 'remove_file'): 'delete a file',
     ('global', 'args'): 'the program arguments, without the program name',
     ('global', 'exit'): 'stop now with a status',
     ('global', 'fmod'): 'floating-point remainder; % is refused on floats',
     ('global', 'to_float'): 'widen to float',
     ('global', 'to_int'): 'truncate toward zero',
-    ('global', 'str'): 'convert a number or bool to an owned string',
-    ('global', 'len'): 'length of a string, in bytes',
     ('global', 'print'): 'write, no newline; frees the string it is given',
     ('global', 'println'): 'write with a newline; frees the string it is given',
-    ('global', 'eprint'): 'write to stderr',
-    ('global', 'eprintln'): 'write to stderr with a newline',
     ('global', 'free'): 'release a value and everything it owns',
 
     ('string', 'substr'): 'a slice, from an index and a length',
@@ -3294,7 +3287,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.4'
+VERSION = '2.9.5'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

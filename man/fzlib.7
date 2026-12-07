@@ -1,5 +1,5 @@
 .\" fzlib(7) - the flowerzzz libraries
-.TH FZLIB 7 "December 2026" "flowerzzz 2.9.4" "Miscellaneous"
+.TH FZLIB 7 "December 2026" "flowerzzz 2.9.5" "Miscellaneous"
 .SH NAME
 fzlib \- the standard libraries shipped with flowerzzz
 .SH DESCRIPTION
@@ -29,7 +29,7 @@ so a project that ships its own copy of a library keeps it.
 .B make install
 places the compiler in
 .IR PREFIX /bin
-and the runtime, the thirteen libraries and these manual pages under
+and the runtime, the seventeen libraries and these manual pages under
 .IR PREFIX /share .
 .I PREFIX
 defaults to
@@ -53,36 +53,74 @@ or
 .I bool
 return values and nothing to free.
 .SH OWNERSHIP RULES
-Four behaviours govern all of these libraries. All four fail silently.
+Five behaviours govern all of these libraries. Only the last one is silent.
 .TP
-.B Assignment frees the old value
+.B Assignment releases the old value
 .B x = y
-frees
+releases whatever
 .B x
-first. Freeing a variable and then assigning to it is a double free.
+was holding before it takes
+.IR y .
+Since 2.9.3
+.B free(x)
+also sets
+.I x
+to null, so freeing a variable and then assigning to it is safe and does not
+double free:
+.PP
+.RS 4
+.nf
+exists string s = "hello";
+free(s);
+s = "world";          // fine; s is null before this line
+.fi
+.RE
 .TP
-.B push stores an alias
+.B A string or array in a container is copied
 .B a.push(s)
-does not copy
-.IR s .
-If
-.I s
-is reassigned afterwards the array points at freed memory. Push
-.B s.copy()
-instead.
+copies
+.IR s ,
+and so does
+.BR a[i] " = s" .
+The array owns its own bytes, so freeing the original afterwards is safe:
+.PP
+.RS 4
+.nf
+exists string s = "hello";
+exists string[] a = ["x"];
+a.push(s);
+free(s);
+println(a[0]);        // still "hello"
+.fi
+.RE
 .TP
-.B An indexed character is a view
+.B A skeleton in a container is moved, and the compiler says so
+Skeletons are not copyable by value, so
+.B a.push(p)
+moves
+.I p
+into the array and the array frees it from then on. Using
+.I p
+again, including freeing it, is a compile error that names the line where it
+was handed over. Use
+.B p.copy()
+if you need two.
+.TP
+.B An indexed character is owned
 .B s[i]
-points into
-.IR s .
-Do not free it. Use
-.B s.substr(i, i+1)
-when an owned string is needed.
+produces a one-character string that you own. Free it:
+.PP
+.RS 4
+.nf
+exists string c = s[1];
+free(c);
+.fi
+.RE
 .TP
 .B Concatenation consumes its operands
 Returning an internal buffer for the caller to concatenate destroys it. Return
 .B buffer.copy()
-instead.
+instead. This is the one rule the compiler cannot catch for you.
 .SH THE LIBRARIES
 .SS strx
 Case conversion and text shaping:
@@ -99,7 +137,15 @@ Case conversion and text shaping:
 .BR zfill ,
 .BR levenshtein ,
 .BR similarity ,
-.BR split_words .
+.BR split_words ,
+.BR chomp ,
+.BR count_of ,
+.BR is_blank ,
+.BR is_lower ,
+.BR is_upper ,
+.BR repeat_n ,
+.BR pad_left ,
+.BR pad_right .
 .SS fmtx
 Numbers for people:
 .BR thousands ,
@@ -141,7 +187,10 @@ These check shape, not existence.
 .BR collatz_len ,
 .BR divisors ,
 .BR is_perfect ,
-.BR join_ints .
+.BR join_ints ,
+.BR digit_count ,
+.BR reverse_int ,
+.BR is_palindrome_num .
 .SS algox
 .BR range_arr ,
 .BR take ,
@@ -156,6 +205,12 @@ These check shape, not existence.
 .BR percentile ,
 .BR moving_avg ,
 .BR flatten ,
+.BR zip_sum ,
+.BR kth_smallest ,
+.BR longest_run ,
+.BR max_index ,
+.BR min_index ,
+.BR repeat_val ,
 .BR fz_sqrt .
 .SS timex
 Calendar arithmetic by civil-from-days:
@@ -226,6 +281,7 @@ releases a whole document. Accessors are
 .BR asNumber ,
 .BR asInt ,
 .BR asBool ,
+.BR quote ,
 and
 .BR emit .
 .SS httpx
@@ -236,6 +292,8 @@ because flowerzzz has no sockets and no FFI. Provides
 .BR get_with ,
 .BR post_json ,
 .BR post_form ,
+.BR query ,
+.BR url_encode ,
 and the
 .B Resp
 skeleton with
@@ -246,6 +304,48 @@ skeleton with
 and
 .BR header .
 It requires curl, and inherits curl's TLS and proxy behaviour.
+.SS nnx
+A tiny neural network. No tensor type and no autodiff: every matrix is a flat
+.BR float[] ,
+row-major, and every gradient is written out by hand. Neuron
+.I j
+owns
+.IR W[j*n_in .. j*n_in+n_in-1] .
+.PP
+Activations:
+.BR sigmoid ,
+.BR dsigmoid .
+Construction:
+.BR nn_zeros ,
+.BR nn_random .
+Single units and layers:
+.BR nn_dot ,
+.BR neuron ,
+.BR nn_layer ,
+.BR nn_forward2 .
+Training:
+.BR nn_train_step ,
+.BR nn_train_xor .
+Reporting:
+.BR nn_xor_table .
+.PP
+Everything returned is owned; free it.
+.B nn_train_xor
+learns XOR to roughly 5e-06 mean loss in 20000 epochs, but use
+.I h
+of at least 3: at
+.I h
+= 2 some seeds settle into the symmetric local minimum where both hidden units
+stay identical and the loss sticks at 0.0625.
+.PP
+.RS 4
+.nf
+use "../lib/nnx.fz";
+seed(7);
+exists float loss = nn_train_xor(20000, 4, 4.0);
+println("converged: " + to_string(loss < 0.001));
+.fi
+.RE
 .SH THE PROOF CHECKER
 .BR lib/logic.fz
 holds formulas in a flat arena.

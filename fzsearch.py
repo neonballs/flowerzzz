@@ -116,8 +116,29 @@ def parse_lib_procs(path):
     meaning. The libs document themselves this way, so the index does not have
     to guess."""
     out, comment, skel = [], '', None
-    for line in open(path, encoding='utf-8', errors='replace'):
-        raw = line.rstrip('\n')
+    raw_lines = open(path, encoding='utf-8', errors='replace').read().split('\n')
+    # A signature may wrap across lines: a parameter list can be long and the
+    # compiler does not care where the newlines fall. Fold such a signature onto
+    # one line so the single regex below still sees a complete declaration.
+    # The tell is an unbalanced '(' with no statement terminator - a call like
+    # `require(a.len == b.len);` closes its parens on the same line.
+    SIG_START = re.compile(r'^\s*[A-Za-z_][A-Za-z0-9_]*\s*\(')
+    folded, buf = [], None
+    for line in raw_lines:
+        if buf is None:
+            if (SIG_START.match(line) and ';' not in line
+                    and line.count('(') > line.count(')')):
+                buf = line.rstrip()
+                continue
+            folded.append(line)
+        else:
+            buf = buf + ' ' + line.strip()
+            if buf.count('(') <= buf.count(')'):
+                folded.append(buf)
+                buf = None
+    if buf is not None:
+        folded.append(buf)
+    for raw in folded:
         stripped = raw.strip()
         if stripped.startswith('//'):
             comment = stripped.lstrip('/').strip()

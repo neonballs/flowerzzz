@@ -24,8 +24,9 @@ dsigmoid(float a) : float {
 
 // ---- construction ----------------------------------------------------
 
-// n zeroes. The literal [0.0] is a one-element seed that is then cleared,
-// which is how every array in this language starts life.
+// The literal [0.0] is a one-element seed that is then cleared, which is how
+// every array in this language starts life.
+// A fresh owned array of n zeroes.
 nn_zeros(int n) : float[] {
     exists float[] out = [0.0];
     out.clear();
@@ -34,8 +35,8 @@ nn_zeros(int n) : float[] {
     return out;
 }
 
-// n values uniform in [-scale, scale). random() is integer-only, so the
-// fraction comes from a large integer range.
+// random() is integer-only, so the fraction comes from a large integer range.
+// A fresh owned array of n values uniform in [-scale, scale).
 nn_random(int n, float scale) : float[] {
     exists float[] out = [0.0];
     out.clear();
@@ -67,8 +68,8 @@ neuron(float[] x, float[] w, float b) : float {
 
 // ---- a layer ---------------------------------------------------------
 
-// n_out neurons reading the same input vector.
 // W is flat and row-major: neuron j owns W[j*n_in .. j*n_in+n_in-1].
+// n_out neurons reading the same input vector, squashed.
 nn_layer(float[] x, float[] W, float[] b, int n_out) : float[] {
     exists int n_in = x.len;
     require(W.len == n_out * n_in);
@@ -102,15 +103,14 @@ nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h) : fl
 
 // ---- training --------------------------------------------------------
 
-// One SGD step on one example. Mutates W1, b1, W2, b2 in place.
-// Returns the loss 0.5*(a2 - target)^2 BEFORE the update.
-//
 // Backprop, written out. With a2 = sigmoid(z2) and a1 = sigmoid(z1):
 //   dL/da2 = a2 - target
 //   dL/dz2 = dL/da2 * a2*(1-a2)                    -> d2
 //   dL/dW2 = d2 * a1        dL/db2 = d2
 //   dL/da1 = d2 * W2        dL/dz1 = that * a1*(1-a1) -> d1
 //   dL/dW1 = d1 * x         dL/db1 = d1
+//
+// One SGD step: mutates the weights in place, returns the loss from before it.
 nn_train_step(float[] x, float target,
               float[] W1, float[] b1, float[] W2, float b2,
               int h, float lr) : float {
@@ -153,6 +153,7 @@ nn_train_step(float[] x, float target,
 // minimum where both hidden units stay identical and the loss sticks at 0.0625.
 // The four weights it learns are thrown away - use the primitives above if
 // you want to keep them.
+// Trains 2->h->1 on XOR and returns the final mean loss.
 nn_train_xor(int epochs, int h, float lr) : float {
     exists float[] x00 = [0.0, 0.0];
     exists float[] x01 = [0.0, 1.0];
