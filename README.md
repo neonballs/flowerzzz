@@ -425,6 +425,8 @@ tests/run_tests.sh    41 tests: 26 behavioural (14 with leak checks), 14 rejecte
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 playground/           index.html, one self-contained page with a JS interpreter
-playground/server.py  optional local server for the same page
+playground/index-server.html  the same page backed by the real compiler
+playground/server.py  optional local server for index-server.html
+playground2beta.html  a virtual machine in one file: tty, drives, disk images
 fz                    wrapper script, symlinked into ~/.local/bin
 ```

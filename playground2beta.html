@@ -1,0 +1,2414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>playground2beta — flowerzzz virtual machine</title>
+<style>
+  :root{
+    --bg:#05070a; --fg:#8dffa8; --dim:#2f6b45; --mid:#4fa96d;
+    --err:#ff6b6b; --warn:#ffd166; --accent:#7ee0ff;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg); color:var(--fg);
+    font:14px/1.45 ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+    overflow:hidden;
+  }
+  body::after{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:99;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);
+    mix-blend-mode:multiply;
+  }
+  #screen{height:100%;display:flex;flex-direction:column;max-width:1100px;margin:0 auto;
+          padding:14px 16px 10px;text-shadow:0 0 6px rgba(120,255,150,.30)}
+  #term{flex:1;overflow-y:auto;white-space:pre-wrap;word-break:break-word;
+        scrollbar-width:thin;scrollbar-color:var(--dim) transparent}
+  #term::-webkit-scrollbar{width:8px}
+  #term::-webkit-scrollbar-thumb{background:var(--dim);border-radius:4px}
+  #term div{min-height:1.45em}
+  .banner{color:var(--accent)}
+  .dim{color:var(--dim);text-shadow:none}
+  .err{color:var(--err)}
+  .warn{color:var(--warn)}
+  .hi{color:var(--accent)}
+  #input{display:flex;flex-wrap:wrap;padding-top:2px}
+  #ip{color:var(--accent);white-space:pre}
+  #ib,#ia{white-space:pre-wrap;word-break:break-all}
+  #ic{background:var(--fg);color:var(--bg);text-shadow:none;animation:blink 1.06s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  #status{
+    display:flex;gap:14px;align-items:center;flex-wrap:wrap;
+    border-top:1px solid var(--dim);margin-top:6px;padding-top:6px;
+    font-size:11px;color:var(--dim);text-shadow:none;letter-spacing:.04em
+  }
+  .lbl{color:var(--dim)}
+  .led{display:inline-block;width:7px;height:7px;border-radius:50%;
+       background:#12201a;border:1px solid var(--dim);margin-right:5px;vertical-align:middle}
+  .led.on{background:var(--fg);box-shadow:0 0 7px var(--fg);border-color:var(--fg)}
+  #bar{flex:1;min-width:80px;height:6px;background:#0d1a12;border:1px solid var(--dim);position:relative}
+  #barf{height:100%;width:0%;background:var(--mid);transition:width .25s}
+  #hidden-file{display:none}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="term" tabindex="0"></div>
+  <div id="input"><span id="ip"></span><span id="ib"></span><span id="ic">&#9608;</span><span id="ia"></span></div>
+  <div id="status">
+    <span><span class="lbl">A:</span> <span class="led" id="led-a"></span><span id="dn-a">empty</span></span>
+    <span><span class="lbl">B:</span> <span class="led" id="led-b"></span><span id="dn-b">empty</span></span>
+    <span><span class="lbl">ram</span> <span id="memtxt">0/64K</span></span>
+    <span id="bar"><span id="barf"></span></span>
+    <span id="clock"></span>
+  </div>
+</div>
+<input type="file" id="hidden-file" accept=".fzd,.img,.bin,application/octet-stream">
+
+<script>
+/* ============================================================
+   flowerzzz core: lexer, parser, interpreter, C emitter, audit.
+   Embedded verbatim from the self-contained playground, so the VM
+   runs the same language implementation rather than a second one.
+   ============================================================ */
+
+"use strict";
+/* ============================================================ lexer */
+const KW = new Set(['skeleton','exists','forall','in','my','whory','hermetic','if','else',
+  'while','return','new','free','true','false','void','int','bool','string','float','range',
+  'print','break','continue','to_string','defer','require','ensure','use','trait','choice','match']);
+const OPS2 = ['==','!=','<=','>=','&&','||','=>','+=','-=','*=','/=','%=','++','--'];
+const OPS1 = '+-*/%<>!=(){}[];,. :'.replace(/ /g,'');
+
+class FzError extends Error {
+  constructor(msg, line, col, fname){ super(msg); this.msg=msg; this.line=line||0; this.col=col||0; this.fname=fname||'main.fz'; }
+}
+
+function lex(src){
+  const toks=[]; let i=0, line=1, bol=0; const n=src.length;
+  const col = p => p - bol + 1;
+  while (i < n){
+    const c = src[i];
+    if (c === '\n'){ line++; i++; bol = i; continue; }
+    if (c === ' ' || c === '\t' || c === '\r'){ i++; continue; }
+    if (src.startsWith('//', i)){ const j = src.indexOf('\n', i); i = j < 0 ? n : j; continue; }
+    if (src.startsWith('/*', i)){
+      const j = src.indexOf('*/', i + 2); const end = j < 0 ? n : j + 2;
+      for (let k = i; k < end; k++) if (src[k] === '\n'){ line++; bol = k + 1; }
+      i = end; continue;
+    }
+    if (c === '"'){
+      let j = i + 1, buf = '';
+      while (j < n && src[j] !== '"'){
+        if (src[j] === '\\'){
+          const e = src[j+1];
+          buf += e === 'n' ? '\n' : e === 't' ? '\t' : e === '\\' ? '\\' : e === '"' ? '"' : e;
+          j += 2;
+        } else { buf += src[j]; j++; }
+      }
+      if (j >= n) throw new FzError('unterminated string', line, col(i));
+      toks.push({t:'str', v:buf, line, col:col(i)}); i = j + 1; continue;
+    }
+    if (/[0-9]/.test(c)){
+      let j = i; while (j < n && /[0-9]/.test(src[j])) j++;
+      let isF = false;
+      if (src[j] === '.' && /[0-9]/.test(src[j+1] || '')){ isF = true; j++; while (j < n && /[0-9]/.test(src[j])) j++; }
+      toks.push({t:isF?'float':'int', v:src.slice(i,j), line, col:col(i)}); i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(c)){
+      let j = i; while (j < n && /[A-Za-z0-9_]/.test(src[j])) j++;
+      const w = src.slice(i, j);
+      toks.push({t: KW.has(w) ? 'kw' : 'id', v:w, line, col:col(i)}); i = j; continue;
+    }
+    const two = src.substr(i, 2);
+    if (OPS2.includes(two)){ toks.push({t:'op', v:two, line, col:col(i)}); i += 2; continue; }
+    if (OPS1.includes(c)){ toks.push({t:'op', v:c, line, col:col(i)}); i++; continue; }
+    throw new FzError('unexpected character ' + JSON.stringify(c), line, col(i));
+  }
+  toks.push({t:'eof', v:'', line, col:col(i)});
+  return toks;
+}
+/* ============================================================ parser */
+const TYPE_WORDS = new Set(['int','bool','string','float','void']);
+
+function parse(toks, fname){
+  let i = 0;
+  const T = (k=0) => toks[Math.min(i+k, toks.length-1)];
+  const at = v => T().v === v && (T().t === 'op' || T().t === 'kw');
+  const atKw = v => T().t === 'kw' && T().v === v;
+  const bad = (msg, t) => { t = t || T(); throw new FzError(msg, t.line, t.col, fname); };
+  const adv = () => toks[i++];
+  const eat = v => { if (!at(v)) bad("expected '" + v + "' but found '" + (T().v || 'end of file') + "'"); return toks[i++]; };
+  const eatId = () => { if (T().t !== 'id') bad("expected a name but found '" + (T().v || 'end of file') + "'"); return adv().v; };
+
+  function parseType(){
+    const t = T();
+    let base;
+    if (t.t === 'kw' && TYPE_WORDS.has(t.v)){ base = adv().v; }
+    else if (t.t === 'id'){ base = adv().v; }
+    else bad("expected a type but found '" + (t.v || 'end of file') + "'");
+    let ty = base;
+    while (at('[')){ adv(); eat(']'); ty += '[]'; }
+    return ty;
+  }
+
+  function parseParams(){
+    eat('(');
+    const ps = [];
+    if (!at(')')){
+      do {
+        const t = T();
+        const ty = parseType();
+        const name = eatId();
+        ps.push({ty, name, line:t.line, col:t.col});
+      } while (at(',') && adv());
+    }
+    eat(')');
+    return ps;
+  }
+
+  function parseBlock(){
+    const t = eat('{');
+    const body = [];
+    while (!at('}')){ if (T().t === 'eof') bad('unexpected end of file - missing }'); body.push(parseStmt()); }
+    eat('}');
+    return {t:'block', body, line:t.line, col:t.col};
+  }
+
+  function parseStmt(){
+    const t = T();
+    const line = t.line, col = t.col;
+
+    if (t.t === 'kw'){
+      switch (t.v){
+        case 'exists': {
+          adv();
+          const ty = parseType();
+          const name = eatId();
+          let init = null;
+          if (at('=')){ adv(); init = parseExpr(); }
+          eat(';');
+          return {t:'exists', ty, name, init, line, col};
+        }
+        case 'if': {
+          adv(); eat('('); const cond = parseExpr(); eat(')');
+          const then = parseBlock();
+          let other = null;
+          if (atKw('else')){ adv(); other = atKw('if') ? parseStmt() : parseBlock(); }
+          return {t:'if', cond, then, other, line, col};
+        }
+        case 'while': {
+          adv(); eat('('); const cond = parseExpr(); eat(')');
+          const body = parseBlock();
+          return {t:'while', cond, body, line, col};
+        }
+        case 'forall': {
+          adv();
+          const name = eatId();
+          if (!atKw('in')) bad("expected 'in'");
+          adv();
+          const iter = parseExpr();
+          const body = parseBlock();
+          return {t:'forall', name, iter, body, line, col};
+        }
+        case 'return': {
+          adv();
+          let e = null;
+          if (!at(';')) e = parseExpr();
+          eat(';');
+          return {t:'return', e, line, col};
+        }
+        case 'break': adv(); eat(';'); return {t:'break', line, col};
+        case 'continue': adv(); eat(';'); return {t:'continue', line, col};
+        case 'defer': {
+          adv();
+          const body = parseBlock();
+          return {t:'defer', body, line, col};
+        }
+        case 'require': case 'ensure': {
+          const kind = adv().v;
+          const start = i;
+          const cond = parseExpr();
+          const src = toks.slice(start, i).map(x => x.t === 'str' ? '"' + x.v + '"' : x.v).join(' ');
+          eat(';');
+          return {t:kind, cond, src, line, col};
+        }
+        case 'match': {
+          adv(); eat('('); const subj = parseExpr(); eat(')');
+          eat('{');
+          const arms = [];
+          while (!at('}')){
+            if (T().t === 'eof') bad('unexpected end of file - missing }');
+            const at0 = T();
+            if (T().t !== 'id') bad('a match arm names a variant');
+            const variant = adv().v;
+            const binds = [];
+            if (at('(')){
+              adv();
+              if (!at(')')){ do { binds.push(eatId()); } while (at(',') && adv()); }
+              eat(')');
+            }
+            eat('=>');
+            const body = at('{') ? parseBlock() : {t:'block', body:[parseStmt()], line:at0.line, col:at0.col};
+            arms.push({variant, binds, body, line:at0.line, col:at0.col});
+          }
+          eat('}');
+          return {t:'match', subj, arms, line, col};
+        }
+        case 'print': {
+          adv(); eat('('); const e = parseExpr(); eat(')'); eat(';');
+          return {t:'print', e, line, col};
+        }
+        case 'free': {
+          adv(); eat('('); const e = parseExpr(); eat(')'); eat(';');
+          return {t:'free', e, line, col};
+        }
+        case 'skeleton': case 'trait': case 'choice': case 'use':
+          bad("'" + t.v + "' is only allowed at the top level", t);
+      }
+    }
+
+    const e = parseExpr();
+    if (at('=')){ adv(); const value = parseExpr(); eat(';'); return {t:'assign', target:e, value, line, col}; }
+    for (const op of ['+=','-=','*=','/=','%=']){
+      if (at(op)){ adv(); const value = parseExpr(); eat(';'); return {t:'compound', op, target:e, value, line, col}; }
+    }
+    eat(';');
+    return {t:'expr', e, line, col};
+  }
+
+  function parseExpr(){ return parseOr(); }
+  function parseOr(){
+    let l = parseAnd();
+    while (at('||')){ const op = adv().v; l = {t:'bin', op, l, r:parseAnd(), line:l.line}; }
+    return l;
+  }
+  function parseAnd(){
+    let l = parseEq();
+    while (at('&&')){ const op = adv().v; l = {t:'bin', op, l, r:parseEq(), line:l.line}; }
+    return l;
+  }
+  function parseEq(){
+    let l = parseCmp();
+    while (at('==') || at('!=')){ const op = adv().v; l = {t:'bin', op, l, r:parseCmp(), line:l.line}; }
+    return l;
+  }
+  function parseCmp(){
+    let l = parseAdd();
+    while (at('<') || at('>') || at('<=') || at('>=')){ const op = adv().v; l = {t:'bin', op, l, r:parseAdd(), line:l.line}; }
+    return l;
+  }
+  function parseAdd(){
+    let l = parseMul();
+    while (at('+') || at('-')){ const op = adv().v; l = {t:'bin', op, l, r:parseMul(), line:l.line}; }
+    return l;
+  }
+  function parseMul(){
+    let l = parseUnary();
+    while (at('*') || at('/') || at('%')){ const op = adv().v; l = {t:'bin', op, l, r:parseUnary(), line:l.line}; }
+    return l;
+  }
+  function parseUnary(){
+    if (at('-') || at('!')){ const op = adv().v; const e = parseUnary(); return {t:'un', op, e, line:e.line}; }
+    return parsePostfix();
+  }
+  function parseArgs(){
+    eat('(');
+    const args = [];
+    if (!at(')')){ do { args.push(parseExpr()); } while (at(',') && adv()); }
+    eat(')');
+    return args;
+  }
+  function parsePostfix(){
+    let e = parsePrimary();
+    for (;;){
+      if (at('.')){
+        adv();
+        const t = T();
+        const name = eatId();
+        if (at('(')) e = {t:'method', obj:e, name, args:parseArgs(), line:t.line, col:t.col};
+        else e = {t:'field', obj:e, name, line:t.line, col:t.col};
+      } else if (at('(')){
+        const args = parseArgs();
+        if (e.t !== 'var') bad('only a named procedure can be called here', {line:e.line, col:e.col||1});
+        e = {t:'call', name:e.name, args, line:e.line, col:e.col||1};
+      } else if (at('[')){
+        adv(); const idx = parseExpr(); eat(']');
+        e = {t:'index', obj:e, idx, line:e.line};
+      } else break;
+    }
+    return e;
+  }
+  function parsePrimary(){
+    const t = T();
+    if (t.t === 'int'){ adv(); return {t:'int', v:parseInt(t.v,10), line:t.line, col:t.col}; }
+    if (t.t === 'float'){ adv(); return {t:'float', v:parseFloat(t.v), line:t.line, col:t.col}; }
+    if (t.t === 'str'){ adv(); return {t:'str', v:t.v, line:t.line, col:t.col}; }
+    if (atKw('true')){ adv(); return {t:'bool', v:true, line:t.line, col:t.col}; }
+    if (atKw('false')){ adv(); return {t:'bool', v:false, line:t.line, col:t.col}; }
+    if (atKw('my')){ adv(); return {t:'var', name:'my', line:t.line, col:t.col}; }
+    if (atKw('new')){
+      adv();
+      const ty = parseType();
+      const args = parseArgs();
+      return {t:'new', ty, args, line:t.line, col:t.col};
+    }
+    if (atKw('range') || atKw('to_string')){
+      adv();
+      const args = parseArgs();
+      return {t:'call', name:t.v, args, line:t.line, col:t.col};
+    }
+    if (t.t === 'id'){
+      adv();
+      return {t:'var', name:t.v, line:t.line, col:t.col};
+    }
+    if (at('(')){ adv(); const e = parseExpr(); eat(')'); return e; }
+    if (at('[')){
+      adv();
+      const items = [];
+      if (!at(']')){ do { items.push(parseExpr()); } while (at(',') && adv()); }
+      eat(']');
+      return {t:'arraylit', items, line:t.line, col:t.col};
+    }
+    bad("unexpected '" + (t.v || 'end of file') + "'", t);
+  }
+
+  function looksLikeDecl(){
+    // find the ')' that closes this parameter list, then see if ':' or '{' follows
+    let depth = 0, k = i + 1;
+    for (; k < toks.length; k++){
+      const v = toks[k].v;
+      if (v === '(') depth++;
+      else if (v === ')'){ depth--; if (depth === 0) break; }
+      else if (toks[k].t === 'eof') return false;
+    }
+    const next = toks[k+1] ? toks[k+1].v : '';
+    return next === ':' || next === '{';
+  }
+
+  /* ---- items ---- */
+  const items = [];
+  while (T().t !== 'eof'){
+    const t = T();
+    if (atKw('use')){
+      adv();
+      if (T().t !== 'str') bad("use needs a file name in quotes");
+      const path = adv().v;
+      eat(';');
+      items.push({t:'use', path, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('trait')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const methods = [];
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const mt = T();
+        const mname = eatId();
+        const params = parseParams();
+        let ret = 'void';
+        if (at(':')){ adv(); ret = parseType(); }
+        eat(';');
+        methods.push({name:mname, params, ret, line:mt.line, col:mt.col});
+      }
+      eat('}');
+      items.push({t:'trait', name, methods, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('choice')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const variants = [];
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const vt = T();
+        if (T().t !== 'id') bad('a choice holds variant names');
+        const vname = adv().v;
+        let fields = [];
+        if (at('(')) fields = parseParams();
+        eat(';');
+        if (variants.some(v => v.name === vname)) bad("choice '" + name + "' already has a variant '" + vname + "'", vt);
+        variants.push({name:vname, fields, line:vt.line, col:vt.col});
+      }
+      eat('}');
+      items.push({t:'choice', name, variants, line:t.line, col:t.col});
+      continue;
+    }
+    if (atKw('skeleton')){
+      adv();
+      const name = eatId();
+      eat('{');
+      const fields = [], methods = [];
+      let ctor = null;
+      while (!at('}')){
+        if (T().t === 'eof') bad('unexpected end of file - missing }');
+        const mt = T();
+        let vis = null;
+        if (atKw('whory') || atKw('hermetic')) vis = adv().v;
+        if (T().t === 'id' && T(1).v === '('){
+          const mname = eatId();
+          const params = parseParams();
+          let ret = null;
+          if (at(':')){ adv(); ret = parseType(); }
+          const body = parseBlock();
+          if (ret === null){
+            if (mname !== name) bad("a constructor must be named '" + name + "'", mt);
+            ctor = {params, body, line:mt.line, col:mt.col};
+          } else {
+            methods.push({name:mname, params, ret, body, vis, line:mt.line, col:mt.col});
+          }
+          continue;
+        }
+        const ty = parseType();
+        const fname = eatId();
+        eat(';');
+        fields.push({ty, name:fname, vis:vis || 'hermetic', line:mt.line, col:mt.col});
+      }
+      eat('}');
+      items.push({t:'skeleton', name, fields, methods, ctor, line:t.line, col:t.col});
+      continue;
+    }
+    if (T().t === 'id' && T(1).v === '(' && looksLikeDecl()){
+      const name = eatId();
+      const params = parseParams();
+      let ret = 'void';
+      if (at(':')){ adv(); ret = parseType(); }
+      const body = parseBlock();
+      items.push({t:'fn', name, params, ret, body, line:t.line, col:t.col});
+      continue;
+    }
+    items.push({t:'stmt', node:parseStmt()});
+  }
+  return items;
+}
+/* ============================================================ interpreter */
+class Env {
+  constructor(parent){ this.vars = new Map(); this.parent = parent; this.defers = []; }
+  has(n){ return this.vars.has(n) || (this.parent && this.parent.has(n)); }
+  get(n){
+    if (this.vars.has(n)) return this.vars.get(n);
+    if (this.parent) return this.parent.get(n);
+    throw new FzError("there exists no '" + n + "' here", 0, 0);
+  }
+  declare(n, v){ this.vars.set(n, v); }
+  set(n, v){
+    if (this.vars.has(n)){ this.vars.set(n, v); return; }
+    if (this.parent) return this.parent.set(n, v);
+    throw new FzError("there exists no '" + n + "' here", 0, 0);
+  }
+}
+
+class Ret { constructor(v){ this.v = v; } }
+class Brk {}
+class Cont {}
+
+const isFloat = v => v !== null && typeof v === 'object' && v.__float === true;
+const isInst  = v => v !== null && typeof v === 'object' && typeof v.__sk === 'string';
+const isChoice= v => v !== null && typeof v === 'object' && typeof v.__ch === 'string';
+const isArr   = v => v !== null && typeof v === 'object' && Array.isArray(v.__arr);
+const isRange = v => v !== null && typeof v === 'object' && Array.isArray(v.__range);
+
+function fnum(v){ return isFloat(v) ? v.v : v; }
+function fstr(v){
+  if (typeof v === 'string') return v;
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (isFloat(v)) return Number.isInteger(v.v) ? String(v.v) : String(parseFloat(v.v.toPrecision(10)));
+  if (typeof v === 'number') return String(v);
+  if (isArr(v)) return '[' + v.__arr.map(fstr).join(', ') + ']';
+  if (isInst(v)) return v.__sk;
+  if (isChoice(v)) return v.__ch + '.' + v.tag;
+  return String(v);
+}
+
+class Interp {
+  constructor(items, opts){
+    this.items = items;
+    this.opts = opts || {};
+    this.skels = new Map();
+    this.traits = new Map();
+    this.choices = new Map();
+    this.fns = new Map();
+    this.out = [];
+    this.stdin = (this.opts.stdin || '').split('\n');
+    this.stdinAt = 0;
+    this.instances = new Map();   // fnName -> Set(concrete skeleton names)
+    this.global = new Env(null);
+    this.steps = 0;
+  }
+
+  collect(){
+    for (const it of this.items){
+      if (it.t === 'skeleton') this.skels.set(it.name, it);
+      else if (it.t === 'trait') this.traits.set(it.name, it);
+      else if (it.t === 'choice') this.choices.set(it.name, it);
+      else if (it.t === 'fn') this.fns.set(it.name, it);
+    }
+  }
+
+  staticCheck(){
+    const walkStmt = n => {
+      if (!n) return;
+      if (n.t === 'match'){
+        const names = n.arms.map(a => a.variant);
+        for (const ch of this.choices.values()){
+          const all = ch.variants.map(v => v.name);
+          const covers = names.every(x => all.includes(x));
+          if (!covers) continue;
+          const missing = all.filter(v => !names.includes(v));
+          if (missing.length)
+            throw new FzError("match on '" + ch.name + "' does not handle: " + missing.join(', '), n.line, n.col);
+          for (const arm of n.arms){
+            const v = ch.variants.find(x => x.name === arm.variant);
+            if (arm.binds.length !== v.fields.length)
+              throw new FzError("'" + arm.variant + "' holds " + v.fields.length + ' value(s), this arm binds ' + arm.binds.length, arm.line, arm.col);
+          }
+        }
+        walkStmt(n.subj ? null : null);
+      }
+      for (const key of ['then','other','body']){
+        const v = n[key];
+        if (v && v.t === 'block') v.body.forEach(walkStmt);
+        else if (v && v.t) walkStmt(v);
+      }
+      if (n.arms) n.arms.forEach(a => a.body.body.forEach(walkStmt));
+    };
+    const walkBlock = b => { if (b && b.body) b.body.forEach(walkStmt); };
+    for (const it of this.items){
+      if (it.t === 'fn') walkBlock(it.body);
+      else if (it.t === 'skeleton'){
+        if (it.ctor) walkBlock(it.ctor.body);
+        it.methods.forEach(m => walkBlock(m.body));
+      } else if (it.t === 'stmt') walkStmt(it.node);
+    }
+  }
+
+  run(){
+    this.collect();
+    this.staticCheck();
+    const env = new Env(this.global);
+    for (const it of this.items){
+      if (it.t === 'stmt') this.exec(it.node, env);
+      else if (it.t === 'use') throw new FzError("'use' needs the real compiler - it reads files from disk", it.line, it.col);
+    }
+    this.runDefers(env);
+    return this.out.join('\n');
+  }
+
+  tick(line, col){
+    if (++this.steps > 4e6) throw new FzError('the program ran too long - 4,000,000 steps', line, col);
+  }
+
+  runDefers(env){
+    const ds = env.defers.slice().reverse();
+    env.defers.length = 0;
+    for (const d of ds){
+      for (const s of d.body) this.exec(s, env);
+    }
+  }
+
+  /* ---------------- statements ---------------- */
+  execBlock(block, parent){
+    const env = new Env(parent);
+    try {
+      for (const s of block.body) this.exec(s, env);
+    } finally {
+      this.runDefers(env);
+    }
+  }
+
+  execBlockIn(body, env){
+    for (const s of body) this.exec(s, env);
+  }
+
+  checkType(ty, v, line, col){
+    const base = ty.endsWith('[]') ? ty.slice(0, -2) : ty;
+    if (ty.endsWith('[]')){
+      if (!isArr(v)) throw new FzError('this needs ' + ty + ', but you gave ' + fstr(v), line, col);
+      return;
+    }
+    if (this.traits.has(base)){
+      if (!isInst(v)) throw new FzError(base + ' needs a skeleton that fits it, not ' + fstr(v), line, col);
+      const tr = this.traits.get(base), sk = this.skels.get(v.__sk);
+      for (const want of tr.methods){
+        const got = sk && sk.methods.find(m => m.name === want.name);
+        if (!got) throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+          " - it has no procedure '" + want.name + "'", line, col);
+        if (got.params.length !== want.params.length)
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' takes " + got.params.length + " value(s)", line, col);
+        if (got.ret !== want.ret)
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' returns " + got.ret + ', the trait wants ' + want.ret, line, col);
+        if (got.vis === 'hermetic')
+          throw new FzError("skeleton '" + v.__sk + "' cannot be used as " + base +
+            " - '" + want.name + "' is hermetic", line, col);
+      }
+      return;
+    }
+    if (this.skels.has(base)){
+      if (!isInst(v) || v.__sk !== base)
+        throw new FzError(base + ' needs a ' + base + ', not ' + fstr(v), line, col);
+      return;
+    }
+    if (base === 'int'){ if (typeof v !== 'number' || isFloat(v) || !Number.isInteger(v))
+      throw new FzError('this needs int, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'float'){ if (typeof v !== 'number')
+      throw new FzError('this needs float, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'string'){ if (typeof v !== 'string')
+      throw new FzError('this needs string, but you gave ' + fstr(v), line, col); return; }
+    if (base === 'bool'){ if (typeof v !== 'boolean')
+      throw new FzError('this needs bool, but you gave ' + fstr(v), line, col); return; }
+  }
+
+  exec(n, env){
+    if (!n) return;
+    this.tick(n.line, n.col);
+    switch (n.t){
+      case 'exists': {
+        let v = null;
+        if (n.init) v = this.eval(n.init, env);
+        else v = this.zero(n.ty);
+        this.checkType(n.ty, v, n.line, n.col);
+        env.declare(n.name, v);
+        return;
+      }
+      case 'assign': {
+        const v = this.eval(n.value, env);
+        this.store(n.target, v, env);
+        return;
+      }
+      case 'compound': {
+        const cur = this.eval(n.target, env);
+        const rhs = this.eval(n.value, env);
+        const v = this.arith(n.op[0], cur, rhs, n.line, n.col);
+        this.store(n.target, v, env);
+        return;
+      }
+      case 'if': {
+        if (this.truth(this.eval(n.cond, env), n.line, n.col)) this.execBlock(n.then, env);
+        else if (n.other){
+          if (n.other.t === 'block') this.execBlock(n.other, env);
+          else this.exec(n.other, env);
+        }
+        return;
+      }
+      case 'while': {
+        while (this.truth(this.eval(n.cond, env), n.line, n.col)){
+          this.tick(n.line, n.col);
+          try { this.execBlock(n.body, env); }
+          catch (e){ if (e instanceof Brk) break; if (e instanceof Cont) continue; throw e; }
+        }
+        return;
+      }
+      case 'forall': {
+        const it = this.eval(n.iter, env);
+        let list;
+        if (isRange(it)){
+          list = [];
+          for (let k = it.__range[0]; k < it.__range[1]; k++) list.push(k);
+        } else if (isArr(it)) list = it.__arr.slice();
+        else throw new FzError('forall needs something to walk, not ' + fstr(it), n.line, n.col);
+        for (const item of list){
+          this.tick(n.line, n.col);
+          const inner = new Env(env);
+          inner.declare(n.name, item);
+          try { this.execBlockIn(n.body.body, inner); }
+          catch (e){ if (e instanceof Brk) break; if (e instanceof Cont) continue; throw e; }
+          finally { this.runDefers(inner); }
+        }
+        return;
+      }
+      case 'return': {
+        const v = n.e === null ? undefined : this.eval(n.e, env);
+        throw new Ret(v);
+      }
+      case 'break': throw new Brk();
+      case 'continue': throw new Cont();
+      case 'defer': {
+        env.defers.push({body:n.body.body});
+        return;
+      }
+      case 'require': {
+        if (this.opts.release) return;
+        if (!this.truth(this.eval(n.cond, env), n.line, n.col))
+          throw new FzError('require failed: ' + n.src, n.line, n.col);
+        return;
+      }
+      case 'ensure':
+        return;   // checked at each exit, in callFn
+      case 'match': {
+        const v = this.eval(n.subj, env);
+        if (!isChoice(v)) throw new FzError('match needs a choice value, not ' + fstr(v), n.line, n.col);
+        const ch = this.choices.get(v.__ch);
+        const arm = n.arms.find(a => a.variant === v.tag);
+        if (!arm) throw new FzError("match on '" + v.__ch + "' does not handle: " + v.tag, n.line, n.col);
+        const decl = ch.variants.find(x => x.name === v.tag);
+        const inner = new Env(env);
+        decl.fields.forEach((f, k) => inner.declare(arm.binds[k], v.f[f.name]));
+        this.execBlockIn(arm.body.body, inner);
+        this.runDefers(inner);
+        return;
+      }
+      case 'print': {
+        const v = this.eval(n.e, env);
+        this.out.push(fstr(v));
+        return;
+      }
+      case 'free':
+        this.eval(n.e, env);
+        return;
+      case 'expr':
+        this.eval(n.e, env);
+        return;
+      case 'block':
+        this.execBlock(n, env);
+        return;
+      default:
+        throw new FzError('cannot run statement ' + n.t, n.line, n.col);
+    }
+  }
+
+  zero(ty){
+    if (ty === 'int') return 0;
+    if (ty === 'float') return {__float:true, v:0};
+    if (ty === 'bool') return false;
+    if (ty === 'string') return '';
+    return null;
+  }
+
+  truth(v, line, col){
+    if (typeof v === 'boolean') return v;
+    throw new FzError('this needs a bool, but you gave ' + fstr(v), line, col);
+  }
+
+  arith(op, a, b, line, col){
+    if (op === '+' && (typeof a === 'string' || typeof b === 'string')){
+      return fstr(a) + fstr(b);
+    }
+    const fa = isFloat(a), fb = isFloat(b);
+    if ((typeof a !== 'number' && !fa) || (typeof b !== 'number' && !fb))
+      throw new FzError("cannot apply '" + op + "' to " + fstr(a) + ' and ' + fstr(b), line, col);
+    const x = fnum(a), y = fnum(b);
+    if (op === '+' || op === '-' || op === '*'){
+      const r = op === '+' ? x + y : op === '-' ? x - y : x * y;
+      return (fa || fb) ? {__float:true, v:r} : r;
+    }
+    if (op === '/'){
+      if (y === 0) throw new FzError('division by zero', line, col);
+      if (fa || fb) return {__float:true, v:x / y};
+      return Math.trunc(x / y);
+    }
+    if (op === '%'){
+      if (y === 0) throw new FzError('division by zero', line, col);
+      if (fa || fb) throw new FzError('use fmod for floats, % is for ints', line, col);
+      return x % y;
+    }
+    throw new FzError('unknown operator ' + op, line, col);
+  }
+
+  store(target, v, env){
+    if (target.t === 'var'){
+      env.set(target.name, v);
+      return;
+    }
+    if (target.t === 'field'){
+      const obj = this.eval(target.obj, env);
+      if (!isInst(obj)) throw new FzError('cannot set a field on ' + fstr(obj), target.line, target.col);
+      obj.f[target.name] = v;
+      return;
+    }
+    if (target.t === 'index'){
+      const arr = this.eval(target.obj, env);
+      const idx = this.eval(target.idx, env);
+      if (!isArr(arr)) throw new FzError('cannot index ' + fstr(arr), target.line, target.col);
+      arr.__arr[idx] = v;
+      return;
+    }
+    throw new FzError('cannot assign to this', target.line, target.col);
+  }
+
+  /* ---------------- expressions ---------------- */
+  eval(e, env){
+    if (!e) return undefined;
+    switch (e.t){
+      case 'int': return e.v;
+      case 'float': return {__float:true, v:e.v};
+      case 'str': return e.v;
+      case 'bool': return e.v;
+      case 'var': {
+        if (e.name === 'my') return env.get('my');
+        return env.get(e.name);
+      }
+      case 'bin': {
+        if (e.op === '&&'){
+          const l = this.truth(this.eval(e.l, env), e.line, e.col);
+          return l ? this.truth(this.eval(e.r, env), e.line, e.col) : false;
+        }
+        if (e.op === '||'){
+          const l = this.truth(this.eval(e.l, env), e.line, e.col);
+          return l ? true : this.truth(this.eval(e.r, env), e.line, e.col);
+        }
+        const l = this.eval(e.l, env), r = this.eval(e.r, env);
+        if (['+','-','*','/','%'].includes(e.op)) return this.arith(e.op, l, r, e.line, e.col);
+        if (e.op === '==' || e.op === '!='){
+          let eq;
+          if (typeof l === 'number' && typeof r === 'number') eq = fnum(l) === fnum(r);
+          else if (typeof l === 'string' && typeof r === 'string') eq = l === r;
+          else if (typeof l === 'boolean' && typeof r === 'boolean') eq = l === r;
+          else if (isInst(l) && isInst(r)) eq = l === r;
+          else eq = false;
+          return e.op === '==' ? eq : !eq;
+        }
+        const x = fnum(l), y = fnum(r);
+        if (e.op === '<') return x < y;
+        if (e.op === '>') return x > y;
+        if (e.op === '<=') return x <= y;
+        if (e.op === '>=') return x >= y;
+        throw new FzError('unknown operator ' + e.op, e.line, e.col);
+      }
+      case 'un': {
+        const v = this.eval(e.e, env);
+        if (e.op === '!') return !this.truth(v, e.line, e.col);
+        if (typeof v !== 'number') throw new FzError('cannot negate ' + fstr(v), e.line, e.col);
+        return isFloat(v) ? {__float:true, v:-v.v} : -v;
+      }
+      case 'field': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name))
+          return this.construct(e.obj.name, e.name, [], e.line, e.col);
+        const obj = this.eval(e.obj, env);
+        if (isArr(obj) && e.name === 'len') return obj.__arr.length;
+        if (isInst(obj)){
+          if (!(e.name in obj.f)) throw new FzError("skeleton '" + obj.__sk + "' has no field '" + e.name + "'", e.line, e.col);
+          return obj.f[e.name];
+        }
+        throw new FzError('cannot read a field of ' + fstr(obj), e.line, e.col);
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name))
+          return this.construct(e.obj.name, e.name, e.args.map(a => this.eval(a, env)), e.line, e.col);
+        const obj = this.eval(e.obj, env);
+        const args = e.args.map(a => this.eval(a, env));
+        if (isArr(obj) && e.name === 'push'){ obj.__arr.push(args[0]); return undefined; }
+        if (isArr(obj) && e.name === 'pop'){ return obj.__arr.pop(); }
+        if (!isInst(obj)) throw new FzError('cannot call a method on ' + fstr(obj), e.line, e.col);
+        const sk = this.skels.get(obj.__sk);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        if (!m) throw new FzError("skeleton '" + obj.__sk + "' has no procedure '" + e.name + "'", e.line, e.col);
+        if (args.length !== m.params.length)
+          throw new FzError("'" + e.name + "' takes " + m.params.length + ' value(s), you gave ' + args.length, e.line, e.col);
+        return this.callBody(m, args, obj);
+      }
+      case 'call': return this.callFn(e, env);
+      case 'new': {
+        const sk = this.skels.get(e.ty);
+        if (!sk) throw new FzError("there is no skeleton called '" + e.ty + "'", e.line, e.col);
+        const inst = {__sk:e.ty, f:{}};
+        for (const f of sk.fields) inst.f[f.name] = this.zero(f.ty);
+        const args = e.args.map(a => this.eval(a, env));
+        if (sk.ctor) this.callBody(sk.ctor, args, inst);
+        return inst;
+      }
+      case 'arraylit': {
+        const vals = e.items.map(x => this.eval(x, env));
+        return {__arr: vals};
+      }
+      case 'index': {
+        const obj = this.eval(e.obj, env);
+        const idx = this.eval(e.idx, env);
+        if (!isArr(obj)) throw new FzError('cannot index ' + fstr(obj), e.line, e.col);
+        if (idx < 0 || idx >= obj.__arr.length)
+          throw new FzError('index ' + idx + ' is outside the array (size ' + obj.__arr.length + ')', e.line, e.col);
+        return obj.__arr[idx];
+      }
+      default:
+        throw new FzError('cannot evaluate ' + e.t, e.line, e.col);
+    }
+  }
+
+  construct(chname, vname, args, line, col){
+    const ch = this.choices.get(chname);
+    const v = ch.variants.find(x => x.name === vname);
+    if (!v) throw new FzError("choice '" + chname + "' has no variant '" + vname + "'", line, col);
+    if (args.length !== v.fields.length)
+      throw new FzError("'" + chname + '.' + vname + "' takes " + v.fields.length + ' value(s), you gave ' + args.length, line, col);
+    const f = {};
+    v.fields.forEach((fd, k) => f[fd.name] = args[k]);
+    return {__ch:chname, tag:vname, f};
+  }
+
+  callFn(e, env){
+    const args = e.args.map(a => this.eval(a, env));
+    if (e.name === 'range'){
+      if (args.length !== 2) throw new FzError('range takes two numbers', e.line, e.col);
+      return {__range:[fnum(args[0]), fnum(args[1])]};
+    }
+    if (e.name === 'to_string'){
+      if (args.length !== 1) throw new FzError('to_string takes one value', e.line, e.col);
+      return fstr(args[0]);
+    }
+    if (e.name === 'read_line'){
+      const s = this.stdinAt < this.stdin.length ? this.stdin[this.stdinAt++] : '';
+      return s;
+    }
+    const f = this.fns.get(e.name);
+    if (!f) throw new FzError("there exists no '" + e.name + "' here", e.line, e.col);
+    if (args.length !== f.params.length)
+      throw new FzError("'" + e.name + "' takes " + f.params.length + ' value(s), you gave ' + args.length, e.line, e.col);
+    f.params.forEach((p, k) => this.checkType(p.ty, args[k], e.line, e.col));
+    const tps = f.params.filter(p => this.traits.has(p.ty));
+    if (tps.length){
+      const key = f.name;
+      const set = this.instances.get(key) || new Set();
+      f.params.forEach((p, k) => { if (this.traits.has(p.ty)) set.add(args[k].__sk); });
+      this.instances.set(key, set);
+    }
+    return this.callBody(f, args, null);
+  }
+
+  callBody(f, args, self){
+    const env = new Env(this.global);
+    if (self) env.declare('my', self);
+    f.params.forEach((p, k) => env.declare(p.name, args[k]));
+    let res;
+    try {
+      try {
+        this.execBlockIn(f.body.body, env);
+        res = undefined;
+      } catch (e){
+        if (e instanceof Ret) res = e.v;
+        else throw e;
+      }
+      const ensures = f.body ? f.body.body.filter(s => s.t === 'ensure') : [];
+      if (!this.opts.release){
+        for (const c of ensures){
+          env.declare('result', res);
+          if (!this.truth(this.eval(c.cond, env), c.line, c.col))
+            throw new FzError('ensure failed: ' + c.src, c.line, c.col);
+        }
+      }
+    } finally {
+      this.runDefers(env);
+    }
+    return res;
+  }
+}
+/* ============================================================ C emitter */
+const CTYPE = {int:'long', float:'double', bool:'int', string:'char *', void:'void'};
+
+function cstr(s){
+  return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t') + '"';
+}
+
+const PRELUDE = `/* generated by the flowerzzz playground - the real emitter is \`fz --emit-c\` */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+static void fz_panic(const char *m, const char *f, int l) {
+    fprintf(stderr, "flowerzzz: %s\\n  at %s:%d\\n", m, f, l);
+    exit(70);
+}
+static char *fz_cat(const char *a, const char *b) {
+    size_t n = strlen(a) + strlen(b) + 1;
+    char *r = malloc(n);
+    snprintf(r, n, "%s%s", a, b);
+    return r;
+}
+static char *fz_i2s(long v) { char *r = malloc(32); snprintf(r, 32, "%ld", v); return r; }
+static char *fz_f2s(double v) {
+    char *r = malloc(64);
+    if (v == (double)(long)v) snprintf(r, 64, "%ld", (long)v);
+    else snprintf(r, 64, "%.10g", v);
+    return r;
+}
+static char *fz_b2s(int v) { return (char *)(v ? "true" : "false"); }
+static void fz_pi(long v) { printf("%ld\\n", v); }
+static void fz_pf(double v) { if (v == (double)(long)v) printf("%ld\\n", (long)v); else printf("%.10g\\n", v); }
+static void fz_ps(const char *v) { printf("%s\\n", v); }
+static void fz_pb(int v) { printf("%s\\n", v ? "true" : "false"); }
+`;
+
+class CEmitter {
+  constructor(items, interp){
+    this.items = items;
+    this.interp = interp;
+    this.skels = new Map();
+    this.traits = new Map();
+    this.choices = new Map();
+    this.fns = new Map();
+    this.buf = [];
+    this.ind = 0;
+    this.scopes = [];
+    this.types = new Map();
+    this.fname = 'main.fz';
+    this.release = !!(interp && interp.opts && interp.opts.release);
+  }
+
+  collect(){
+    for (const it of this.items){
+      if (it.t === 'skeleton') this.skels.set(it.name, it);
+      else if (it.t === 'trait') this.traits.set(it.name, it);
+      else if (it.t === 'choice') this.choices.set(it.name, it);
+      else if (it.t === 'fn') this.fns.set(it.name, it);
+    }
+  }
+
+  emit(line){ this.buf.push('    '.repeat(this.ind) + line); }
+  ctypeOf(ty){
+    if (ty.endsWith('[]')) return this.ctypeOf(ty.slice(0, -2)) + ' *';
+    if (this.skels.has(ty) || this.traits.has(ty)) return ty + ' *';
+    if (this.choices.has(ty)) return 'Fz' + ty;
+    return CTYPE[ty] || 'void *';
+  }
+
+  mangle(name){ return 'v_' + name; }
+
+  lookupType(name){
+    for (let k = this.scopes.length - 1; k >= 0; k--) if (this.scopes[k].has(name)) return this.scopes[k].get(name);
+    return 'int';
+  }
+  declareType(name, ty){ this.scopes[this.scopes.length - 1].set(name, ty); }
+
+  generate(){
+    this.collect();
+    const out = [PRELUDE];
+    const fwd = [];
+
+    for (const c of this.choices.values()){
+      out.push('typedef struct Fz' + c.name + ' { int tag; union {');
+      for (const v of c.variants){
+        if (!v.fields.length) continue;
+        out.push('    struct { ' + v.fields.map(f => this.ctypeOf(f.ty) + ' ' + f.name + ';').join(' ') + ' } v_' + v.name + ';');
+      }
+      out.push('} u; } Fz' + c.name + ';');
+      out.push('');
+    }
+
+    for (const s of this.skels.values()){
+      out.push('typedef struct ' + s.name + ' {');
+      for (const f of s.fields) out.push('    ' + this.ctypeOf(f.ty) + ' ' + f.name + ';');
+      if (!s.fields.length) out.push('    char _empty;');
+      out.push('} ' + s.name + ';');
+      out.push('');
+    }
+
+    const bodies = [];
+    for (const s of this.skels.values()){
+      if (s.ctor) fwd.push(this.proto('fz_new_' + s.name, s.ctor.params, s.name + ' *'));
+      for (const m of s.methods) fwd.push(this.proto('fz_' + s.name + '_' + m.name, m.params, m.ret, s.name));
+    }
+    for (const f of this.fns.values()){
+      const tps = f.params.filter(p => this.traits.has(p.ty));
+      if (!tps.length) fwd.push(this.proto('fz_' + f.name, f.params, f.ret));
+      else {
+        const insts = this.interp.instances.get(f.name);
+        if (!insts || !insts.size) fwd.push('/* fz_' + f.name + ' is generic over a trait - never called, so no instance was emitted */');
+        else for (const c of insts) fwd.push(this.proto('fz_' + f.name + '__' + c, this.concreteParams(f, c), f.ret));
+      }
+    }
+    out.push(...fwd);
+    out.push('');
+
+    for (const s of this.skels.values()){
+      if (s.ctor) bodies.push(this.fnBody('fz_new_' + s.name, s.ctor.params, s.name + ' *', s.ctor.body, null, s.name));
+      for (const m of s.methods) bodies.push(this.fnBody('fz_' + s.name + '_' + m.name, m.params, m.ret, m.body, s.name));
+    }
+    for (const f of this.fns.values()){
+      const tps = f.params.filter(p => this.traits.has(p.ty));
+      if (!tps.length){ bodies.push(this.fnBody('fz_' + f.name, f.params, f.ret, f.body, null)); continue; }
+      const insts = this.interp.instances.get(f.name);
+      if (!insts) continue;
+      for (const c of insts)
+        bodies.push(this.fnBody('fz_' + f.name + '__' + c, this.concreteParams(f, c), f.ret, f.body, null));
+    }
+
+    out.push(...bodies.filter(Boolean));
+
+    // main
+    const mainStmts = this.items.filter(i => i.t === 'stmt').map(i => i.node);
+    this.buf = []; this.ind = 0; this.scopes = [new Map()]; this.deferStack = [];
+    out.push('int main(void) {');
+    this.ind = 1;
+    const mainDefers = mainStmts.filter(s => s.t === 'defer');
+    this.deferStack.push(mainDefers);
+    for (const st of mainStmts){ if (st.t === 'defer') continue; this.stmt(st); }
+    this.emitDefers(mainDefers);
+    this.ind = 0;
+    out.push(...this.buf);
+    out.push('    return 0;');
+    out.push('}');
+    return out.join('\n') + '\n';
+  }
+
+  concreteParams(f, c){
+    return f.params.map(p => this.traits.has(p.ty) ? {ty:c, name:p.name} : p);
+  }
+
+  proto(name, params, ret, selfTy){
+    const ps = [];
+    if (selfTy) ps.push(selfTy + ' *my');
+    for (const p of params) ps.push(this.ctypeOf(p.ty) + ' ' + this.mangle(p.name));
+    return 'static ' + this.ctypeOf(ret) + ' ' + name + '(' + (ps.length ? ps.join(', ') : 'void') + ');';
+  }
+
+  fnBody(name, params, ret, body, selfTy, ctorName){
+    const save = {buf:this.buf, ind:this.ind, scopes:this.scopes};
+    this.buf = []; this.ind = 1; this.scopes = [new Map()];
+    const ps = [];
+    if (selfTy) ps.push(selfTy + ' *my');
+    for (const p of params){
+      ps.push(this.ctypeOf(p.ty) + ' ' + this.mangle(p.name));
+      this.declareType(p.name, p.ty);
+    }
+    const head = 'static ' + this.ctypeOf(ret) + ' ' + name + '(' + (ps.length ? ps.join(', ') : 'void') + ') {';
+    if (selfTy) this.myType = selfTy;
+    if (ctorName) this.emit(ctorName + ' *my = malloc(sizeof(' + ctorName + '));');
+    const stmts = body.body;
+    const ensures = stmts.filter(s => s.t === 'ensure');
+    this.ensures = ensures;
+    this.retType = ret;
+    this.deferStack = [];
+    const fdefers = stmts.filter(x => x.t === 'defer');
+    this.deferStack.push(fdefers);
+    for (const st of stmts){
+      if (st.t === 'ensure' || st.t === 'defer') continue;
+      this.stmt(st);
+    }
+    this.emitDefers(fdefers);
+    this.deferStack.pop();
+    if (ctorName) this.emit('return my;');
+    else if (ret === 'void') this.emit('return;');
+    const lines = [head, ...this.buf, '}'];
+    this.buf = save.buf; this.ind = save.ind; this.scopes = save.scopes;
+    return lines.join('\n') + '\n';
+  }
+
+  /* ---- expressions ---- */
+  expr(e){
+    switch (e.t){
+      case 'int': return String(e.v);
+      case 'float': return String(e.v);
+      case 'str': return cstr(e.v);
+      case 'bool': return e.v ? '1' : '0';
+      case 'var': return e.name === 'my' ? 'my' : this.mangle(e.name);
+      case 'field': {
+        if (this.typeOf(e.obj).endsWith('[]')) return '/* array length */ 0';
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)){
+          const c = this.choices.get(e.obj.name);
+          const idx = c.variants.findIndex(v => v.name === e.name);
+          return '(Fz' + e.obj.name + '){ .tag = ' + idx + ' }';
+        }
+        return this.expr(e.obj) + '->' + e.name;
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)){
+          const c = this.choices.get(e.obj.name);
+          const idx = c.variants.findIndex(v => v.name === e.name);
+          const v = c.variants[idx];
+          const init = v.fields.map((f, k) => '.' + f.name + ' = ' + this.expr(e.args[k])).join(', ');
+          return '(Fz' + e.obj.name + '){ .tag = ' + idx + (init ? ', .u.v_' + e.name + ' = { ' + init + ' }' : '') + ' }';
+        }
+        const objTy = this.typeOf(e.obj);
+        const sk = this.skels.get(objTy);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        const call = 'fz_' + objTy + '_' + e.name + '(' + [this.expr(e.obj), ...e.args.map(a => this.expr(a))].join(', ') + ')';
+        return call;
+      }
+      case 'new': {
+        const sk = this.skels.get(e.ty);
+        if (!sk || !sk.ctor) return '/* new ' + e.ty + ' with no constructor */ 0';
+        return 'fz_new_' + e.ty + '(' + e.args.map(a => this.expr(a)).join(', ') + ')';
+      }
+      case 'call': {
+        if (e.name === 'to_string'){
+          const t = this.typeOf(e.args[0]);
+          const fn = t === 'float' ? 'fz_f2s' : t === 'bool' ? 'fz_b2s' : t === 'string' ? null : 'fz_i2s';
+          const a = this.expr(e.args[0]);
+          return fn ? fn + '(' + a + ')' : a;
+        }
+        if (e.name === 'range') return '/* range is only legal in forall */ 0';
+        const f = this.fns.get(e.name);
+        let suffix = '';
+        if (f && f.params.some(p => this.traits.has(p.ty))){
+          const t0 = this.typeOf(e.args[0]);
+          suffix = '__' + t0;
+        }
+        return 'fz_' + e.name + suffix + '(' + e.args.map(a => this.expr(a)).join(', ') + ')';
+      }
+      case 'index': return this.expr(e.obj) + '[' + this.expr(e.idx) + ']';
+      case 'un': {
+        if (e.op === '!') return '(!' + this.expr(e.e) + ')';
+        return '(-' + this.expr(e.e) + ')';
+      }
+      case 'bin': {
+        const lt = this.typeOf(e.l), rt = this.typeOf(e.r);
+        if (e.op === '+' && (lt === 'string' || rt === 'string')){
+          const side = (x, t) => t === 'string' ? this.expr(x)
+            : t === 'float' ? 'fz_f2s(' + this.expr(x) + ')'
+            : t === 'bool' ? 'fz_b2s(' + this.expr(x) + ')'
+            : 'fz_i2s(' + this.expr(x) + ')';
+          return 'fz_cat(' + side(e.l, lt) + ', ' + side(e.r, rt) + ')';
+        }
+        if ((e.op === '==' || e.op === '!=') && (lt === 'string' || rt === 'string')){
+          const cmp = 'strcmp(' + this.expr(e.l) + ', ' + this.expr(e.r) + ') == 0';
+          return e.op === '==' ? '(' + cmp + ')' : '(!' + cmp + ')';
+        }
+        return '(' + this.expr(e.l) + ' ' + e.op + ' ' + this.expr(e.r) + ')';
+      }
+      default: return '/* unsupported: ' + e.t + ' */ 0';
+    }
+  }
+
+  typeOf(e){
+    if (!e) return 'int';
+    switch (e.t){
+      case 'int': return 'int';
+      case 'float': return 'float';
+      case 'str': return 'string';
+      case 'bool': return 'bool';
+      case 'var': return e.name === 'my' ? (this.myType || 'int') : this.lookupType(e.name);
+      case 'field': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)) return e.obj.name;
+        const ot = this.typeOf(e.obj);
+        const sk = this.skels.get(ot);
+        const f = sk && sk.fields.find(x => x.name === e.name);
+        return f ? f.ty : 'int';
+      }
+      case 'method': {
+        if (e.obj.t === 'var' && this.choices.has(e.obj.name)) return e.obj.name;
+        const ot = this.typeOf(e.obj);
+        const sk = this.skels.get(ot);
+        const m = sk && sk.methods.find(x => x.name === e.name);
+        return m ? m.ret : 'int';
+      }
+      case 'new': return e.ty;
+      case 'call': {
+        if (e.name === 'to_string') return 'string';
+        const f = this.fns.get(e.name);
+        return f ? f.ret : 'int';
+      }
+      case 'index': return this.typeOf(e.obj).replace(/\[\]$/, '');
+      case 'un': return e.op === '!' ? 'bool' : this.typeOf(e.e);
+      case 'bin': {
+        if (['==','!=','<','>','<=','>=','&&','||'].includes(e.op)) return 'bool';
+        const lt = this.typeOf(e.l), rt = this.typeOf(e.r);
+        if (e.op === '+' && (lt === 'string' || rt === 'string')) return 'string';
+        return (lt === 'float' || rt === 'float') ? 'float' : 'int';
+      }
+      default: return 'int';
+    }
+  }
+
+  /* ---- statements ---- */
+  stmt(n){
+    if (!n) return;
+    switch (n.t){
+      case 'exists': {
+        const ty = n.ty;
+        if (ty.endsWith('[]')){
+          this.emit('/* arrays are handled by the real emitter - this page skips them */');
+          this.declareType(n.name, ty);
+          return;
+        }
+        const init = n.init ? this.expr(n.init) : (ty === 'string' ? '""' : '0');
+        this.emit(this.ctypeOf(ty) + ' ' + this.mangle(n.name) + ' = ' + init + ';');
+        this.declareType(n.name, ty);
+        return;
+      }
+      case 'assign':
+        this.emit(this.expr(n.target) + ' = ' + this.expr(n.value) + ';');
+        return;
+      case 'compound':
+        this.emit(this.expr(n.target) + ' ' + n.op + ' ' + this.expr(n.value) + ';');
+        return;
+      case 'if': {
+        this.emit('if (' + this.expr(n.cond) + ') {');
+        this.ind++;
+        this.blockBody(n.then);
+        this.ind--;
+        if (n.other){
+          this.emit('} else {');
+          this.ind++;
+          if (n.other.t === 'block') this.blockBody(n.other);
+          else this.stmt(n.other);
+          this.ind--;
+        }
+        this.emit('}');
+        return;
+      }
+      case 'while':
+        this.emit('while (' + this.expr(n.cond) + ') {');
+        this.ind++; this.blockBody(n.body); this.ind--;
+        this.emit('}');
+        return;
+      case 'forall': {
+        const it = n.iter;
+        if (it.t === 'call' && it.name === 'range'){
+          this.emit('for (long ' + this.mangle(n.name) + ' = ' + this.expr(it.args[0]) +
+                    '; ' + this.mangle(n.name) + ' < ' + this.expr(it.args[1]) +
+                    '; ' + this.mangle(n.name) + '++) {');
+          this.ind++;
+          this.scopes.push(new Map([[n.name, 'int']]));
+          this.blockBody(n.body);
+          this.scopes.pop();
+          this.ind--;
+          this.emit('}');
+          return;
+        }
+        this.emit('/* forall over a collection needs the real compiler */');
+        return;
+      }
+      case 'return': {
+        const val = n.e ? this.expr(n.e) : null;
+        if (!this.release && this.ensures && this.ensures.length){
+          this.emit('{');
+          this.ind++;
+          if (val){
+            this.emit(this.ctypeOf(this.retType || 'int') + ' v_result = ' + val + ';');
+            this.scopes[this.scopes.length - 1].set('result', this.retType || 'int');
+          }
+          for (const e of this.ensures)
+            this.emit('if (!(' + this.expr(e.cond) + ')) fz_panic(' + cstr('ensure failed: ' + e.src) + ', "' + this.fname + '", ' + e.line + ');');
+          if (val) this.emit('return v_result;');
+          this.ind--;
+          this.emit('}');
+          if (val) return;
+        }
+        this.unwindDefers();
+        this.emit(val ? 'return ' + val + ';' : 'return;');
+        return;
+      }
+      case 'break': this.unwindDefers(); this.emit('break;'); return;
+      case 'continue': this.unwindDefers(); this.emit('continue;'); return;
+      case 'defer':
+        this.emit('/* defer: the block runs at scope exit - see the real emitter */');
+        return;
+      case 'require':
+        if (this.release) return;
+        this.emit('if (!(' + this.expr(n.cond) + ')) fz_panic(' + cstr('require failed: ' + n.src) + ', "' + this.fname + '", ' + n.line + ');');
+        return;
+      case 'ensure': return;
+      case 'match': {
+        const t = this.typeOf(n.subj);
+        const sv = '__m' + (this.matchN = (this.matchN || 0) + 1);
+        this.emit('Fz' + t + ' ' + sv + ' = ' + this.expr(n.subj) + ';');
+        this.emit('switch (' + sv + '.tag) {');
+        this.ind++;
+        const ch = this.choices.get(t);
+        for (const arm of n.arms){
+          const idx = ch.variants.findIndex(v => v.name === arm.variant);
+          const v = ch.variants[idx];
+          this.emit('case ' + idx + ': {');
+          this.ind++;
+          this.scopes.push(new Map());
+          v.fields.forEach((f, k) => {
+            this.emit(this.ctypeOf(f.ty) + ' ' + this.mangle(arm.binds[k]) + ' = ' + sv + '.u.v_' + v.name + '.' + f.name + ';');
+            this.declareType(arm.binds[k], f.ty);
+          });
+          this.blockBody(arm.body);
+          this.scopes.pop();
+          this.emit('} break;');
+          this.ind--;
+        }
+        this.ind--;
+        this.emit('}');
+        return;
+      }
+      case 'print': {
+        const t = this.typeOf(n.e);
+        const fn = t === 'float' ? 'fz_pf' : t === 'bool' ? 'fz_pb' : t === 'string' ? 'fz_ps' : 'fz_pi';
+        this.emit(fn + '(' + this.expr(n.e) + ');');
+        return;
+      }
+      case 'free': this.emit('free(' + this.expr(n.e) + ');'); return;
+      case 'expr': this.emit(this.expr(n.e) + ';'); return;
+      case 'block': this.blockBody(n); return;
+      default: this.emit('/* unsupported statement: ' + n.t + ' */');
+    }
+  }
+
+  emitDefers(list){
+    for (const d of list.slice().reverse()){
+      this.emit('/* defer */');
+      for (const st of d.body.body) this.stmt(st);
+    }
+  }
+
+  unwindDefers(){
+    const st = this.deferStack || [];
+    for (let k = st.length - 1; k >= 0; k--) this.emitDefers(st[k]);
+  }
+
+  blockBody(block){
+    this.scopes.push(new Map());
+    this.deferStack = this.deferStack || [];
+    const defers = block.body.filter(s => s.t === 'defer');
+    this.deferStack.push(defers);
+    for (const st of block.body){
+      if (st.t === 'ensure' || st.t === 'defer') continue;
+      this.stmt(st);
+    }
+    this.emitDefers(defers);
+    this.deferStack.pop();
+    this.scopes.pop();
+  }
+}
+
+/* ============================================================ audit */
+function audit(items, interp){
+  const notes = [];
+  const skels = new Map(), choices = new Map();
+  for (const it of items){
+    if (it.t === 'skeleton') skels.set(it.name, it);
+    if (it.t === 'choice') choices.set(it.name, it);
+  }
+  const OWNED = new Set(['split','join','replace','pad_left','pad_right','read_line']);
+
+  function walkBlock(block, scope, seen){
+    const dead = [];
+    let ended = false;
+    for (const st of block.body){
+      if (ended){ notes.push({line:st.line, col:st.col, msg:'this statement can never run - the block already ended'}); continue; }
+      walkStmt(st, scope, seen);
+      if (st.t === 'return' || st.t === 'break' || st.t === 'continue') ended = true;
+    }
+    return dead;
+  }
+
+  function use(scope, seen, name){
+    for (let k = scope.length - 1; k >= 0; k--){
+      if (scope[k].has(name)){ seen.add(name + '@' + k); return; }
+    }
+  }
+
+  function walkStmt(n, scope, seen){
+    if (!n) return;
+    switch (n.t){
+      case 'exists': {
+        if (n.init) walkExpr(n.init, scope, seen);
+        scope[scope.length - 1].set(n.name, n.line);
+        return;
+      }
+      case 'assign': walkExpr(n.value, scope, seen); if (n.target.t === 'var') use(scope, seen, n.target.name); else walkExpr(n.target, scope, seen); return;
+      case 'compound': walkExpr(n.value, scope, seen); walkExpr(n.target, scope, seen); return;
+      case 'if':
+        walkExpr(n.cond, scope, seen);
+        walkBlock(n.then, scope.concat([new Map()]), seen);
+        if (n.other) walkStmt(n.other, scope.concat([new Map()]), seen);
+        return;
+      case 'while': walkExpr(n.cond, scope, seen); walkBlock(n.body, scope.concat([new Map()]), seen); return;
+      case 'forall': {
+        walkExpr(n.iter, scope, seen);
+        const inner = scope.concat([new Map()]);
+        inner[inner.length - 1].set(n.name, n.line);
+        walkBlock(n.body, inner, seen);
+        return;
+      }
+      case 'match': {
+        walkExpr(n.subj, scope, seen);
+        for (const arm of n.arms){
+          const inner = scope.concat([new Map()]);
+          for (const b of arm.binds) inner[inner.length - 1].set(b, arm.line);
+          walkBlock(arm.body, inner, seen);
+        }
+        return;
+      }
+      case 'defer': walkBlock(n.body, scope.concat([new Map()]), seen); return;
+      case 'return': if (n.e) walkExpr(n.e, scope, seen); return;
+      case 'print': walkExpr(n.e, scope, seen); return;
+      case 'free': walkExpr(n.e, scope, seen); return;
+      case 'require': case 'ensure': walkExpr(n.cond, scope, seen); return;
+      case 'expr': {
+        if (n.e.t === 'call' && OWNED.has(n.e.name))
+          notes.push({line:n.e.line, col:n.e.col, msg:"the result of '" + n.e.name + "' is thrown away - it is owned, so free it"});
+        walkExpr(n.e, scope, seen);
+        return;
+      }
+      case 'block': walkBlock(n, scope.concat([new Map()]), seen); return;
+    }
+  }
+
+  function walkExpr(e, scope, seen){
+    if (!e) return;
+    switch (e.t){
+      case 'var': if (e.name !== 'my') use(scope, seen, e.name); return;
+      case 'bin': walkExpr(e.l, scope, seen); walkExpr(e.r, scope, seen); return;
+      case 'un': walkExpr(e.e, scope, seen); return;
+      case 'call': e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'method': walkExpr(e.obj, scope, seen); e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'field': walkExpr(e.obj, scope, seen); return;
+      case 'new': e.args.forEach(a => walkExpr(a, scope, seen)); return;
+      case 'index': walkExpr(e.obj, scope, seen); walkExpr(e.idx, scope, seen); return;
+    }
+  }
+
+  function checkBlock(block){
+    const scope = [new Map()];
+    const seen = new Set();
+    walkBlock(block, scope, seen);
+    for (let k = 0; k < scope.length; k++){
+      for (const [name, line] of scope[k].entries()){
+        if (!seen.has(name + '@' + k))
+          notes.push({line, col:0, msg:"'" + name + "' is declared but never used"});
+      }
+    }
+  }
+
+  for (const it of items){
+    if (it.t === 'fn') checkBlock(it.body);
+    if (it.t === 'skeleton') for (const m of it.methods) checkBlock(m.body);
+  }
+  const top = items.filter(i => i.t === 'stmt').map(i => i.node);
+  if (top.length) checkBlock({body:top});
+
+  notes.sort((a, b) => (a.line || 0) - (b.line || 0));
+  return notes;
+}
+
+/* ============================================================ page */
+
+/* ============================================================
+   playground2beta — the machine
+   ============================================================ */
+(function(){
+'use strict';
+
+const RAM    = 65536;   // bytes of addressable memory
+const INODE  = 64;      // per-entry overhead charged against RAM
+const SECTOR = 512;
+const MAGIC  = 'FZD1';
+const LS_KEY = 'fzvm2.state';
+
+/* ---------------- crc32 ---------------- */
+const CRCT = (function(){
+  const t = new Uint32Array(256);
+  for (let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c = (c&1)?(0xEDB88320^(c>>>1)):(c>>>1); t[n]=c>>>0; }
+  return t;
+})();
+function crc32(bytes){
+  let c = 0xFFFFFFFF;
+  for (let i=0;i<bytes.length;i++) c = CRCT[(c^bytes[i])&0xFF] ^ (c>>>8);
+  return (c^0xFFFFFFFF)>>>0;
+}
+
+/* ---------------- disk image format ----------------
+   0  4  magic 'FZD1'
+   4  1  version (1)
+   5  1  nameLen
+   6  n  name (utf8)
+   .. 4  sectorSize (LE)
+   .. 4  fileCount (LE)
+   per file: 2 pathLen | path | 4 contentLen | content
+   last 4  crc32 of every preceding byte
+   -------------------------------------------------- */
+function encodeDisk(name, entries){
+  const enc = new TextEncoder();
+  const nm = enc.encode(name || 'untitled');
+  const files = entries.map(function(e){ return [enc.encode(e[0]), enc.encode(e[1]||'')]; });
+  let size = 6 + nm.length + 4 + 4 + 4;
+  for (let i=0;i<files.length;i++) size += 2 + files[i][0].length + 4 + files[i][1].length;
+  const buf = new Uint8Array(size);
+  const dv = new DataView(buf.buffer);
+  let o = 0;
+  buf.set(enc.encode(MAGIC), 0); o = 4;
+  buf[o++] = 1;
+  buf[o++] = nm.length;
+  buf.set(nm, o); o += nm.length;
+  dv.setUint32(o, SECTOR, true); o += 4;
+  dv.setUint32(o, files.length, true); o += 4;
+  for (let i=0;i<files.length;i++){
+    const p = files[i][0], c = files[i][1];
+    dv.setUint16(o, p.length, true); o += 2;
+    buf.set(p, o); o += p.length;
+    dv.setUint32(o, c.length, true); o += 4;
+    buf.set(c, o); o += c.length;
+  }
+  dv.setUint32(o, crc32(buf.subarray(0, o)), true);
+  return buf;
+}
+
+function decodeDisk(buf){
+  const dec = new TextDecoder();
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (buf.length < 19) throw new Error('image too small to be a disk');
+  if (dec.decode(buf.subarray(0,4)) !== MAGIC) throw new Error('not a flowerzzz disk image (bad magic)');
+  let o = 4;
+  const ver = buf[o++];
+  if (ver !== 1) throw new Error('unsupported image version ' + ver);
+  const nl = buf[o++];
+  const name = dec.decode(buf.subarray(o, o+nl)); o += nl;
+  const sector = dv.getUint32(o, true); o += 4;
+  if (sector !== SECTOR) throw new Error('sector size ' + sector + ' does not match this machine (' + SECTOR + ')');
+  const n = dv.getUint32(o, true); o += 4;
+  const want = dv.getUint32(buf.length-4, true);
+  const got  = crc32(buf.subarray(0, buf.length-4));
+  if (want !== got) throw new Error('checksum mismatch - image is corrupt');
+  const files = [];
+  for (let i=0;i<n;i++){
+    if (o+2 > buf.length-4) throw new Error('truncated directory entry ' + i);
+    const pl = dv.getUint16(o, true); o += 2;
+    const p  = dec.decode(buf.subarray(o, o+pl)); o += pl;
+    const cl = dv.getUint32(o, true); o += 4;
+    const c  = dec.decode(buf.subarray(o, o+cl)); o += cl;
+    files.push([p, c]);
+  }
+  return {name: name, files: files, bytes: buf.length};
+}
+
+/* ---------------- machine state ---------------- */
+const drives = { a: null, b: null };   // {name, fs:Map, bytes}
+let curDrive = 'a';
+let cwd = '/';
+let hist = [], histAt = 0, lineBuf = '', lineCur = 0;
+let heredoc = null;
+let pendingInsert = null;
+
+const term  = document.getElementById('term');
+const ipEl  = document.getElementById('ip');
+const ibEl  = document.getElementById('ib');
+const iaEl  = document.getElementById('ia');
+const fileEl = document.getElementById('hidden-file');
+
+/* ---------------- terminal io ---------------- */
+function emit(text, cls){
+  const frag = document.createDocumentFragment();
+  const rows = String(text).split('\n');
+  for (let i=0;i<rows.length;i++){
+    const d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.textContent = rows[i] === '' ? '\u00a0' : rows[i];
+    frag.appendChild(d);
+  }
+  term.appendChild(frag);
+  term.scrollTop = term.scrollHeight;
+}
+const out  = function(t){ emit(t, ''); };
+const ok   = function(t){ emit(t, 'ok'); };
+const warn = function(t){ emit(t, 'warn'); };
+const err  = function(t){ emit(t, 'err'); };
+
+/* ---------------- paths ---------------- */
+function norm(p){
+  const parts = [];
+  const seg = String(p).split('/');
+  for (let i=0;i<seg.length;i++){
+    const s = seg[i];
+    if (!s || s === '.') continue;
+    if (s === '..') parts.pop(); else parts.push(s);
+  }
+  return '/' + parts.join('/');
+}
+function abs(p){ return norm(p.charAt(0) === '/' ? p : cwd + '/' + p); }
+function dirOf(p){ const i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+function baseOf(p){ return p.slice(p.lastIndexOf('/') + 1); }
+function isDir(d, p){ const e = d.fs.get(p); return !!(e && e.type === 'dir'); }
+function disk(){ return drives[curDrive]; }
+function needDisk(){
+  if (!drives[curDrive]){ err('drive ' + curDrive.toUpperCase() + ': is empty - insert an image first'); return null; }
+  return drives[curDrive];
+}
+function mkdirs(d, p){
+  const parts = p.split('/').filter(Boolean);
+  let acc = '';
+  for (let i=0;i<parts.length;i++){
+    acc += '/' + parts[i];
+    if (!d.fs.has(acc)) d.fs.set(acc, {type:'dir'});
+  }
+}
+function putFile(d, p, content){
+  mkdirs(d, dirOf(p));
+  d.fs.set(p, {type:'file', content: content});
+}
+function sizeOf(s){ return new TextEncoder().encode(s).length; }
+function usedBytes(d){
+  let n = 0;
+  d.fs.forEach(function(e){ n += INODE + (e.type === 'file' ? sizeOf(e.content) : 0); });
+  return n;
+}
+
+/* ---------------- status bar / persistence ---------------- */
+function refresh(){
+  ['a','b'].forEach(function(k){
+    const on = !!drives[k];
+    document.getElementById('led-'+k).className = 'led' + (on ? ' on' : '');
+    document.getElementById('dn-'+k).textContent = on ? drives[k].name : 'empty';
+  });
+  const d = drives[curDrive];
+  const used = d ? usedBytes(d) : 0;
+  document.getElementById('memtxt').textContent = (used/1024).toFixed(1) + '/' + (RAM/1024) + 'K';
+  document.getElementById('barf').style.width = Math.min(100, used/RAM*100).toFixed(1) + '%';
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    String(now.getHours()).padStart(2,'0') + ':' +
+    String(now.getMinutes()).padStart(2,'0') + ':' +
+    String(now.getSeconds()).padStart(2,'0');
+  persist();
+}
+function persist(){
+  try{
+    const st = {cur: curDrive, cwd: cwd, d:{}};
+    ['a','b'].forEach(function(k){
+      const d = drives[k];
+      st.d[k] = d ? {name: d.name, files: Array.from(d.fs.entries())} : null;
+    });
+    localStorage.setItem(LS_KEY, JSON.stringify(st));
+  }catch(e){ /* quota or private mode: the machine just will not remember */ }
+}
+function restore(){
+  try{
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return false;
+    const st = JSON.parse(raw);
+    ['a','b'].forEach(function(k){
+      const d = st.d && st.d[k];
+      drives[k] = d ? {name: d.name, fs: new Map(d.files)} : null;
+    });
+    curDrive = st.cur === 'b' ? 'b' : 'a';
+    cwd = st.cwd || '/';
+    return !!(drives.a || drives.b);
+  }catch(e){ return false; }
+}
+
+/* ---------------- line editor ---------------- */
+function promptStr(){
+  const cd = cwd === '/' ? '' : cwd;
+  return curDrive.toUpperCase() + ':' + (cd || '/') + ' $ ';
+}
+function renderLine(){
+  ipEl.textContent = promptStr();
+  ibEl.textContent = lineBuf.slice(0, lineCur);
+  iaEl.textContent = lineBuf.slice(lineCur);
+}
+function clearLine(){ lineBuf = ''; lineCur = 0; renderLine(); }
+function splitArgs(s){
+  const res = []; let i = 0;
+  while (i < s.length){
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) break;
+    let a = '';
+    if (s[i] === '"' || s[i] === "'"){
+      const q = s[i++];
+      while (i < s.length && s[i] !== q) a += s[i++];
+      i++;
+    } else {
+      while (i < s.length && !/\s/.test(s[i])) a += s[i++];
+    }
+    res.push(a);
+  }
+  return res;
+}
+
+/* ============================================================
+   commands
+   ============================================================ */
+const CMDS = {};
+
+CMDS.help = function(){
+  ok(
+'flowerzzz virtual machine - commands\n' +
+'\n' +
+'  disk\n' +
+'    insert A|B          pick an image file from this computer and mount it\n' +
+'    eject A|B           unmount the drive (the files stay in RAM until saved)\n' +
+'    save A|B [name]     write the drive out as a .fzd image and download it\n' +
+'    format A|B [name]   make an empty disk and mount it\n' +
+'    drives              what is in each bay\n' +
+'    df                  free space\n' +
+'\n' +
+'  files\n' +
+'    ls [dir]            list\n' +
+'    cat FILE            print\n' +
+'    cd [dir] | pwd      move / where am i\n' +
+'    mkdir DIR           make a directory\n' +
+'    echo TEXT > FILE    write   ( >> appends )\n' +
+'    write FILE          author a file line by line, end with a single .\n' +
+'    rm FILE | cp SRC DST | mv SRC DST\n' +
+'\n' +
+'  running flowerzzz\n' +
+'    fz FILE             compile and run\n' +
+'    fz FILE --emit-c    show the C this program becomes\n' +
+'    fz FILE --audit     run the ownership audit pass\n' +
+'    fz FILE --stdin "x" feed stdin\n' +
+'\n' +
+'  machine\n' +
+'    mem                 memory map\n' +
+'    uname | date | whoami\n' +
+'    clear | history\n' +
+'    selftest            prove the machine works\n' +
+'\n' +
+'An image is self-contained: magic FZD1, versioned header, 512-byte sectors,\n' +
+'crc32 over every byte. Save it here, insert it there, the files come back\n' +
+'exactly. Everything in RAM is also mirrored to localStorage, so a reload\n' +
+'does not lose your disk.');
+};
+
+CMDS.drives = function(){
+  ['a','b'].forEach(function(k){
+    const d = drives[k];
+    if (!d){ out(' ' + k.toUpperCase() + ':  empty'); return; }
+    let n = 0;
+    d.fs.forEach(function(e){ if (e.type === 'file') n++; });
+    out(' ' + k.toUpperCase() + ':  ' + d.name + '   ' + n + ' file(s), ' +
+        usedBytes(d) + ' bytes' + (k === curDrive ? '   <- current' : ''));
+  });
+};
+
+CMDS.df = function(){
+  const d = needDisk(); if (!d) return;
+  const u = usedBytes(d);
+  out('image   ' + d.name);
+  out('used    ' + u + ' of ' + RAM + ' bytes (' + (u/RAM*100).toFixed(1) + '%)');
+  out('free    ' + Math.max(0, RAM-u) + ' bytes');
+};
+
+CMDS.mem = function(){
+  const d = drives[curDrive];
+  out('address space   ' + RAM + ' bytes');
+  out('inode overhead  ' + INODE + ' bytes per entry');
+  if (!d){ out('no disk in ' + curDrive.toUpperCase() + ':'); return; }
+  let tot = 0;
+  Array.from(d.fs.entries()).sort(function(x,y){ return x[0].localeCompare(y[0]); })
+  .forEach(function(kv){
+    const p = kv[0], e = kv[1];
+    const sz = e.type === 'file' ? sizeOf(e.content) : 0;
+    tot += INODE + sz;
+    out('  ' + (e.type === 'dir' ? 'd' : '-') + String(sz + INODE).padStart(7) + '  ' + p);
+  });
+  out('  total ' + tot + ' / ' + RAM + ' bytes');
+};
+
+CMDS.ls = function(a){
+  const d = needDisk(); if (!d) return;
+  const target = a.length ? abs(a[0]) : cwd;
+  const e = d.fs.get(target);
+  if (e && e.type === 'file'){ out(target); return; }
+  if (!e && target !== '/'){ err('ls: ' + a[0] + ': no such directory'); return; }
+  const kids = Array.from(d.fs.keys())
+    .filter(function(k){ return k !== '/' && dirOf(k) === target; })
+    .sort();
+  if (!kids.length){ out('(empty)'); return; }
+  kids.forEach(function(k){
+    const it = d.fs.get(k);
+    const sz = it.type === 'file' ? sizeOf(it.content) : 0;
+    out((it.type === 'dir' ? 'd' : '-') + String(sz).padStart(7) + '  ' +
+        baseOf(k) + (it.type === 'dir' ? '/' : ''));
+  });
+};
+
+CMDS.cat = function(a){
+  const d = needDisk(); if (!d) return;
+  if (!a.length){ err('usage: cat FILE'); return; }
+  a.forEach(function(f){
+    const e = d.fs.get(abs(f));
+    if (!e){ err('cat: ' + f + ': no such file'); return; }
+    if (e.type === 'dir'){ err('cat: ' + f + ': is a directory'); return; }
+    out(e.content.replace(/\n$/, ''));
+  });
+};
+
+CMDS.cd = function(a){
+  const d = needDisk(); if (!d) return;
+  const p = a.length ? abs(a[0]) : '/';
+  if (p !== '/' && !isDir(d, p)){ err('cd: ' + a[0] + ': not a directory'); return; }
+  cwd = p; refresh();
+};
+
+CMDS.pwd = function(){ out(cwd); };
+
+CMDS.mkdir = function(a){
+  const d = needDisk(); if (!d) return;
+  if (!a.length){ err('usage: mkdir DIR'); return; }
+  const p = abs(a[0]);
+  if (d.fs.has(p)){ err('mkdir: ' + a[0] + ': already exists'); return; }
+  mkdirs(d, p); refresh();
+};
+
+CMDS.rm = function(a){
+  const d = needDisk(); if (!d) return;
+  if (!a.length){ err('usage: rm FILE'); return; }
+  const p = abs(a[0]), e = d.fs.get(p);
+  if (!e){ err('rm: ' + a[0] + ': no such file'); return; }
+  if (e.type === 'dir'){
+    let kids = false;
+    d.fs.forEach(function(v, k){ if (k !== p && k.indexOf(p + '/') === 0) kids = true; });
+    if (kids){ err('rm: ' + a[0] + ': directory not empty'); return; }
+  }
+  d.fs.delete(p); refresh();
+};
+
+CMDS.cp = function(a){
+  const d = needDisk(); if (!d) return;
+  if (a.length < 2){ err('usage: cp SRC DST'); return; }
+  const s = d.fs.get(abs(a[0]));
+  if (!s || s.type !== 'file'){ err('cp: ' + a[0] + ': no such file'); return; }
+  putFile(d, abs(a[1]), s.content); refresh();
+};
+
+CMDS.mv = function(a){
+  const d = needDisk(); if (!d) return;
+  if (a.length < 2){ err('usage: mv SRC DST'); return; }
+  const s = abs(a[0]), e = d.fs.get(s);
+  if (!e){ err('mv: ' + a[0] + ': no such file'); return; }
+  const t = abs(a[1]);
+  d.fs.delete(s);
+  if (e.type === 'dir') mkdirs(d, t); else putFile(d, t, e.content);
+  refresh();
+};
+
+CMDS.echo = function(args, raw){
+  const m = raw.match(/^(.*?)\s*(>>?)\s*(\S+)\s*$/);
+  if (!m){ out(args.join(' ')); return; }
+  const d = needDisk(); if (!d) return;
+  const text = m[1].replace(/^["']|["']$/g, '');
+  const p = abs(m[3]);
+  if (m[2] === '>>'){
+    const prev = d.fs.get(p);
+    putFile(d, p, (prev && prev.type === 'file' ? prev.content : '') + text + '\n');
+  } else {
+    putFile(d, p, text + '\n');
+  }
+  refresh();
+};
+
+CMDS.write = function(a){
+  const d = needDisk(); if (!d) return;
+  if (!a.length){ err('usage: write FILE'); return; }
+  const p = abs(a[0]);
+  const had = d.fs.get(p);
+  heredoc = {drive: curDrive, path: p, buf: []};
+  warn(had ? 'replacing ' + a[0] + ' (' + sizeOf(had.content) + ' bytes) - end with a single .'
+           : 'writing ' + a[0] + ' - end with a single .');
+};
+CMDS.edit = CMDS.write;
+
+CMDS.insert = function(a){
+  const k = (a[0] || '').toLowerCase().replace(':','');
+  if (!/^[ab]$/.test(k)){ err('usage: insert A|B  - then pick an image file'); return; }
+  pendingInsert = k;
+  warn('choose an image for drive ' + k.toUpperCase() + ': ...');
+  fileEl.value = '';
+  fileEl.click();
+};
+
+CMDS.eject = function(a){
+  const k = (a[0] || curDrive).toLowerCase().replace(':','');
+  if (!/^[ab]$/.test(k)){ err('usage: eject A|B'); return; }
+  if (!drives[k]){ err('drive ' + k.toUpperCase() + ': is already empty'); return; }
+  const name = drives[k].name;
+  drives[k] = null;
+  if (curDrive === k) cwd = '/';
+  ok('ejected ' + name + ' from ' + k.toUpperCase() + ':');
+  refresh();
+};
+
+CMDS.save = function(a){
+  const k = (a[0] || curDrive).toLowerCase().replace(':','');
+  if (!/^[ab]$/.test(k)){ err('usage: save A|B [filename]'); return; }
+  const d = drives[k];
+  if (!d){ err('drive ' + k.toUpperCase() + ': is empty'); return; }
+  const fname = a[1] || (d.name.replace(/[^\w.-]+/g, '_') + '.fzd');
+  const files = [];
+  d.fs.forEach(function(e, p){ if (e.type === 'file') files.push([p, e.content]); });
+  const img = encodeDisk(d.name, files);
+  const blob = new Blob([img], {type:'application/octet-stream'});
+  const url = URL.createObjectURL(blob);
+  const el = document.createElement('a');
+  el.href = url; el.download = fname;
+  document.body.appendChild(el); el.click(); el.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+  ok('wrote ' + fname + ' - ' + img.length + ' bytes, ' + files.length +
+     ' file(s), crc32 over the whole image');
+};
+
+CMDS.format = function(a){
+  const k = (a[0] || curDrive).toLowerCase().replace(':','');
+  if (!/^[ab]$/.test(k)){ err('usage: format A|B [name]'); return; }
+  const name = a[1] || ('disk-' + k);
+  drives[k] = {name: name, fs: new Map([['/', {type:'dir'}]])};
+  if (!drives[curDrive]) curDrive = k;
+  cwd = '/';
+  ok('formatted ' + name + ' - 512-byte sectors, ' + (RAM/1024) + 'K address space');
+  refresh();
+};
+
+CMDS.fz = function(a){
+  const d = needDisk(); if (!d) return;
+  const file = a.filter(function(x){ return x.charAt(0) !== '-'; })[0];
+  if (!file){ err('usage: fz FILE [--emit-c] [--audit] [--stdin "text"]'); return; }
+  const e = d.fs.get(abs(file));
+  if (!e || e.type !== 'file'){ err('fz: ' + file + ': no such file'); return; }
+  const src = e.content;
+
+  let stdin = '';
+  const si = a.indexOf('--stdin');
+  if (si >= 0 && a[si+1] !== undefined) stdin = a[si+1];
+
+  const t0 = performance.now();
+  let items, interp;
+  try {
+    items = parse(lex(src), file);
+    interp = new Interp(items, {stdin: stdin, release: true});
+    const text = interp.run();
+    const ms = (performance.now() - t0).toFixed(1);
+    if (text) out(text.replace(/\n$/, ''));
+    ok('[' + file + ' - ok, ' + ms + ' ms]');
+  } catch (ex) {
+    const ms = (performance.now() - t0).toFixed(1);
+    if (ex instanceof FzError){
+      const ln = src.split('\n')[(ex.line || 1) - 1];
+      err(file + ':' + (ex.line || 1) + ':' + (ex.col || 1) + ': ' + ex.msg);
+      if (ln !== undefined){
+        err('  ' + ln);
+        if (ex.col) err('  ' + new Array(Math.max(0, ex.col)).join(' ') + '^');
+      }
+      err('[' + file + ' - failed, ' + ms + ' ms]');
+    } else {
+      err('internal: ' + (ex && ex.message ? ex.message : String(ex)));
+    }
+    return;
+  }
+  if (a.indexOf('--audit') >= 0){
+    const notes = audit(items, interp);
+    out('');
+    if (!notes.length) ok('audit: nothing to report');
+    else notes.forEach(function(n){
+      warn('audit: ' + n.msg + '  (' + file + ':' + (n.line || 1) + ':' + (n.col || 1) + ')');
+    });
+  }
+  if (a.indexOf('--emit-c') >= 0){
+    const c = new CEmitter(items, interp).generate().replace(/\n$/, '');
+    const cl = c.split('\n');
+    const MAXC = 34;
+    out('');
+    if (cl.length > MAXC){
+      out(cl.slice(0, MAXC).join('\n'));
+      warn('... ' + (cl.length - MAXC) + ' more of ' + cl.length + ' lines (' + c.length +
+           ' bytes). The real fz --emit-c writes the full file.');
+    } else {
+      out(c);
+    }
+  }
+};
+CMDS.run = CMDS.fz;
+
+CMDS.lang = function(){
+  ok('fz-interp - the CPU inside this page');
+  out('');
+  out('runs:    exists, my, print, to_string, int/bool/string');
+  out('         int[] arrays and .push, while, if/else, break, continue');
+  out('         forall i in range(a,b), functions with : ret, recursion');
+  out('         skeleton/new/methods, trait and trait parameters');
+  out('         choice/match, require/ensure, defer, free');
+  out('');
+  out('not here: map[K,V] (2.1.0), float literals, .split/.length, use "mod"');
+  out('         those are compiled by the real fz, not by this page.');
+  out('         see NOTES on drive A.');
+};
+
+CMDS.uname  = function(){ out('flowerzzz 2.1.0 playground2beta (fz-interp/js, 64K address space)'); };
+CMDS.whoami = function(){ out('tamsin'); };
+CMDS.date   = function(){ out(new Date().toString()); };
+CMDS.clear  = function(){ term.innerHTML = ''; };
+CMDS.history = function(){ hist.forEach(function(h,i){ out(String(i+1).padStart(3) + '  ' + h); }); };
+
+CMDS.selftest = function(){
+  const results = [];
+  const T = function(name, fn){
+    let good = false, why = '';
+    try {
+      const r = fn();
+      good = r === true;
+      why = good ? '' : String(r || 'false');
+    } catch(e){ good = false; why = e && e.message ? e.message : String(e); }
+    results.push([good, name, why]);
+  };
+  T('crc32 of nothing is 0', function(){ return crc32(new Uint8Array(0)) === 0; });
+  T('crc32 notices a flipped byte', function(){
+    const a = new Uint8Array([1,2,3,4,5]), b = a.slice(); b[2] = 9;
+    return crc32(a) !== crc32(b);
+  });
+  T('image round-trips exactly', function(){
+    const files = [['/a.fz', 'print("hi")\n'], ['/d/b.txt', 'x\ny\n']];
+    const back = decodeDisk(encodeDisk('t', files));
+    return back.files.length === 2 && back.files[0][1] === files[0][1] &&
+           back.files[1][0] === '/d/b.txt' && back.name === 't';
+  });
+  T('corrupt image is rejected', function(){
+    const img = encodeDisk('t', [['/a', 'b']]);
+    img[img.length - 9] ^= 0xFF;
+    try { decodeDisk(img); return 'accepted a corrupt image'; } catch(e){ return true; }
+  });
+  T('path normalisation', function(){ return norm('/a/./b/../c') === '/a/c'; });
+  T('interpreter runs a program', function(){
+    const items = parse(lex('print("ok");\n'), 'selftest.fz');
+    const t = new Interp(items, {release:true}).run();
+    return t.indexOf('ok') >= 0;
+  });
+  T('interpreter rejects a bad program', function(){
+    try {
+      const items = parse(lex('exists int x = ;\n'), 'bad.fz');
+      new Interp(items, {}).run();
+      return 'no error raised';
+    } catch(e){ return e instanceof FzError; }
+  });
+  T('C emitter produces C', function(){
+    const items = parse(lex('print("x");\n'), 'e.fz');
+    const i = new Interp(items, {release:true}); i.run();
+    return new CEmitter(items, i).generate().indexOf('int main') >= 0;
+  });
+  T('write then read back through the fs', function(){
+    const d = {name:'t', fs: new Map([['/', {type:'dir'}]])};
+    putFile(d, '/x/y.txt', 'hello\n');
+    return d.fs.get('/x/y.txt').content === 'hello\n' && isDir(d, '/x');
+  });
+  const bad = results.filter(function(r){ return !r[0]; });
+  results.forEach(function(r){ (r[0] ? ok : err)((r[0] ? 'PASS  ' : 'FAIL  ') + r[1] + (r[0] ? '' : '  - ' + r[2])); });
+  out('');
+  (bad.length ? err : ok)(bad.length ? bad.length + ' failed' : 'all ' + results.length + ' passed - SELFTEST OK');
+  return bad.length;
+};
+
+/* ============================================================
+   dispatch
+   ============================================================ */
+function exec(raw){
+  const line = String(raw).trim();
+  if (!line) return Promise.resolve();
+  hist.push(line); histAt = hist.length;
+  const cmd = line.split(/\s+/)[0];
+  const args = splitArgs(line.slice(cmd.length));
+  const fn = CMDS[cmd];
+  if (!fn){ err(cmd + ': command not found - try help'); return Promise.resolve(); }
+  try {
+    const r = fn(args, line.slice(cmd.length).trim());
+    return Promise.resolve(r).catch(function(e){
+      err(cmd + ': ' + (e && e.message ? e.message : String(e)));
+    });
+  } catch(e){
+    err(cmd + ': ' + (e && e.message ? e.message : String(e)));
+    return Promise.resolve();
+  }
+}
+
+function submit(){
+  const line = lineBuf;
+  out(promptStr() + line);
+  clearLine();
+  exec(line).then(function(){ refresh(); renderLine(); });
+}
+
+function complete(){
+  const sp = lineBuf.lastIndexOf(' ');
+  const head = sp < 0 ? '' : lineBuf.slice(0, sp + 1);
+  const frag = lineBuf.slice(sp + 1);
+  if (!frag){ return; }
+  const d = drives[curDrive];
+  let cands = [];
+  if (d){
+    const dir = frag.indexOf('/') >= 0 ? abs(frag.slice(0, frag.lastIndexOf('/') + 1)) : cwd;
+    d.fs.forEach(function(e, k){
+      if (dirOf(k) !== dir) return;
+      const b = baseOf(k);
+      if (b.indexOf(frag.replace(/^.*\//, '')) === 0) cands.push(b + (e.type === 'dir' ? '/' : ''));
+    });
+  }
+  cands = cands.sort();
+  if (!cands.length) return;
+  if (cands.length === 1){
+    const prefix = frag.indexOf('/') >= 0 ? frag.slice(0, frag.lastIndexOf('/') + 1) : '';
+    lineBuf = head + prefix + cands[0];
+    lineCur = lineBuf.length; renderLine(); return;
+  }
+  out(promptStr() + lineBuf);
+  emit(cands.join('   '), 'dim');
+}
+
+/* ---------------- keyboard ---------------- */
+document.addEventListener('keydown', function(e){
+  const k = e.key;
+  if (e.ctrlKey && (k === 'l' || k === 'L')){ e.preventDefault(); term.innerHTML = ''; renderLine(); return; }
+  if (e.ctrlKey && (k === 'c' || k === 'C')){
+    e.preventDefault();
+    if (heredoc){ heredoc = null; warn('^C - write aborted, nothing saved'); }
+    out(promptStr() + lineBuf + '^C');
+    clearLine(); return;
+  }
+  if (e.ctrlKey && (k === 'u' || k === 'U')){ e.preventDefault(); clearLine(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === 'Enter'){
+    e.preventDefault();
+    if (heredoc){
+      const line = lineBuf;
+      out(line);
+      clearLine();
+      if (line === '.'){
+        const hd = heredoc; heredoc = null;
+        const d = drives[hd.drive];
+        if (!d){ err('the disk was ejected mid-write'); return; }
+        putFile(d, hd.path, hd.buf.join('\n') + (hd.buf.length ? '\n' : ''));
+        ok('wrote ' + hd.path + ' (' + sizeOf(hd.buf.join('\n')) + ' bytes)');
+        refresh();
+      } else {
+        heredoc.buf.push(line);
+      }
+      return;
+    }
+    submit();
+    return;
+  }
+  if (k === 'Backspace'){
+    e.preventDefault();
+    if (lineCur > 0){ lineBuf = lineBuf.slice(0, lineCur-1) + lineBuf.slice(lineCur); lineCur--; renderLine(); }
+    return;
+  }
+  if (k === 'Delete'){
+    e.preventDefault();
+    if (lineCur < lineBuf.length){ lineBuf = lineBuf.slice(0, lineCur) + lineBuf.slice(lineCur+1); renderLine(); }
+    return;
+  }
+  if (k === 'ArrowLeft'){ e.preventDefault(); if (lineCur > 0){ lineCur--; renderLine(); } return; }
+  if (k === 'ArrowRight'){ e.preventDefault(); if (lineCur < lineBuf.length){ lineCur++; renderLine(); } return; }
+  if (k === 'Home'){ e.preventDefault(); lineCur = 0; renderLine(); return; }
+  if (k === 'End'){ e.preventDefault(); lineCur = lineBuf.length; renderLine(); return; }
+  if (k === 'ArrowUp'){
+    e.preventDefault();
+    if (!hist.length) return;
+    histAt = Math.max(0, histAt - 1);
+    lineBuf = hist[histAt] || ''; lineCur = lineBuf.length; renderLine(); return;
+  }
+  if (k === 'ArrowDown'){
+    e.preventDefault();
+    histAt = Math.min(hist.length, histAt + 1);
+    lineBuf = histAt >= hist.length ? '' : (hist[histAt] || '');
+    lineCur = lineBuf.length; renderLine(); return;
+  }
+  if (k === 'Tab'){ e.preventDefault(); complete(); return; }
+  if (k.length === 1){
+    e.preventDefault();
+    lineBuf = lineBuf.slice(0, lineCur) + k + lineBuf.slice(lineCur);
+    lineCur++; renderLine();
+  }
+});
+document.addEventListener('click', function(){ renderLine(); });
+
+/* ---------------- inserting an image ---------------- */
+fileEl.addEventListener('change', function(){
+  const f = fileEl.files && fileEl.files[0];
+  const k = pendingInsert; pendingInsert = null;
+  if (!f || !k){ return; }
+  const rd = new FileReader();
+  rd.onload = function(){
+    try {
+      const bytes = new Uint8Array(rd.result);
+      const img = decodeDisk(bytes);
+      const fs = new Map([['/', {type:'dir'}]]);
+      img.files.forEach(function(pair){ putFile({fs: fs}, pair[0], pair[1]); });
+      drives[k] = {name: img.name, fs: fs};
+      if (!drives[curDrive]) curDrive = k;
+      cwd = '/';
+      ok('inserted ' + f.name + ' into ' + k.toUpperCase() + ':');
+      out('  label    ' + img.name);
+      out('  files    ' + img.files.length);
+      out('  image    ' + img.bytes + ' bytes, crc32 verified');
+      refresh();
+    } catch(e){
+      err('insert failed: ' + (e && e.message ? e.message : String(e)));
+      err('the drive is unchanged.');
+    }
+    renderLine();
+  };
+  rd.readAsArrayBuffer(f);
+});
+
+/* ---------------- boot ---------------- */
+const BOOT_HELLO = "// the smallest flowerzzz program\nprint(\"hello from flowerzzz\");\nexists int x = 2 + 3 * 4;\nprint(x);\nprint(\"x is \" + x);\nprint(\"that is \" + true);\n";
+const BOOT_TOUR  = "// flowerzzz on the VM: skeletons, traits, contracts, defer.\n//   fz tour-lite.fz --audit\n//   fz tour-lite.fz --emit-c\n\ntrait Sized {\n    size() : int;\n    label() : string;\n}\n\nskeleton Crate {\n    whory int units;\n    Crate(int n) { my.units = n; }\n    size() : int { return my.units; }\n    label() : string { return \"crate\"; }\n}\n\nskeleton Pallet {\n    whory int boxes;\n    Pallet(int n) { my.boxes = n; }\n    size() : int { return my.boxes * 12; }\n    label() : string { return \"pallet\"; }\n}\n\n// one trait parameter, one copy per concrete skeleton, direct calls in the C\ndescribe(Sized s) : string {\n    require s.size() >= 0;\n    return s.label() + \"(\" + to_string(s.size()) + \")\";\n}\n\nmain() {\n    defer { print(\"-- done, nothing leaked --\"); }\n    exists Crate c = new Crate(12);\n    exists Pallet p = new Pallet(3);\n    print(describe(c));\n    print(describe(p));\n}\n\nmain();\n";
+const BOOT_FIB   = "// recursion: ten fibonacci numbers, printed\nfib(int n) : int {\n    if (n < 2) { return n; }\n    return fib(n - 1) + fib(n - 2);\n}\n\nmain() {\n    forall i in range(0, 11) {\n        print(\"fib(\" + to_string(i) + \") = \" + to_string(fib(i)));\n    }\n}\n\nmain();\n";
+const BOOT_NOTES = "notes on this machine\n=====================\n\nThe CPU in this page is fz-interp, a JavaScript implementation of\nflowerzzz that ships inside this HTML. It is not the 2.1.0 compiler:\nthe real one is flowerzzz.py, which emits C. So this machine runs the\ncore language and nothing that needs the newer standard library.\n\nWHAT fz-interp RUNS\n  exists / my / print / to_string        variables\n  int, bool, string                      types\n  arrays: int[] a = [1,2,3];  a.push(x)  literals and push\n  while, if/else, break, continue\n  forall i in range(a,b) { }             loops\n  name(args) : ret { }                   functions, recursion\n  skeleton / new / methods               objects\n  trait / trait parameters               dispatch\n  choice / match                         sum types\n  require, ensure, defer                 contracts\n  free(x)                                release\n\nWHAT IT DOES NOT RUN (the real fz does)\n  map[K,V]                               maps arrived in 2.1.0\n  float literals: 1.5                    \"needs float\"\n  string/array methods: .split .length   stdlib methods\n  modules: use \"x\"                       separate compilation\n\nRun `lang` for this list in the terminal.\n\nDisk images: magic FZD1, version 1, 512-byte sectors, uint32 crc32\nover every byte before it. `save A` downloads one, `insert B` mounts\none. A corrupt image is refused, never half-mounted.\n";
+const BOOT_README =
+'flowerzzz virtual machine - drive A:\n' +
+'\n' +
+'welcome.fz     the smallest program\n' +
+'tour-lite.fz   skeletons, traits, contracts, defer\n' +
+'fib.fz         recursion\n' +
+'NOTES          what this CPU runs, and what it does not\n' +
+'\n' +
+'try:\n' +
+'  fz welcome.fz\n' +
+'  fz tour-lite.fz --audit\n' +
+'  fz tour-lite.fz --emit-c\n' +
+'  save A                    (downloads the disk as an image)\n' +
+'  insert B                  (mount a saved image in the other bay)\n' +
+'  help\n';
+
+function boot(){
+  emit(
+'flowerzzz virtual machine 2.1.0  -  playground2beta\n' +
+'  cpu      fz-interp (javascript, in this page)\n' +
+'  ram      ' + (RAM/1024) + 'K address space, ' + INODE + ' bytes per inode\n' +
+'  drives   A: 3.5in  B: 3.5in   (insert / eject / save)\n' +
+'  disk     512-byte sectors, crc32, magic FZD1\n' +
+'  tty      /dev/tty1\n', 'banner');
+  out('');
+
+  const restored = restore();
+  if (!restored){
+    drives.a = {name: 'flowerzzz-boot', fs: new Map([['/', {type:'dir'}]])};
+    putFile(drives.a, '/welcome.fz', BOOT_HELLO);
+    putFile(drives.a, '/tour-lite.fz', BOOT_TOUR);
+    putFile(drives.a, '/fib.fz', BOOT_FIB);
+    putFile(drives.a, '/NOTES', BOOT_NOTES);
+    putFile(drives.a, '/README', BOOT_README);
+    curDrive = 'a'; cwd = '/';
+    ok('drive A: flowerzzz-boot inserted (fresh disk, 4 files)');
+  } else {
+    const d = drives[curDrive];
+    ok('restored ' + (d ? d.name : 'session') + ' from localStorage');
+  }
+  out('');
+  out('type help for commands, or: fz welcome.fz');
+  out('');
+  refresh();
+  renderLine();
+  term.scrollTop = term.scrollHeight;
+
+  if (location.hash === '#selftest'){
+    out('--- selftest ---');
+    const bad = CMDS.selftest();
+    out('--- end selftest, failures: ' + bad + ' ---');
+    out('');
+    out('--- shell script ---');
+    const script = [
+      'ls',
+      'fz welcome.fz',
+      'mkdir /work',
+      'echo hello there > /work/a.txt',
+      'cat /work/a.txt',
+      'fz tour-lite.fz',
+      'fz fib.fz',
+      'fz tour-lite.fz --audit',
+      'fz welcome.fz --emit-c',
+      'lang',
+      'drives',
+      'df'
+    ];
+    let chain = Promise.resolve();
+    script.forEach(function(c){ chain = chain.then(function(){ return exec(c); }); });
+    chain.then(function(){
+      out('');
+      ok('--- end shell script, drive A: still mounted: ' + !!drives.a + ' ---');
+    });
+  }
+}
+
+boot();
+})();
+</script>
+</body>
+</html>
