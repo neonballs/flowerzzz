@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.9.2 — the allocation registry stops being a traffic jam
+
+Every allocation is registered so the leak report can be honest, and every
+`free` unregistered by walking that registry. One list, one mutex, and an O(n)
+scan per free — so tearing down a program that made *n* allocations was O(n²),
+and every thread in a `horseback` job queued behind the same lock. The result
+was the opposite of what threads are for: the more threads you gave it, the
+slower allocation-heavy code ran.
+
+The registry is now 256 buckets chosen by pointer hash, each with its own lock,
+so a free walks about a 256th of the list and threads rarely touch the same
+bucket. `realloc` moves the node between buckets, never holding two locks at
+once. The live and total counters are relaxed atomics rather than mutex-guarded
+numbers.
+
+Measured on the tiled Mandelbrot render in `examples/mandel_ppm.fz`, which
+allocates a string per pixel: 11.7s → 1.27s at `--threads 4`, with `sys` time
+falling from 2.56s to 0.01s. Output is byte-identical and the leak report is
+unchanged, ordering aside.
+
+Also in this release: `horseback` inside a job that then called `wait` deadlocked
+on a pool with no spare threads (2.9.1), fixed by having a waiting thread run
+queued jobs instead of sleeping on them.
+
 ## 2.9.0 — horseback, part two: getting the value back
 
 2.8.0 made `horseback` fire-and-forget, which is the safe default but leaves no

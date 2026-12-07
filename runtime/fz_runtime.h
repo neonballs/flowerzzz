@@ -12,23 +12,55 @@
 #include <ctype.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <stdint.h>
 
 /* ---------------- locks ----------------
-   Two things in this runtime are global and touched from more than one
-   thread: the allocation registry and stdout. Both get a lock. Without the
-   first, two threads registering an allocation at the same time corrupt the
-   leak list and the report at exit lies or crashes. Without the second, a
-   println from a horseback job lands in the middle of another one's line. */
-static pthread_mutex_t fz_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+   stdout is global and touched from more than one thread, so a println from a
+   horseback job cannot land in the middle of another one's line.
+
+   The allocation registry used to be one global list under one global lock,
+   and untrack() walked the whole list on every free: O(n) per free, O(n^2) to
+   build and tear down a program, and every thread queueing behind the same
+   mutex. Allocation-heavy code therefore got *slower* with more threads. It
+   is now 256 independently-locked buckets chosen by pointer hash, so a free
+   walks ~1/256th of the list and threads stop colliding. */
 static pthread_mutex_t fz_io_lock  = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------------- allocation registry ---------------- */
 
 typedef struct FzAlloc { void *ptr; const char *label; struct FzAlloc *next; } FzAlloc;
 
-static FzAlloc *fz_allocs = NULL;
-static long fz_live = 0;
+#define FZ_ALLOC_BUCKETS 256
+
+typedef struct {
+    FzAlloc *head;
+    pthread_mutex_t lock;
+} FzAllocBucket;
+
+static FzAllocBucket fz_buckets[FZ_ALLOC_BUCKETS];
+static pthread_once_t fz_buckets_once = PTHREAD_ONCE_INIT;
+
+/* counts are read by the leak report at exit and bumped by every thread in
+   between; plain atomics are cheaper than dragging a mutex through the hot
+   path just to keep a number honest. */
+static long fz_live  = 0;
 static long fz_total = 0;
+
+static void fz_buckets_init(void) {
+    for (int i = 0; i < FZ_ALLOC_BUCKETS; i++)
+        pthread_mutex_init(&fz_buckets[i].lock, NULL);
+}
+
+/* Pointers from one arena cluster in the same 256 bytes, so the low bits are
+   nearly constant; shift them off and avalanche what is left. */
+static FzAllocBucket *fz_bucket_for(void *p) {
+    pthread_once(&fz_buckets_once, fz_buckets_init);
+    uintptr_t h = (uintptr_t)p >> 4;
+    h ^= h >> 17;
+    h *= (uintptr_t)0x9E3779B97F4A7C15ull;
+    h ^= h >> 29;
+    return &fz_buckets[h & (FZ_ALLOC_BUCKETS - 1)];
+}
 
 static void fz_oom(void) {
     fprintf(stderr, "flowerzzz: out of memory\n");
@@ -42,49 +74,73 @@ static void *fz_alloc(size_t n, const char *label) {
     if (!a) fz_oom();
     a->ptr = p;
     a->label = label;
-    pthread_mutex_lock(&fz_mem_lock);
-    a->next = fz_allocs;
-    fz_allocs = a;
-    fz_live++;
-    fz_total++;
-    pthread_mutex_unlock(&fz_mem_lock);
+    FzAllocBucket *b = fz_bucket_for(p);
+    pthread_mutex_lock(&b->lock);
+    a->next = b->head;
+    b->head = a;
+    pthread_mutex_unlock(&b->lock);
+    __atomic_add_fetch(&fz_live,  1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&fz_total, 1, __ATOMIC_RELAXED);
     return p;
 }
 
-static void fz_untrack(void *p) {
-    pthread_mutex_lock(&fz_mem_lock);
-    for (FzAlloc **pp = &fz_allocs; *pp; pp = &(*pp)->next) {
+/* Detach the node for p from its bucket and return it, or NULL. The node is
+   freed by the caller, outside the lock. */
+static FzAlloc *fz_untrack_node(void *p) {
+    FzAllocBucket *b = fz_bucket_for(p);
+    FzAlloc *dead = NULL;
+    pthread_mutex_lock(&b->lock);
+    for (FzAlloc **pp = &b->head; *pp; pp = &(*pp)->next) {
         if ((*pp)->ptr == p) {
-            FzAlloc *dead = *pp;
+            dead = *pp;
             *pp = dead->next;
-            free(dead);
-            fz_live--;
-            pthread_mutex_unlock(&fz_mem_lock);
-            return;
+            break;
         }
     }
-    pthread_mutex_unlock(&fz_mem_lock);
+    pthread_mutex_unlock(&b->lock);
+    return dead;
 }
 
+static void fz_untrack(void *p) {
+    if (!p) return;
+    FzAlloc *dead = fz_untrack_node(p);
+    if (!dead) return;
+    free(dead);
+    __atomic_sub_fetch(&fz_live, 1, __ATOMIC_RELAXED);
+}
+
+/* realloc may move the block, and the new address hashes to a different
+   bucket, so the node has to be unlinked from one and linked into the other.
+   The two locks are never held at the same time - that is the whole point of
+   hashing: no thread can be made to wait on a second bucket. */
 static void *fz_realloc(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
     if (!q) fz_oom();
     if (q != p) {
-        pthread_mutex_lock(&fz_mem_lock);
-        for (FzAlloc *a = fz_allocs; a; a = a->next) {
-            if (a->ptr == p) { a->ptr = q; break; }
+        FzAlloc *node = fz_untrack_node(p);
+        if (node) {
+            node->ptr = q;
+            FzAllocBucket *b = fz_bucket_for(q);
+            pthread_mutex_lock(&b->lock);
+            node->next = b->head;
+            b->head = node;
+            pthread_mutex_unlock(&b->lock);
         }
-        pthread_mutex_unlock(&fz_mem_lock);
     }
     return q;
 }
 
 static void fz_leak_report(void) {
     fflush(stdout);
-    if (fz_live == 0) return;
-    fprintf(stderr, "flowerzzz: %ld leaked allocation(s) - you forgot free():\n", fz_live);
-    for (FzAlloc *a = fz_allocs; a; a = a->next)
-        fprintf(stderr, "  %s at %p\n", a->label, a->ptr);
+    long live = __atomic_load_n(&fz_live, __ATOMIC_RELAXED);
+    if (live == 0) return;
+    fprintf(stderr, "flowerzzz: %ld leaked allocation(s) - you forgot free():\n", live);
+    for (int i = 0; i < FZ_ALLOC_BUCKETS; i++) {
+        pthread_mutex_lock(&fz_buckets[i].lock);
+        for (FzAlloc *a = fz_buckets[i].head; a; a = a->next)
+            fprintf(stderr, "  %s at %p\n", a->label, a->ptr);
+        pthread_mutex_unlock(&fz_buckets[i].lock);
+    }
 }
 
 /* ---------------- runtime aborts ---------------- */
