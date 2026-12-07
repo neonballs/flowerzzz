@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 1.0.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 1.1.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -130,18 +130,23 @@ assigns. The compound forms
 .BR += ,
 .BR -= ,
 .BR *= ,
-.B /
+.B /=
 and
 .B %=
 are accepted and mean exactly
-.IR "x = x + e" .
-They are desugared by the parser, so
-.B +=
-on a
+.IR "x = x + e" ,
+except that the target is evaluated
+.I once
+\&. The parser keeps them as a compound node and the code generator resolves
+the place a single time, so
+.B arr[f()] += 1
+calls
+.B f
+once, not twice. On a
 .B string
-concatenates and the result is an owned allocation like any other
-concatenation. There is no separate compound-assignment machinery in the
-compiler.
+they concatenate, and the old string is freed before the new one is stored, so
+.B +=
+in a loop does not leak.
 .PP
 .RS 4
 .EX
@@ -215,9 +220,9 @@ add(int a, int b) : int {
 .PP
 A procedure is a name, a parameter list, a colon, a return type, a body. There is
 no keyword. If you omit the return type it defaults to
-.BR bool ,
-and the checker rejects the body if it does not return one, so the default
-cannot silently drift.
+.BR void ,
+so a procedure that only does something needs no annotation, and one that
+answers a question says so.
 .SS Types
 .BR int ,
 .BR bool ,
@@ -228,10 +233,10 @@ for a growable array of
 .IR T ,
 and any skeleton name. Arrays may hold
 .BR int ,
-.B bool
-or
-.BR string ;
-arrays of arrays and arrays of skeletons are not supported.
+.BR bool ,
+.B string
+or a skeleton type. An array of skeletons owns every skeleton in it: freeing the
+array frees them all. Arrays of arrays are not supported.
 .SS Arrays
 .PP
 .RS 4
@@ -248,6 +253,22 @@ free(xs);
 Arrays grow by doubling. Every index is bounds-checked at runtime and an
 out-of-range index aborts with the file and line of the indexing expression, not
 of the allocation.
+.PP
+.RS 4
+.EX
+xs.push(v);            xs.pop()            // add, remove last (returns it)
+xs.insert(i, v);       xs.remove(i)        // add at i, delete i (returns it)
+xs.clear();            xs.reverse();       xs.sort()   // sort is int[] only
+xs.contains(v);        xs.index_of(v)      // bool, int (-1 when absent)
+xs.len;                                    // a field, not a call
+.EE
+.RE
+.PP
+.B pop
+and
+.B remove
+return an owned value when the array holds strings or skeletons: free it when
+you are done.
 .SS Strings
 .B +
 joins a string to a string, an int, or a bool, in either order. Joining two
@@ -269,6 +290,24 @@ on strings compare contents, not pointers. On every other type they compare
 values. There is no
 .B .equals
 and no identity comparison, because pointer equality is never what you meant.
+.PP
+A string can be indexed to get a one-character owned string, and has a
+.B len
+field. The procedures are:
+.PP
+.RS 4
+.EX
+s.len;                 s[i];                 // length; one-character string
+s.substr(a, b);        s.index_of(sub);      // [a, b); -1 when absent
+s.contains(sub);       s.starts_with(p);     s.ends_with(p);
+s.upper();             s.lower();            s.trim();
+s.repeat(n);           s.copy();             s.to_int();
+to_string(x);                               // int, bool or string -> string
+.EE
+.RE
+.PP
+Every procedure that returns a string returns a fresh owned one. Nothing is
+mutated in place, because nothing is shared behind your back.
 .SS Control flow
 .PP
 .RS 4
@@ -296,6 +335,12 @@ Three kinds of value are owned by you: a string produced by
 a fresh array, and a fresh
 .BR new .
 Anything a procedure returns is also owned by you.
+.PP
+Assigning over an owned value frees the old one first, so
+.B s = "next"
+does not strand the previous string. The exception is
+.BR "s = s" ,
+which is recognised and left alone.
 .PP
 .B free
 on a skeleton frees the skeleton and everything it owns: its string fields, its array fields,
@@ -405,7 +450,8 @@ The last line should report zero leaks and zero errors. That is not a boast; it
 is a test, and it is how the runtime was verified.
 .SH LIMITATIONS
 No inheritance; compose instead. No generics; arrays are of the three scalars
-only. No exceptions; the runtime aborts. No modules; one file in, one file out.
+and of skeleton types, and arrays of arrays are refused. No exceptions; the
+runtime aborts. No modules; one file in, one file out.
 No
 .B exists(x, type)
 runtime test: types are static, so such a test would always be true, and a

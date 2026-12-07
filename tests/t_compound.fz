@@ -1,0 +1,27 @@
+count() : int {
+    print("tick");
+    return 1;
+}
+
+skeleton Box {
+    whory int n;
+    Box(int v) { my.n = v; }
+}
+
+exists int[] xs = [10, 20];
+exists Box b = new Box(5);
+exists string s = "a";
+
+xs[count()] += 1;
+b.n += 2;
+s += "b";
+s += 3;
+
+print(xs[0]);
+print(xs[1]);
+print(b.n);
+print(s);
+
+free(xs);
+free(b);
+free(s);

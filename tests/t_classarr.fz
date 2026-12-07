@@ -1,0 +1,25 @@
+skeleton Pet {
+    whory string name;
+    whory int age;
+
+    Pet(string n, int a) {
+        my.name = n;
+        my.age = a;
+    }
+
+    hello() : string {
+        return "hi " + my.name;
+    }
+}
+
+exists Pet[] pets = [new Pet("ann", 3), new Pet("bo", 5)];
+pets.push(new Pet("cy", 1));
+print(pets.len);
+forall p in pets {
+    print(p.hello());
+}
+exists Pet popped = pets.pop();
+print(popped.name);
+print(popped.age);
+free(popped);
+free(pets);

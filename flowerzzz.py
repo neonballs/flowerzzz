@@ -36,6 +36,7 @@ KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'whory', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'range', 'print', 'break', 'continue',
+    'to_string',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
@@ -172,7 +173,7 @@ class Parser:
         line = self.line()
         name = self.adv()[1]
         params = self.parse_params()
-        ret = ('bool',)
+        ret = ('void',)
         if self.at(':'):
             self.adv(); ret = self.parse_type()
         body = self.parse_block()
@@ -202,7 +203,7 @@ class Parser:
                     ctor = {'params': params, 'body': body, 'line': mline}
                 else:
                     methods.append({'name': mname, 'params': params,
-                                    'ret': ret or ('bool',), 'body': body,
+                                    'ret': ret or ('void',), 'body': body,
                                     'vis': vis or 'whory', 'line': mline})
             else:
                 ftype = self.parse_type()
@@ -284,12 +285,10 @@ class Parser:
         e = self.parse_expr()
         if self.at('++') or self.at('--'):
             op = self.adv()[1][0]; self.expect(';')
-            return {'t': 'Assign', 'target': e,
-                    'value': {'t': 'Bin', 'op': op, 'left': dict(e),
-                              'right': {'t': 'Int', 'v': 1, 'line': line}, 'line': line},
-                    'line': line}
+            return {'t': 'Compound', 'target': e, 'op': op,
+                    'value': {'t': 'Int', 'v': 1, 'line': line}, 'line': line}
         self.expect(';')
-        if e['t'] == 'Assign':
+        if e['t'] in ('Assign', 'Compound'):
             return e
         return {'t': 'ExprStmt', 'e': e, 'line': line}
 
@@ -303,19 +302,15 @@ class Parser:
             if self.at(op):
                 line = self.line(); self.adv()
                 rhs = self.parse_assign()
-                # x += e   is   x = x + e, desugared here so codegen
-                # reuses the ordinary Bin path (strings, fields, arrays all work)
-                return {'t': 'Assign', 'target': left,
-                        'value': {'t': 'Bin', 'op': op[0],
-                                  'left': dict(left), 'right': rhs, 'line': line},
-                        'line': line}
+                # x += e stays a Compound node: codegen resolves the target
+                # ONCE, so arr[f()] += 1 calls f() once, not twice.
+                return {'t': 'Compound', 'target': left, 'op': op[0],
+                        'value': rhs, 'line': line}
         return left
     def _incdec(self, nm, op, line):
         v = {'t': 'Var', 'name': nm, 'line': line}
-        return {'t': 'Assign', 'target': v,
-                'value': {'t': 'Bin', 'op': op, 'left': dict(v),
-                          'right': {'t': 'Int', 'v': 1, 'line': line}, 'line': line},
-                'line': line}
+        return {'t': 'Compound', 'target': v, 'op': op,
+                'value': {'t': 'Int', 'v': 1, 'line': line}, 'line': line}
     def _bin(self, sub, ops):
         left = sub()
         while self.tok()[0] == 'P' and self.val() in ops:
@@ -374,7 +369,7 @@ class Parser:
             self.adv(); return {'t': 'Bool', 'v': t[1] == 'true', 'line': line}
         if t[0] == 'KW' and t[1] == 'my':
             self.adv(); return {'t': 'Var', 'name': 'my', 'line': line}
-        if t[0] == 'KW' and t[1] in ('range', 'print', 'free'):
+        if t[0] == 'KW' and t[1] in ('range', 'print', 'free', 'to_string'):
             self.adv(); return {'t': 'Call', 'name': t[1], 'args': self.parse_args(), 'line': line}
         if t[0] == 'KW' and t[1] == 'new':
             self.adv()
@@ -413,17 +408,33 @@ def tname(t):
 
 def ctype(t):
     if t[0] == 'array':
-        return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *'}[t[1][0]]
+        e = t[1]
+        if e[0] == 'class': return 'FzPtrArr *'
+        return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *'}[e[0]]
     if t[0] == 'class': return t[1] + ' *'
     return CT[t[0]]
 
 
-def arr_kind(t): return AK[t[1][0]]
+def arr_kind(t):
+    e = t[1]
+    return 'ptr' if e[0] == 'class' else AK[e[0]]
+
+
+def is_owned(t):
+    """true when a value of this type is a pointer you have to free"""
+    return t == ('string',) or t[0] in ('array', 'class')
+
+
+def elem_cast(t):
+    return '(%s)' % ctype(t) if t[0] == 'class' else ''
 
 
 def free_stmt(name, t):
     if t == ('string',): return 'fz_str_free(%s);' % name
-    if t[0] == 'array': return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
+    if t[0] == 'array':
+        if t[1][0] == 'class':
+            return 'fz_ptrarr_free(%s, fz_freeelem_%s);' % (name, t[1][1])
+        return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
     if t[0] == 'class': return '%s_free(%s);' % (t[1], name)
     return '/* nothing to free */'
 
@@ -472,6 +483,7 @@ class Compiler:
         self.lits, self.litmap = [], {}
         self.buf, self.temps, self.tmpn = [], [], 0
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
+        self.iter_names = []
 
     # ---- infrastructure
     def emit(self, line):
@@ -507,6 +519,56 @@ class Compiler:
         self.emit('%s %s = %s;' % (ctype(t), tmp, c))
         return tmp
 
+    def hold(self, code, t):
+        """put a freshly allocated value in a temp the statement will free"""
+        if not is_owned(t):
+            return (code, t, None)
+        tv = self.newtmp('r')
+        self.emit('%s %s = %s;' % (ctype(t), tv, code))
+        self.add_temp(tv, t)
+        return (tv, t, tv)
+
+    def str_method(self, o, nm, node, env):
+        ln, fsrc, args = node['line'], os.path.basename(self.fname), node['args']
+
+        def one(t, what):
+            if len(args) != 1:
+                raise FzError('%s takes exactly one %s' % (nm, what), ln)
+            c, ct, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            if ct != t:
+                raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
+            if tmp: self.escape(tmp)
+            return c
+
+        if nm == 'substr':
+            if len(args) != 2:
+                raise FzError('substr takes a start and an end', ln)
+            a, ta, _ = self.expr(args[0], env)
+            b, tb, _ = self.expr(args[1], env)
+            if ta != ('int',) or tb != ('int',):
+                raise FzError('substr takes two ints', ln)
+            return self.hold('fz_str_sub(%s, %s, %s, "%s", %d)' % (o, a, b, fsrc, ln), ('string',))
+        if nm in ('index_of', 'contains', 'starts_with', 'ends_with'):
+            c = one(('string',), 'string')
+            fn = {'index_of': 'fz_str_find', 'contains': 'fz_str_has',
+                  'starts_with': 'fz_str_starts', 'ends_with': 'fz_str_ends'}[nm]
+            t = ('int',) if nm == 'index_of' else ('bool',)
+            return ('%s(%s, %s)' % (fn, o, c), t, None)
+        if nm in ('upper', 'lower', 'trim', 'copy'):
+            if args: raise FzError('%s takes no arguments' % nm, ln)
+            if nm == 'trim': return self.hold('fz_str_trim(%s)' % o, ('string',))
+            if nm == 'copy': return self.hold('fz_str_copy(%s)' % o, ('string',))
+            return self.hold('fz_str_case(%s, %d)' % (o, 1 if nm == 'upper' else 0), ('string',))
+        if nm == 'repeat':
+            c = one(('int',), 'int count')
+            return self.hold('fz_str_repeat(%s, %s, "%s", %d)' % (o, c, fsrc, ln), ('string',))
+        if nm == 'to_int':
+            if args: raise FzError('to_int takes no arguments', ln)
+            return ('fz_str_to_int(%s, "%s", %d)' % (o, fsrc, ln), ('int',), None)
+        raise FzError('a string has no procedure %r - it has substr, index_of, contains, '
+                      'starts_with, ends_with, upper, lower, trim, repeat, copy, to_int, len' % nm, ln)
+
     def need(self, c, node):
         if c is None:
             raise FzError('this expression produces no value', node.get('line', 0))
@@ -540,6 +602,9 @@ class Compiler:
         for s in self.sk.values(): head.extend(self.skel_struct(s))
         for s in self.sk.values(): head.extend(self.skel_protos(s))
         for f in self.fn.values(): head.append(self.fn_proto(f))
+        for s in self.sk.values():
+            head.append('static void fz_freeelem_%s(void *p) { %s_free((%s *)p); }'
+                        % (s['name'], s['name'], s['name']))
         head.append('')
         return '\n'.join(head + body) + '\n'
 
@@ -701,6 +766,7 @@ class Compiler:
             c, ct, tmp = self.expr(node['value'], env)
             self.need(c, node['value'])
             tgt = node['target']
+            alias = node['value'] == tgt          # x = x, d.f = d.f, a[i] = a[i]
             if tgt['t'] == 'Var':
                 slot = env.get(tgt['name'])
                 if slot is None:
@@ -709,6 +775,8 @@ class Compiler:
                 if tt != ct:
                     raise FzError("cannot put %s into %s '%s'"
                                   % (tname(ct), tname(tt), tgt['name']), node['line'])
+                if is_owned(tt) and not alias:
+                    self.emit(free_stmt(cn, tt))
                 self.emit('%s = %s;' % (cn, c))
             elif tgt['t'] == 'Field':
                 oc, ot, otmp = self.expr(tgt['obj'], env)
@@ -721,6 +789,8 @@ class Compiler:
                     raise FzError("field '%s' is %s, not %s"
                                   % (tgt['name'], tname(fs['type']), tname(ct)), node['line'])
                 o = self.materialize(oc, ot)
+                if is_owned(fs['type']) and not alias:
+                    self.emit(free_stmt('%s->f_%s' % (o, tgt['name']), fs['type']))
                 self.emit('%s->f_%s = %s;' % (o, tgt['name'], c))
             elif tgt['t'] == 'Index':
                 oc, ot, otmp = self.expr(tgt['obj'], env)
@@ -733,10 +803,72 @@ class Compiler:
                 if it_ != ('int',):
                     raise FzError("an index must be int, not %s" % tname(it_), node['line'])
                 o = self.materialize(oc, ot)
-                self.emit('%s->d[fz_check_index(%s, %s->len, "%s", %d)] = %s;'
-                          % (o, ic, o, os.path.basename(self.fname), node['line'], c))
+                iv = self.materialize(ic, ('int',))
+                slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
+                    o, iv, o, os.path.basename(self.fname), node['line'])
+                if is_owned(ot[1]) and not alias:
+                    self.emit(free_stmt(slot, ot[1]))
+                self.emit('%s = %s;' % (slot, c))
             else:
                 raise FzError('cannot assign to that', node['line'])
+            if tmp: self.escape(tmp)
+            self.flush()
+
+        elif k == 'Compound':
+            tgt, op = node['target'], node['op']
+            if tgt['t'] == 'Var':
+                slot = env.get(tgt['name'])
+                if slot is None:
+                    raise FzError("there exists no '%s' here" % tgt['name'], node['line'])
+                tt, lv = slot
+            elif tgt['t'] == 'Field':
+                oc, ot, _ = self.expr(tgt['obj'], env)
+                self.need(oc, tgt['obj'])
+                if ot[0] != 'class':
+                    raise FzError('only a skeleton has fields', node['line'])
+                f = self.field_of(ot[1], tgt['name'], node['line'])
+                self.check_vis(f, ot[1], env, node['line'])
+                lv = '%s->f_%s' % (self.materialize(oc, ot), tgt['name'])
+                tt = f['type']
+            elif tgt['t'] == 'Index':
+                oc, ot, _ = self.expr(tgt['obj'], env)
+                self.need(oc, tgt['obj'])
+                if ot[0] != 'array':
+                    raise FzError('only an array can be indexed', node['line'])
+                ic, it_, _ = self.expr(tgt['idx'], env)
+                if it_ != ('int',):
+                    raise FzError('an index must be int, not %s' % tname(it_), node['line'])
+                o = self.materialize(oc, ot)
+                iv = self.materialize(ic, ('int',))
+                lv = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
+                    o, iv, o, os.path.basename(self.fname), node['line'])
+                tt = ot[1]
+            else:
+                raise FzError('cannot assign to that', node['line'])
+            c, ct, tmp = self.expr(node['value'], env)
+            self.need(c, node['value'])
+            if tt == ('string',) and op == '+':
+                if ct not in (('string',), ('int',), ('bool',)):
+                    raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
+                fn = {('string',): 'fz_concat_ss', ('int',): 'fz_concat_si',
+                      ('bool',): 'fz_concat_sb'}[ct]
+                self.emit('{ FzString *__cat = %s(%s, %s); fz_str_free(%s); %s = __cat; }'
+                          % (fn, lv, c, lv, lv))
+            elif tt != ('int',):
+                raise FzError('%s= only works on int and string, not %s'
+                              % (op, tname(tt)), node['line'])
+            elif tt != ct:
+                raise FzError('cannot put %s into %s' % (tname(ct), tname(tt)), node['line'])
+            elif op == '+':
+                self.emit('%s = %s + %s;' % (lv, lv, c))
+            elif op == '-':
+                self.emit('%s = %s - %s;' % (lv, lv, c))
+            elif op == '*':
+                self.emit('%s = %s * %s;' % (lv, lv, c))
+            else:
+                fn = 'fz_div' if op == '/' else 'fz_mod'
+                self.emit('%s = %s(%s, %s, "%s", %d);'
+                          % (lv, fn, lv, c, os.path.basename(self.fname), node['line']))
             if tmp: self.escape(tmp)
             self.flush()
 
@@ -790,10 +922,13 @@ class Compiler:
             idx = self.newtmp('i')
             self.emit('for (int %s = 0; %s < %s->len; %s++) {' % (idx, idx, itv, idx))
             self.ind += 1
-            self.emit('%s v_%s = %s->d[%s];' % (ctype(elem), node['name'], itv, idx))
+            self.emit('%s v_%s = %s%s->d[%s];' % (ctype(elem), node['name'], elem_cast(elem), itv, idx))
             inner = Env(env); inner.put(node['name'], elem)
             self.loops += 1
+            src = node['iter']
+            self.iter_names.append(src['name'] if src['t'] == 'Var' else None)
             self.block(node['body'], inner)
+            self.iter_names.pop()
             self.loops -= 1
             self.ind -= 1; self.emit('}')
             if tmp: self.emit(free_stmt(itv, ct))
@@ -935,11 +1070,15 @@ class Compiler:
         if k == 'Field':
             oc, ot, otmp = self.expr(node['obj'], env)
             self.need(oc, node['obj'])
+            if ot[0] == 'string':
+                if node['name'] == 'len':
+                    return ('%s->len' % self.materialize(oc, ot), ('int',), None)
+                raise FzError('a string has no field %r - only len' % node['name'], node['line'])
             if ot[0] == 'array':
                 if node['name'] == 'len':
                     o = self.materialize(oc, ot)
                     return ('%s->len' % o, ('int',), None)
-                raise FzError('an array has no field %r (did you mean push, pop or len?)'
+                raise FzError('an array has no field %r (did you mean len?)'
                               % node['name'], node['line'])
             if ot[0] != 'class':
                 raise FzError('%s has no fields' % tname(ot), node['line'])
@@ -951,14 +1090,18 @@ class Compiler:
         if k == 'Index':
             oc, ot, _ = self.expr(node['obj'], env)
             self.need(oc, node['obj'])
-            if ot[0] != 'array':
-                raise FzError('only an array can be indexed, not %s' % tname(ot), node['line'])
+            if ot[0] not in ('array', 'string'):
+                raise FzError('only an array or a string can be indexed, not %s' % tname(ot), node['line'])
             ic, it_, _ = self.expr(node['idx'], env)
             if it_ != ('int',):
                 raise FzError('an index must be int, not %s' % tname(it_), node['line'])
             o = self.materialize(oc, ot)
-            return ('%s->d[fz_check_index(%s, %s->len, "%s", %d)]'
-                    % (o, ic, o, os.path.basename(self.fname), node['line']), ot[1], None)
+            if ot == ('string',):
+                return self.hold('fz_str_char(%s, %s, "%s", %d)'
+                                 % (o, ic, os.path.basename(self.fname), node['line']), ('string',))
+            e = ot[1]
+            return ('%s%s->d[fz_check_index(%s, %s->len, "%s", %d)]'
+                    % (elem_cast(e), o, ic, o, os.path.basename(self.fname), node['line']), e, None)
 
         if k == 'ArrayLit':
             if not node['elems']:
@@ -966,8 +1109,9 @@ class Compiler:
             first = self.expr(node['elems'][0], env)
             self.need(first[0], node['elems'][0])
             elem = first[1]
-            if elem[0] == 'class' or elem[0] == 'array':
-                raise FzError('arrays of %s are not supported in flowerzzz v1' % tname(elem), node['line'])
+            if elem[0] == 'array':
+                raise FzError('arrays of arrays are not supported in flowerzzz - '
+                              'nest a skeleton instead', node['line'])
             at = ('array', elem)
             tv = self.newtmp('a')
             self.emit('%s %s = fz_%sarr_new();' % (ctype(at), tv, arr_kind(at)))
@@ -1011,22 +1155,66 @@ class Compiler:
             self.need(oc, node['obj'])
             o = self.materialize(oc, ot)
             nm = node['name']
+            ln, fsrc = node['line'], os.path.basename(self.fname)
+            if ot == ('string',):
+                return self.str_method(o, nm, node, env)
             if ot[0] == 'array':
-                if nm == 'push':
-                    if len(node['args']) != 1:
-                        raise FzError('push takes exactly one value', node['line'])
-                    c, t, tmp = self.expr(node['args'][0], env)
-                    self.need(c, node['args'][0])
-                    if t != ot[1]:
-                        raise FzError('this array holds %s, not %s' % (tname(ot[1]), tname(t)), node['line'])
-                    self.emit('fz_%sarr_push(%s, %s);' % (arr_kind(ot), o, c))
+                kind, et = arr_kind(ot), ot[1]
+                cast = elem_cast(et)
+                args = node['args']
+
+                def want(i, t, what):
+                    if len(args) <= i:
+                        raise FzError('%s needs a %s' % (nm, what), ln)
+                    c, ct, tmp = self.expr(args[i], env)
+                    self.need(c, args[i])
+                    if ct != t:
+                        raise FzError('%s needs a %s here, not a %s' % (nm, what, tname(ct)), ln)
                     if tmp: self.escape(tmp)
+                    return c
+
+                if nm == 'push':
+                    if len(args) != 1:
+                        raise FzError('push takes exactly one value', ln)
+                    c = want(0, et, tname(et))
+                    self.emit('fz_%sarr_push(%s, %s);' % (kind, o, c))
+                    return (None, ('void',), None)
+                if nm == 'insert':
+                    if len(args) != 2:
+                        raise FzError('insert takes an index and a value', ln)
+                    ic = want(0, ('int',), 'int index')
+                    c = want(1, et, tname(et))
+                    self.emit('fz_%sarr_insert(%s, %s, %s, "%s", %d);' % (kind, o, ic, c, fsrc, ln))
                     return (None, ('void',), None)
                 if nm == 'pop':
-                    if node['args']:
-                        raise FzError('pop takes no arguments', node['line'])
-                    return ('fz_%sarr_pop(%s)' % (arr_kind(ot), o), ot[1], None)
-                raise FzError('an array has no procedure %r (push, pop, len)' % nm, node['line'])
+                    if args: raise FzError('pop takes no arguments', ln)
+                    return self.hold('%sfz_%sarr_pop(%s)' % (cast, kind, o), et)
+                if nm == 'remove':
+                    ic = want(0, ('int',), 'int index')
+                    return self.hold('%sfz_%sarr_remove(%s, %s, "%s", %d)'
+                                     % (cast, kind, o, ic, fsrc, ln), et)
+                if nm == 'clear':
+                    if args: raise FzError('clear takes no arguments', ln)
+                    self.emit('fz_%sarr_clear(%s);' % (kind, o))
+                    return (None, ('void',), None)
+                if nm == 'reverse':
+                    if args: raise FzError('reverse takes no arguments', ln)
+                    self.emit('fz_%sarr_reverse(%s);' % (kind, o))
+                    return (None, ('void',), None)
+                if nm == 'contains':
+                    c = want(0, et, tname(et))
+                    return ('fz_%sarr_has(%s, %s)' % (kind, o, c), ('bool',), None)
+                if nm == 'index_of':
+                    c = want(0, et, tname(et))
+                    return ('fz_%sarr_find(%s, %s)' % (kind, o, c), ('int',), None)
+                if nm == 'sort':
+                    if args: raise FzError('sort takes no arguments', ln)
+                    if et != ('int',):
+                        raise FzError('sort() only works on int[] for now', ln)
+                    self.emit('fz_intarr_sort(%s);' % o)
+                    return (None, ('void',), None)
+                raise FzError('an array has no procedure %r - it has push, pop, insert, '
+                              'remove, clear, reverse, contains, index_of, sort, len' % nm, ln)
             if ot[0] != 'class':
                 raise FzError('%s has no procedures' % tname(ot), node['line'])
             m = self.method_of(ot[1], nm, node['line'])
@@ -1048,7 +1236,7 @@ class Compiler:
             if m['ret'] == ('void',):
                 self.emit('%s;' % call)
                 return (None, ('void',), None)
-            return (call, m['ret'], None)
+            return self.hold(call, m['ret'])
 
         if k == 'Call':
             nm = node['name']
@@ -1063,10 +1251,25 @@ class Compiler:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
                 return (None, ('void',), None)
+            if nm == 'to_string':
+                if len(node['args']) != 1:
+                    raise FzError('to_string takes exactly one value', node['line'])
+                a = node['args'][0]
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                fn = {('int',): 'fz_str_of_int', ('bool',): 'fz_str_of_bool',
+                      ('string',): 'fz_str_copy'}.get(t)
+                if fn is None:
+                    raise FzError('cannot turn a %s into a string' % tname(t), node['line'])
+                if tmp: self.escape(tmp)
+                return self.hold('%s(%s)' % (fn, c), ('string',))
             if nm == 'free':
                 if len(node['args']) != 1:
                     raise FzError('free takes exactly one value', node['line'])
                 a = node['args'][0]
+                if a['t'] == 'Var' and a['name'] in self.iter_names:
+                    raise FzError("cannot free '%s' while forall is walking it - "
+                                  "the loop still needs the array" % a['name'], node['line'])
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
                 if t[0] not in ('array', 'class') and t != ('string',):
@@ -1108,7 +1311,7 @@ class Compiler:
             if f['ret'] == ('void',):
                 self.emit('%s;' % call)
                 return (None, ('void',), None)
-            return (call, f['ret'], None)
+            return self.hold(call, f['ret'])
 
         raise FzError('unknown expression %r' % k, node.get('line', 0))
 
@@ -1119,7 +1322,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

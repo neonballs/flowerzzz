@@ -1,0 +1,39 @@
+skeleton Item {
+    whory string name;
+    whory int qty;
+
+    Item(string n, int q) {
+        my.name = n;
+        my.qty = q;
+    }
+
+    line() : string {
+        return my.name + " x" + my.qty;
+    }
+
+    total(int each) : int {
+        return my.qty * each;
+    }
+}
+
+exists Item[] stock = [new Item("bolt", 12), new Item("nut", 30)];
+stock.push(new Item("washer", 7));
+
+exists int grand = 0;
+forall it in stock {
+    print(it.line());
+    grand += it.total(2);
+}
+print("grand total: " + grand);
+
+exists string[] tags = ["steel", "zinc", "brass"];
+exists string joined = "";
+forall t in tags {
+    joined += t;
+    joined += " ";
+}
+print(joined.trim().upper());
+
+free(joined);
+free(tags);
+free(stock);

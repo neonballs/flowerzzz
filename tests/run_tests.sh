@@ -13,6 +13,21 @@ check() {
     fail=$((fail+1))
   fi
 }
+# same as check, but stderr must be empty: no leak report, no warnings
+checkclean() {
+  local name="$1" expect="$2" got err
+  err=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1 >/tmp/fz_clean_out)
+  got=$(cat /tmp/fz_clean_out)
+  if [ "$got" = "$expect" ] && [ -z "$err" ]; then
+    echo "  PASS  $name (no leaks)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    [ -n "$err" ] && echo "        stderr:   $(echo "$err" | head -3 | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
 checkerr() {
   local name="$1" needle="$2" out rc
   out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
@@ -31,10 +46,18 @@ check t_strings $'abcd\nabcd1\n1abcd\ntrue\nfalse'
 
 check t_stress  $'120\nGT -> 300\n150\ni=1\ni=3\nann?\nbo?\ncy?'
 
-checkerr e_hermetic "hermetic"
-checkerr e_type     "exists as int"
-checkerr e_undef    "there exists no 'nope'"
-checkerr e_index    "out of bounds"
+check t_string2   $'15\nH\nHello\nHELLO WORLD\n8\nfalse\ntrue\ntrue\nababab\n43\n7!\ntrue\ncopy'
+check t_arrays2   $'4\n3\n7\ntrue\n2\n9\n9\n3\n0'
+check t_classarr  $'3\nhi ann\nhi bo\nhi cy\ncy\n1'
+check t_compound  $'tick\n10\n21\n7\nab3'
+
+checkclean t_clean $'xy\nab\ntag:k\nnew'
+
+checkerr e_hermetic   "hermetic"
+checkerr e_type       "exists as int"
+checkerr e_undef      "there exists no 'nope'"
+checkerr e_index      "out of bounds"
+checkerr e_forallfree "while forall is walking it"
 
 echo
 echo "  $pass passed, $fail failed"

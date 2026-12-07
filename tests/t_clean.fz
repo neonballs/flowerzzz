@@ -1,0 +1,20 @@
+/* every one of these used to leak; none of them may now */
+make() : string {
+    return "a" + "b";
+}
+
+skeleton Thing {
+    whory string tag;
+    Thing(string t) { my.tag = t; }
+    label() : string { return "tag:" + my.tag; }
+}
+
+print("x" + "y");
+print(make());
+exists Thing t = new Thing("k");
+print(t.label());
+exists string s = "old";
+s = "new";
+print(s);
+free(t);
+free(s);

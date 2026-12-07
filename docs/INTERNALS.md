@@ -310,19 +310,31 @@ Honest list of the ugly parts, so you do not have to find them yourself.
   so the right operand is not called when the left decides the answer. Verified:
   `false && side()` never runs `side()`, and the generated line is literally
   `int v_a = (0 && fz_side());`.
-- **But a heap-allocating call inlined in an expression leaks.** Because the call
-  sits inside the expression rather than in a named temp, nothing owns its
-  return value. `true && (mk() == "ab")` where `mk` returns `"a" + "b"` leaks
-  both the string header and its body, and the leak report says so. This is not
-  specific to `&&`; it is true of any call used directly as an argument or
-  operand. The fix, until escape analysis exists, is to assign the result to an
-  `exists` and `free` it yourself.
+- **A heap-allocating call is now held, not inlined.** Every call whose return
+  type is owned is materialised into a named temp and registered for end of
+  statement, so `print(mk())` and `true && (mk() == "ab")` both release their
+  string at the semicolon. This is *not* general escape analysis - it is the
+  narrow case "the value of this call is used by nobody else". If the value
+  escapes (returned, assigned, stored in a field) the owning temp is
+  un-registered and the new owner is responsible, exactly as before.
+- **Argument temporaries are transferred, not freed.** `f("a" + "b")` hands the
+  concatenation to `f` and does not free it afterwards. That is deliberate:
+  `new Dog("a" + "b")` stores the pointer in a field, so freeing after the call
+  would leave a dangling field. The rule is "a temporary you pass into a call
+  becomes the callee's problem"; a function that ignores it leaks, and the leak
+  report names the site.
+- **Freeing a skeleton array frees its skeletons.** `Dog[]` owns every `Dog` in
+  it. Two arrays holding the same `Dog` will double-free; that is the cost of
+  having no reference counting, and it is the same rule `string[]` already had.
 - **No escape analysis for globals.** File-scope `exists` allocations have no
   `free` path, because there is nowhere to put one. The leak report will tell you.
-- **`forall` over an array does not allow freeing that array in the body.** The
-  iterator temp is live for the loop's duration; freeing it inside is a
-  use-after-free the runtime will not catch (the registry knows the block is
-  gone, but the iterator is a raw `->d` access). Documented, not prevented.
+- **`forall` will not let you free the array it is walking.** The check is
+  syntactic: `free(xs)` inside `forall x in xs` is a compile error naming the
+  loop. It catches the obvious case and nothing cleverer - `free(alias)` where
+  `alias` is another name for the same array still slips through, because the
+  compiler does not track aliases.
+- **`==` on skeletons compares pointers.** Two `Dog`s with identical fields are
+  not equal. There is no structural equality and no `equals` hook.
 - **Array element assignment re-checks bounds and re-evaluates `->d`.** Correct,
   slightly wasteful, and the compiler is not clever enough to hoist it.
 - **No constant folding.** `2 + 3 * 4` reaches C as `(2 + (3 * 4))` and gcc folds

@@ -85,8 +85,11 @@ return one, so it can't silently drift).
 
 `int` · `bool` · `string` · `void` · `T[]` · any `skeleton`.
 
-Arrays are always growable. `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`.
-Bounds are checked at runtime and the program aborts with a file and line.
+Arrays are always growable and may hold any type, including skeletons
+(`Dog[]`). `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
+`arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.contains(v)`,
+`arr.index_of(v)`, and `arr.sort()` on `int[]`. Bounds are checked at runtime
+and the program aborts with a file and line.
 
 ## Strings
 
@@ -98,6 +101,11 @@ print("ready: " + true);   // ready: true
 ```
 
 `==` and `!=` compare contents, not pointers.
+
+`s.len`, `s[i]` (one character, as a string), `s.substr(a, b)`,
+`s.index_of(sub)`, `s.contains(sub)`, `s.starts_with(sub)`, `s.ends_with(sub)`,
+`s.upper()`, `s.lower()`, `s.trim()`, `s.repeat(n)`, `s.to_int()`, and the free
+function `to_string(x)` for int, bool and string.
 
 ## Memory
 
@@ -145,10 +153,10 @@ flowerzzz: index 5 out of bounds for length 1
 
 ## What's not in v1
 
-No inheritance (composition only). No generics — arrays are of `int`, `bool`,
-`string`. No `exists(x, type)` runtime test: types are static, so asking "is
-this an int" is a question the compiler already answered, and a feature that
-always returns true is not a feature.
+No inheritance (composition only). No generics — an array's element type is
+fixed at its declaration. No arrays of arrays. No `exists(x, type)` runtime
+test: types are static, so asking "is this an int" is a question the compiler
+already answered, and a feature that always returns true is not a feature.
 
 ## Layout
 
@@ -156,7 +164,7 @@ always returns true is not a feature.
 flowerzzz.py          the compiler (lexer → parser → checker → C emitter)
 runtime/fz_runtime.h  the C runtime: strings, arrays, alloc registry, aborts
 examples/             hello, loops, dog, strings
-tests/run_tests.sh    10 tests, 6 behavioural + 4 that must be rejected
+tests/run_tests.sh    16 tests, 10 behavioural + 6 that must be rejected
 man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
 docs/INTERNALS.md     how the compiler works, and where it is ugly
 fz                    wrapper script, symlinked into ~/.local/bin

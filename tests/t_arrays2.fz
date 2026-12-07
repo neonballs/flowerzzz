@@ -1,0 +1,15 @@
+exists int[] xs = [5, 3, 9];
+xs.insert(1, 7);
+print(xs.len);
+xs.sort();
+print(xs[0]);
+print(xs[2]);
+print(xs.contains(9));
+print(xs.index_of(7));
+xs.reverse();
+print(xs[0]);
+print(xs.remove(0));
+print(xs.len);
+xs.clear();
+print(xs.len);
+free(xs);

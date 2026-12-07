@@ -1,0 +1,15 @@
+exists string s = "  Hello World  ";
+print(s.len);
+print(s[2]);
+print(s.substr(2, 7));
+print(s.trim().upper());
+print(s.index_of("World"));
+print(s.contains("Planet"));
+print(s.starts_with("  He"));
+print(s.ends_with("  "));
+print("ab".repeat(3));
+print("42".to_int() + 1);
+print(to_string(7) + "!");
+print(to_string(true));
+print(to_string("copy"));
+free(s);
