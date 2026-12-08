@@ -382,6 +382,26 @@ fmtkeeps() {
 }
 fmtkeeps
 
+# compiler selection: --tcc, --cc tcc and the gcc default must all build the
+# same program, and an explicit --cc must win over --tcc. Skipped when tcc is
+# not installed, so the suite still passes on a gcc-only machine.
+echo
+if command -v tcc >/dev/null 2>&1; then
+  _gcc=$(python3 flowerzzz.py --no-warn tests/cc_sel.fz --run 2>/dev/null)
+  _tcc=$(python3 flowerzzz.py --no-warn --tcc tests/cc_sel.fz --run 2>/dev/null)
+  _ccc=$(python3 flowerzzz.py --no-warn --cc tcc tests/cc_sel.fz --run 2>/dev/null)
+  _win=$(python3 flowerzzz.py --no-warn --tcc --cc gcc tests/cc_sel.fz --run 2>/dev/null)
+  if [ -n "$_gcc" ] && [ "$_gcc" = "$_tcc" ] && [ "$_gcc" = "$_ccc" ] && [ "$_gcc" = "$_win" ]; then
+    echo "  PASS  cc_tcc_matches_gcc"; pass=$((pass+1))
+  else
+    echo "  FAIL  cc_tcc_matches_gcc"
+    echo "        gcc:$_gcc | --tcc:$_tcc | --cc tcc:$_ccc | --cc wins:$_win"
+    fail=$((fail+1))
+  fi
+else
+  echo "  SKIP  cc_tcc_matches_gcc (tcc not installed)"
+fi
+
 # the diagnostics suite: message text, carets, help lines, warnings
 echo
 _diag=$(bash tests/run_diag.sh 2>&1)

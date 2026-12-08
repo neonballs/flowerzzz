@@ -1,0 +1,9 @@
+// deterministic output, used to prove every compiler path agrees
+whory main() : void {
+    exists int total = 0;
+    forall i in range (1, 101) {
+        total = total + i * i;
+    }
+    println(total);
+    println("sel");
+}

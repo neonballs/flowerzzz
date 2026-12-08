@@ -1,5 +1,47 @@
 # Changelog
 
+## 3.7.0 — pick your C compiler
+
+Building a program was always `gcc`. That is the right default: it optimises,
+it warns, and it is on every machine. It is also, under an interpreter, the
+single slowest part of `fz --run`.
+
+`gcc`'s cost is its driver. `cc1` is a 30 MB binary; starting it and parsing
+the 2049-line runtime header accounts for about 60 ms of an 84 ms build, before
+a single instruction of the user's program is considered. `tcc` is a 400 KB
+binary that links the same program in about 5 ms.
+
+So the compiler is now selectable:
+
+```sh
+fz --cc tcc --run app.fz     # explicit
+fz --tcc --run app.fz        # shorthand, new in this release
+FZ_CC=tcc fz --run app.fz    # environment
+fz --run app.fz              # gcc, unchanged
+```
+
+Precedence is `--cc` > `--tcc` > `$FZ_CC` > `gcc`, so an explicit `--cc` always
+wins if both flags are given.
+
+Two things `tcc` needed to work at all:
+
+- Its CRT search path is baked in at configure time as Debian's
+  `/usr/lib/i386-linux-gnu`, which Alpine does not have. The crt objects are
+  installed there too.
+- Its default `-dynamic-linker` is glibc's `/lib/ld-linux.so.2`. On a musl
+  system the binary links but will not exec, so the musl loader path is
+  detected and passed explicitly.
+
+`tcc` has no `__atomic` builtins and no `<stdatomic.h>` memory-order constants.
+`runtime/fz_runtime.h` now defines them under `__TINYC__`; every call site is a
+relaxed counter already serialised by the allocator's mutex, so plain
+read-modify-write is correct. The `gcc` path is untouched.
+
+`tcc` does not optimise. It is for fast iteration and for constrained
+environments, not for shipping: a compute-heavy program wants
+`fz --opt 3`. Output is identical either way — verified byte-for-byte against
+`gcc` on the example suite.
+
 ## 3.6.0 — maps are no longer pointer-sized
 
 `FzMapSlot` stored floats in a `long`, and it worked everywhere the compiler

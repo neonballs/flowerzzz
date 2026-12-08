@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.6.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.7.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -54,6 +54,33 @@ Use this to read the generated code, to inspect it with
 .BR valgrind (1),
 or to ship it to a machine that has no
 .BR fz .
+.TP
+.BI \-\-cc " CC"
+Use
+.I CC
+as the C compiler instead of
+.BR gcc .
+The value of
+.B FZ_CC
+is consulted when the flag is absent, and
+.B gcc
+is the final fallback. This is how you select
+.BR tcc (1),
+which links a small program in roughly a fourteenth of the time
+.B gcc
+takes, at the cost of emitting unoptimised code.
+.TP
+.B \-\-tcc
+Shorthand for
+.BI \-\-cc " tcc."
+An explicit
+.B \-\-cc
+wins if both are given. Useful under an x86 interpreter, where the
+compiler driver's own start-up dominates build time; reach for
+.B \-\-opt
+with
+.B gcc
+when the program itself is compute-heavy.
 .TP
 .B \-\-check
 Run the full front end and the code generator, write the C file, then stop

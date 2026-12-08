@@ -4217,7 +4217,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.6.0'
+VERSION = '3.7.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -4237,6 +4237,8 @@ usage: fz FILE [options]
       --release       compile require/ensure out (contracts vanish)
       --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
       --asan          build with address/UB sanitisers (debugging)
+      --cc CC         C compiler to use (default: $FZ_CC, else gcc)
+      --tcc           shorthand for --cc tcc; links fast, does not optimise
   -h, --help          this text
   -v, --version       version
 
@@ -4247,6 +4249,7 @@ examples:
   fz app.fz --opt 3 --run        # fastest
   fz app.fz --run -- a b         # pass a b to the program (see args())
   fz app.fz --opt s              # smallest binary
+  fz app.fz --tcc --run          # fastest build, slower program
   fz dog.fz --emit-c && less dog.c
 
   fz fmt app.fz                  # re-indent and re-space in place
@@ -4435,6 +4438,10 @@ def main():
     ap.add_argument('--cc', metavar='CC',
                     help='C compiler to use (default: $FZ_CC, else gcc). '
                          'tcc is supported and links far faster.')
+    ap.add_argument('--tcc', action='store_true',
+                    help='shorthand for --cc tcc: use TinyCC. Links a small '
+                         'program in roughly a fourteenth of the time gcc does, '
+                         'at the cost of no optimisation.')
     ap.add_argument('-h', '--help', action='store_true')
     ap.add_argument('-v', '--version', action='store_true')
     _raw = argv
@@ -4573,7 +4580,8 @@ def main():
     # alloc registry. Debug symbols kept so the report names a line.
     asanflags = (['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
                  if a.asan else [])
-    cc = a.cc or os.environ.get('FZ_CC') or 'gcc'
+    # explicit --cc beats --tcc, which beats the environment, which beats gcc.
+    cc = a.cc or ('tcc' if a.tcc else None) or os.environ.get('FZ_CC') or 'gcc'
     if os.path.basename(cc).startswith('tcc'):
         # TinyCC: no warning flags to speak of, no optimiser, and it defaults to
         # the glibc loader path (/lib/ld-linux.so.2). Point it at the musl loader
