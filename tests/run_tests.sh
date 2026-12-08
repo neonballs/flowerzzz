@@ -197,6 +197,7 @@ checkerr e_hermetic_skel     "skeleton 'Secret' is hermetic - only code in vis_l
 checkerr e_hermetic_proc     "procedure 'hidden_thing' is hermetic - only code in vis_lib.fz"
 checkerr e_hermetic_leak     "exposes hermetic skeleton 'Secret'"
 checkaudit t_dead_hermetic "is hermetic and nothing else in 'Box' calls it"
+checkclean t_jsonx $'hi\n-350'
 checkclean t_hermetic_ok $'2\n5\n8\ncount=2'
 checkerr e_type       "exists as int"
 checkerr e_undef      "there exists no 'nope'"

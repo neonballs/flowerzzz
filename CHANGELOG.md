@@ -46,6 +46,17 @@ Everything in `lib/`, `examples/`, `tests/` and the playground samples was
 migrated with the old defaults preserved, so behaviour is unchanged. This is a
 breaking syntax change: existing sources need the words added.
 
+### Also fixed: `lib/jsonx.fz` leaked on every parse
+
+The parser leaked the key and value strings it pushed into the arena (`push`
+copies, so the temporary was never freed), the two lookahead substrings in
+`parseValue`, and the scratch strings in `parse_real`. It also overwrote the
+constructor's `""` copies in `parse` without freeing them. `{"a":1}` leaked two
+allocations; now a parsed document frees clean. `tests/t_jsonx.fz` guards it.
+
+Still open: `Json.emit` leaks while concatenating its output, and `asString`
+returns an empty string for float nodes. Both predate this release.
+
 ## 3.2.0 — `to_int` is the mirror of `to_string`
 
 `to_string(x)` has always taken an int, a bool, a float or a string. `to_int`

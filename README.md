@@ -514,6 +514,8 @@ warning: 'unused' is declared but never used
  2 |     exists int unused = 5;
    |     ^
 warning: the result of 'split' is thrown away - it is owned, so free it
+warning: 'Dog.never_called' is hermetic and nothing else in 'Dog' calls it -
+         only its own body could, so it can never run
 ```
 
 Runtime:

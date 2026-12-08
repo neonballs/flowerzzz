@@ -28,7 +28,7 @@ whory skeleton Json {
         whory string err;
 
         whory Json() {
-                my.src = "".copy();
+                my.src = "";
                 my.pos = 0;
                 my.kind = [0];
                 my.ival = [0];
@@ -46,7 +46,7 @@ whory skeleton Json {
                 my.keyi = [0];
                 my.n = 0;
                 my.ok = true;
-                my.err = "".copy();
+                my.err = "";
         }
 
         // ---- arena -------------------------------------------------------
@@ -95,6 +95,14 @@ whory skeleton Json {
         whory peek() : string {
                 if (my.pos >= my.src.len) { return ""; }
                 return my.src.substr(my.pos, my.pos + 1);
+        }
+
+        hermetic peekIs(string lit) : bool {
+                if (my.pos + lit.len > my.src.len) { return false; }
+                exists string got = my.src.substr(my.pos, my.pos + lit.len);
+                exists bool same = got == lit;
+                free(got);
+                return same;
         }
 
         whory expect(string lit) : bool {
@@ -191,17 +199,18 @@ whory skeleton Json {
                 }
                 if (my.expect("false")) { return my.newNode(1); }
 
-                if (my.src.substr(my.pos, my.pos + 1) == "\"") {
+                if (my.peekIs("\"")) {
                         my.pos = my.pos + 1;
                         exists int s = my.newNode(3);
                         exists string body = my.parseString();
                         // strings live in the same pool as object keys
                         my.key.push(body);
+                        free(body);       // push copied it
                         my.ival[s] = my.key.len - 1;
                         return s;
                 }
 
-                if (my.src.substr(my.pos, my.pos + 1) == "[") {
+                if (my.peekIs("[")) {
                         my.pos = my.pos + 1;
                         exists int arr = my.newNode(4);
                         my.skipWs();
@@ -218,7 +227,7 @@ whory skeleton Json {
                         return arr;
                 }
 
-                if (my.src.substr(my.pos, my.pos + 1) == "{") {
+                if (my.peekIs("{")) {
                         my.pos = my.pos + 1;
                         exists int obj = my.newNode(5);
                         my.skipWs();
@@ -232,6 +241,7 @@ whory skeleton Json {
                                 if (!my.expect(":")) { my.fail("expected ':'"); break; }
                                 exists int v = my.parseValue();
                                 my.key.push(k);
+                                free(k);          // push copied it
                                 exists int ki = my.key.len - 1;
                                 // the member's key is stored alongside the child
                                 my.addChild(obj, v);
@@ -262,7 +272,7 @@ whory skeleton Json {
                 my.src = text.copy();
                 my.pos = 0;
                 my.ok = true;
-                my.err = "".copy();
+                my.err = "";
                 exists int root = my.parseValue();
                 my.skipWs();
                 if (my.ok && my.pos < my.src.len) { my.fail("trailing characters"); }
@@ -360,23 +370,25 @@ whory skeleton Json {
 
 // parse a decimal/exponent token without a float library
 whory parse_real(string tok) : float {
+        // Ownership note: `exists string x = <string>` takes an owned copy and
+        // `x = y` moves, so every owned local here is freed exactly once.
+        exists string t = tok.copy();
         exists bool neg = false;
-        exists string t = tok;
-        if (t.starts_with("-")) {
-                neg = true;
-                t = t.substr(1, t.len);
-        }
-        exists int dot = t.index_of(".");
+        exists int off = 0;
+        if (t.starts_with("-")) { neg = true; off = 1; }
         exists int epos = t.index_of("e");
         if (epos < 0) { epos = t.index_of("E"); }
-        exists string mant = t;
         exists int exp = 0;
+        exists string mant = "";
         if (epos >= 0) {
                 exists string es = t.substr(epos + 1, t.len);
                 exp = es.to_int();
-                mant = t.substr(0, epos);
                 free(es);
+                mant = t.substr(off, epos);
+        } else {
+                mant = t.substr(off, t.len);
         }
+        free(t);
         exists int dp = mant.index_of(".");
         exists float v = 0.0;
         if (dp < 0) {
@@ -397,6 +409,7 @@ whory parse_real(string tok) : float {
                 free(ip);
                 free(fp);
         }
+        free(mant);
         exists int j = 0;
         while (j < exp) { v = v * 10.0; j = j + 1; }
         while (j > exp) { v = v / 10.0; j = j - 1; }

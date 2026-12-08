@@ -88,14 +88,16 @@ that can never run (after
 .B break
 or
 .BR continue ),
-local variables declared and never used, and owned results
+local variables declared and never used, owned results
 .RB ( split ,
 .BR join ,
 .BR replace ,
 .BR pad_left ,
 .BR pad_right ,
 .BR read_line )
-whose value is discarded without being freed. Warnings never fail a build.
+whose value is discarded without being freed, and hermetic procedures that no
+other member of their skeleton calls - only their own body could reach those,
+so they can never run. Warnings never fail a build.
 .TP
 .B \-\-release
 Compile
@@ -1206,7 +1208,7 @@ The style is measured from hand-written flowerzzz, not invented:
 .RS 4
 .EX
 one tab per level (default)
-name(args) : type {          space on both sides of the return colon
+whory name(args) : type {    space on both sides of the return colon
 if (cond) { ... }            keyword, space, paren
 println(x);                  a call hugs its paren
 defer { free(x); }           a one-line block stays on one line

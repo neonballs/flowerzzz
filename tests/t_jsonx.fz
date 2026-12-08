@@ -1,0 +1,15 @@
+use "../lib/jsonx.fz";
+
+whory main() {
+	exists Json j = new Json();
+	exists int root = j.parse("{\"a\":1.5,\"b\":[-2,3],\"c\":\"hi\",\"d\":true,\"e\":null}");
+	if (!j.ok) { println("parse failed: " + j.err); free(j); return; }
+	exists string name = j.asString(j.get(root, "c"));
+	println(name);
+	free(name);
+	free(j);
+
+	exists string t = "-3.5e2".copy();
+	println(to_string(parse_real(t)));
+	free(t);
+}

@@ -2208,6 +2208,17 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "peekIs",
+   "owner": "jsonx",
+   "sig": "bool peekIs(string lit)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "pos",
    "owner": "jsonx",
@@ -4906,6 +4917,7 @@
     "err",
     "newNode",
     "peek",
+    "peekIs",
     "expect",
     "parseString",
     "hex4",

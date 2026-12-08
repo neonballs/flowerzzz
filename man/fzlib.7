@@ -426,9 +426,9 @@ not a logic.
 .nf
     use "lib/jsonx.fz";
 
-    main() {
+    whory main() {
         exists Json j = new Json();
-        exists int root = j.parse("{\\e"name\\e":\\e"alpha\\e"}");
+        exists int root = j.parse("{\e"name\e":\e"alpha\e"}");
         if (j.ok) {
             println(j.asString(j.get(root, "name")));
         }
