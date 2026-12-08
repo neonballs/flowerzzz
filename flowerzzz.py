@@ -3359,11 +3359,12 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.10.1'
+VERSION = '3.0.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
 usage: fz FILE [options]
+       fz fmt [--check|--diff] FILE...
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
       --threads N     cap the horseback worker pool (default: one per core)
@@ -3388,6 +3389,10 @@ examples:
   fz app.fz --run -- a b         # pass a b to the program (see args())
   fz app.fz --opt s              # smallest binary
   fz dog.fz --emit-c && less dog.c
+
+  fz fmt app.fz                  # re-indent and re-space in place
+  fz fmt --check src/            # exit 1 if anything would change (CI)
+  fz fmt --diff app.fz           # show what it would do, change nothing
 
 docs: man fz
 """ % VERSION
@@ -3539,6 +3544,10 @@ def main():
     if argv[0] in ('-v', '--version'):
         print('flowerzzz %s' % VERSION)
         return 0
+
+    if argv[0] == 'fmt':
+        import fzfmt
+        return fzfmt.main(argv[1:])
 
     ap = argparse.ArgumentParser(prog='fz', add_help=False)
     ap.add_argument('file')

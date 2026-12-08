@@ -6,36 +6,36 @@
 // and two quantifier schemas, which together with modus ponens and
 // generalisation give a complete first-order calculus.
 //
-//   use "logic.fz";
-//   use "hilbert.fz";
+// use "logic.fz";
+// use "hilbert.fz";
 //
 // Every one takes arbitrary formulas, so you register the instance you need
 // before citing it.
 
 use "logic.fz";
 
-// K:  a -> (b -> a)
+// K: a -> (b -> a)
 axK(Form fm, int a, int b) : int {
-    return fm.impl(a, fm.impl(b, a));
+        return fm.impl(a, fm.impl(b, a));
 }
 
-// S:  (a -> (b -> c)) -> ((a -> b) -> (a -> c))
+// S: (a -> (b -> c)) -> ((a -> b) -> (a -> c))
 axS(Form fm, int a, int b, int c) : int {
-    return fm.impl(fm.impl(a, fm.impl(b, c)), fm.impl(fm.impl(a, b), fm.impl(a, c)));
+        return fm.impl(fm.impl(a, fm.impl(b, c)), fm.impl(fm.impl(a, b), fm.impl(a, c)));
 }
 
-// classical double negation:  not not a -> a
+// classical double negation: not not a -> a
 axDN(Form fm, int a) : int {
-    return fm.impl(fm.neg(fm.neg(a)), a);
+        return fm.impl(fm.neg(fm.neg(a)), a);
 }
 
-// quantifier elimination:  A v. phi -> phi[t/v]
+// quantifier elimination: A v. phi -> phi[t/v]
 axAllInst(Form fm, int phi, int v, int t) : int {
-    return fm.impl(fm.all(v, phi), fm.subst(phi, v, t));
+        return fm.impl(fm.all(v, phi), fm.subst(phi, v, t));
 }
 
-// quantifier distribution:  A v. (phi -> psi) -> (A v. phi -> A v. psi)
+// quantifier distribution: A v. (phi -> psi) -> (A v. phi -> A v. psi)
 axAllImp(Form fm, int phi, int psi, int v) : int {
-    return fm.impl(fm.all(v, fm.impl(phi, psi)),
-                   fm.impl(fm.all(v, phi), fm.all(v, psi)));
+        return fm.impl(fm.all(v, fm.impl(phi, psi)),
+                fm.impl(fm.all(v, phi), fm.all(v, psi)));
 }

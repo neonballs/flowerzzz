@@ -1,12 +1,12 @@
 /* every one of these used to leak; none of them may now */
 make() : string {
-    return "a" + "b";
+        return "a" + "b";
 }
 
 skeleton Thing {
-    whory string tag;
-    Thing(string t) { my.tag = t; }
-    label() : string { return "tag:" + my.tag; }
+        whory string tag;
+        Thing(string t) { my.tag = t; }
+        label() : string { return "tag:" + my.tag; }
 }
 
 println("x" + "y");

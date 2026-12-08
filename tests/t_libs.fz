@@ -17,94 +17,94 @@ use "../lib/tablex.fz";
 use "../lib/jsonx.fz";
 
 main() {
-    exists string r = "";
+        exists string r = "";
 
-    // ---- mathx ----
-    println("gcd(48,18)=" + to_string(gcd(48, 18)) + " lcm(4,6)=" + to_string(lcm(4, 6)));
-    println("prime(97)=" + to_string(is_prime(97)) + " prime(91)=" + to_string(is_prime(91)));
-    exists int[] ps = primes_upto(20);
-    r = join_ints(ps, ","); println("primes<20=" + r);
-    free(ps);
-    println("binom(10,3)=" + to_string(binom(10, 3)) + " modpow(2,100,1000)=" + to_string(mod_pow(2, 100, 1000)));
-    r = to_base(255, 16); println("255 base16=" + r);
-    r = to_roman(1994); println("1994 roman=" + r);
+        // ---- mathx ----
+        println("gcd(48,18)=" + to_string(gcd(48, 18)) + " lcm(4,6)=" + to_string(lcm(4, 6)));
+        println("prime(97)=" + to_string(is_prime(97)) + " prime(91)=" + to_string(is_prime(91)));
+        exists int[] ps = primes_upto(20);
+        r = join_ints(ps, ","); println("primes<20=" + r);
+        free(ps);
+        println("binom(10,3)=" + to_string(binom(10, 3)) + " modpow(2,100,1000)=" + to_string(mod_pow(2, 100, 1000)));
+        r = to_base(255, 16); println("255 base16=" + r);
+        r = to_roman(1994); println("1994 roman=" + r);
 
-    // ---- strx ----
-    r = title("the quick brown fox"); println(r);
-    r = snake("helloWorldNow"); println(r);
-    r = camel("hello_world_now"); println(r);
-    r = slug("Hello, World! 2026"); println(r);
-    println("levenshtein(kitten,sitting)=" + to_string(levenshtein("kitten", "sitting")));
-    r = truncate("abcdefghij", 6, "..."); println(r);
+        // ---- strx ----
+        r = title("the quick brown fox"); println(r);
+        r = snake("helloWorldNow"); println(r);
+        r = camel("hello_world_now"); println(r);
+        r = slug("Hello, World! 2026"); println(r);
+        println("levenshtein(kitten,sitting)=" + to_string(levenshtein("kitten", "sitting")));
+        r = truncate("abcdefghij", 6, "..."); println(r);
 
-    // ---- fmtx ----
-    r = thousands(1234567); println(r);
-    r = money(123456789); println(r);
-    r = fixed(3.14159, 3); println(r);
-    r = bytes(1536); println(r);
-    r = ordinal(22); println(r);
-    r = duration(3725); println(r);
+        // ---- fmtx ----
+        r = thousands(1234567); println(r);
+        r = money(123456789); println(r);
+        r = fixed(3.14159, 3); println(r);
+        r = bytes(1536); println(r);
+        r = ordinal(22); println(r);
+        r = duration(3725); println(r);
 
-    // ---- validx ----
-    println("email=" + to_string(is_email("a.b@ex.com")) + to_string(is_email("bad@@x")));
-    println("ipv4=" + to_string(is_ipv4("192.168.1.1")) + to_string(is_ipv4("999.1.1.1")));
-    println("uuid=" + to_string(is_uuid("123e4567-e89b-12d3-a456-426614174000")));
-    println("luhn=" + to_string(luhn("4242 4242 4242 4242")) + to_string(luhn("4242 4242 4242 4241")));
-    println("url=" + to_string(is_url("https://example.com/x")) + to_string(is_url("ftp://x")));
+        // ---- validx ----
+        println("email=" + to_string(is_email("a.b@ex.com")) + to_string(is_email("bad@@x")));
+        println("ipv4=" + to_string(is_ipv4("192.168.1.1")) + to_string(is_ipv4("999.1.1.1")));
+        println("uuid=" + to_string(is_uuid("123e4567-e89b-12d3-a456-426614174000")));
+        println("luhn=" + to_string(luhn("4242 4242 4242 4242")) + to_string(luhn("4242 4242 4242 4241")));
+        println("url=" + to_string(is_url("https://example.com/x")) + to_string(is_url("ftp://x")));
 
-    // ---- algox ----
-    exists int[] x = [5, 3, 9, 1];
-    exists int[] xs = x.copy();
-    xs.sort();
-    r = join_ints(xs, ","); println("sorted=" + r); free(xs);
-    exists int[] t = take(x, 2); r = join_ints(t, ","); println("take2=" + r); free(t);
-    exists int[] rot = rotate(x, 1); r = join_ints(rot, ","); println("rot1=" + r); free(rot);
-    println("mean=" + fixed(mean(x), 2));
-    println("stddev=" + fixed(stddev(x), 3));
+        // ---- algox ----
+        exists int[] x = [5, 3, 9, 1];
+        exists int[] xs = x.copy();
+        xs.sort();
+        r = join_ints(xs, ","); println("sorted=" + r); free(xs);
+        exists int[] t = take(x, 2); r = join_ints(t, ","); println("take2=" + r); free(t);
+        exists int[] rot = rotate(x, 1); r = join_ints(rot, ","); println("rot1=" + r); free(rot);
+        println("mean=" + fixed(mean(x), 2));
+        println("stddev=" + fixed(stddev(x), 3));
 
-    // ---- timex ----
-    println("leap2024=" + to_string(is_leap(2024)) + " leap1900=" + to_string(is_leap(1900)));
-    r = civil_from_days(days_from_civil(2026, 12, 7)); println("roundtrip=" + r);
-    r = weekday_name(2026, 12, 7); println("weekday=" + r);
-    r = add_days(2026, 12, 7, 30); println("plus30=" + r);
+        // ---- timex ----
+        println("leap2024=" + to_string(is_leap(2024)) + " leap1900=" + to_string(is_leap(1900)));
+        r = civil_from_days(days_from_civil(2026, 12, 7)); println("roundtrip=" + r);
+        r = weekday_name(2026, 12, 7); println("weekday=" + r);
+        r = add_days(2026, 12, 7, 30); println("plus30=" + r);
 
-    // ---- pathx ----
-    r = normalize("/a//b/../c/./d"); println(r);
-    r = join("/usr/", "bin"); println(r);
-    r = stem("/a/b/c.txt"); println(r);
+        // ---- pathx ----
+        r = normalize("/a//b/../c/./d"); println(r);
+        r = join("/usr/", "bin"); println(r);
+        r = stem("/a/b/c.txt"); println(r);
 
-    // ---- b64x ----
-    r = encode("hello world"); println(r);
-    r = decode("aGVsbG8gd29ybGQ="); println(r);
+        // ---- b64x ----
+        r = encode("hello world"); println(r);
+        r = decode("aGVsbG8gd29ybGQ="); println(r);
 
-    // ---- randx (seeded, so this is reproducible) ----
-    exists Rand rng = new Rand(42);
-    println("rand=" + to_string(rng.between(1, 100)) + "," + to_string(rng.between(1, 100)));
+        // ---- randx (seeded, so this is reproducible) ----
+        exists Rand rng = new Rand(42);
+        println("rand=" + to_string(rng.between(1, 100)) + "," + to_string(rng.between(1, 100)));
 
-    // ---- csvx ----
-    exists string[][] rows = parse("a,b\n1,\"x,y\"\n");
-    println("csv rows=" + to_string(rows.len) + " cell=" + rows[1][1]);
-    r = to_csv(rows); println(r);
-    free(rows);
+        // ---- csvx ----
+        exists string[][] rows = parse("a,b\n1,\"x,y\"\n");
+        println("csv rows=" + to_string(rows.len) + " cell=" + rows[1][1]);
+        r = to_csv(rows); println(r);
+        free(rows);
 
-    // ---- tablex ----
-    exists string[][] grid = [["k", "v"], ["a", "1"]];
-    r = render(grid, true); println(r);
-    free(grid);
+        // ---- tablex ----
+        exists string[][] grid = [["k", "v"], ["a", "1"]];
+        r = render(grid, true); println(r);
+        free(grid);
 
-    // ---- jsonx ----
-    exists Json j = new Json();
-    exists int root = j.parse("{\"name\":\"alpha\",\"n\":42,\"tags\":[\"a\",\"b\"]}");
-    println("json ok=" + to_string(j.ok));
-    println("name=" + j.asString(j.get(root, "name")));
-    println("n=" + to_string(j.asInt(j.get(root, "n"))));
-    exists int tags = j.get(root, "tags");
-    println("tags=" + to_string(j.count(tags)));
-    r = j.emit(root); println("emit=" + r);
-    free(j);
+        // ---- jsonx ----
+        exists Json j = new Json();
+        exists int root = j.parse("{\"name\":\"alpha\",\"n\":42,\"tags\":[\"a\",\"b\"]}");
+        println("json ok=" + to_string(j.ok));
+        println("name=" + j.asString(j.get(root, "name")));
+        println("n=" + to_string(j.asInt(j.get(root, "n"))));
+        exists int tags = j.get(root, "tags");
+        println("tags=" + to_string(j.count(tags)));
+        r = j.emit(root); println("emit=" + r);
+        free(j);
 
-    free(x);
-    free(r);
-    println("done");
+        free(x);
+        free(r);
+        println("done");
 }
 main();

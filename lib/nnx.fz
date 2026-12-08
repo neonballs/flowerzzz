@@ -1,6 +1,6 @@
 // lib/nnx.fz - a tiny neural network: neurons, layers, and backprop.
 //
-//   use "nnx.fz";
+// use "nnx.fz";
 //
 // Everything is a flat float[] buffer. A weight matrix is row-major:
 // row j of an (n_out x n_in) matrix starts at index j * n_in. There is no
@@ -13,13 +13,13 @@
 
 // 1 / (1 + e^-z). There is no exp() in the stdlib, so e^-z is pow(2.718..., -z).
 sigmoid(float z) : float {
-    return 1.0 / (1.0 + pow(2.718281828459045, 0.0 - z));
+        return 1.0 / (1.0 + pow(2.718281828459045, 0.0 - z));
 }
 
 // The derivative of sigmoid, expressed in terms of its own OUTPUT.
 // If a = sigmoid(z) then sigma'(z) = a * (1 - a). You never need z again.
 dsigmoid(float a) : float {
-    return a * (1.0 - a);
+        return a * (1.0 - a);
 }
 
 // ---- construction ----------------------------------------------------
@@ -28,42 +28,42 @@ dsigmoid(float a) : float {
 // every array in this language starts life.
 // A fresh owned array of n zeroes.
 nn_zeros(int n) : float[] {
-    exists float[] out = [0.0];
-    out.clear();
-    exists int i = 0;
-    while (i < n) { out.push(0.0); i = i + 1; }
-    return out;
+        exists float[] out = [0.0];
+        out.clear();
+        exists int i = 0;
+        while (i < n) { out.push(0.0); i = i + 1; }
+        return out;
 }
 
 // random() is integer-only, so the fraction comes from a large integer range.
 // A fresh owned array of n values uniform in [-scale, scale).
 nn_random(int n, float scale) : float[] {
-    exists float[] out = [0.0];
-    out.clear();
-    exists int i = 0;
-    while (i < n) {
-        exists float r = to_float(random(0, 1000000)) / 1000000.0;  // [0,1)
-        out.push((r * 2.0 - 1.0) * scale);
-        i = i + 1;
-    }
-    return out;
+        exists float[] out = [0.0];
+        out.clear();
+        exists int i = 0;
+        while (i < n) {
+                exists float r = to_float(random(0, 1000000)) / 1000000.0; // [0,1)
+                out.push((r * 2.0 - 1.0) * scale);
+                i = i + 1;
+        }
+        return out;
 }
 
 // ---- one neuron ------------------------------------------------------
 
 // z = sum(x_i * w_i). No bias, no activation - the raw weighted sum.
 nn_dot(float[] x, float[] w) : float {
-    require(x.len == w.len);
-    exists float z = 0.0;
-    forall i in range(0, x.len) {
-        z = z + x[i] * w[i];
-    }
-    return z;
+        require(x.len == w.len);
+        exists float z = 0.0;
+        forall i in range (0, x.len) {
+                z = z + x[i] * w[i];
+        }
+        return z;
 }
 
 // A single neuron: weighted sum plus bias, squashed.
 neuron(float[] x, float[] w, float b) : float {
-    return sigmoid(nn_dot(x, w) + b);
+        return sigmoid(nn_dot(x, w) + b);
 }
 
 // ---- a layer ---------------------------------------------------------
@@ -71,80 +71,80 @@ neuron(float[] x, float[] w, float b) : float {
 // W is flat and row-major: neuron j owns W[j*n_in .. j*n_in+n_in-1].
 // n_out neurons reading the same input vector, squashed.
 nn_layer(float[] x, float[] W, float[] b, int n_out) : float[] {
-    exists int n_in = x.len;
-    require(W.len == n_out * n_in);
-    require(b.len == n_out);
-    exists float[] out = [0.0];
-    out.clear();
-    exists int j = 0;
-    while (j < n_out) {
-        exists float z = b[j];
-        exists int i = 0;
-        while (i < n_in) {
-            z = z + x[i] * W[j * n_in + i];
-            i = i + 1;
+        exists int n_in = x.len;
+        require(W.len == n_out * n_in);
+        require(b.len == n_out);
+        exists float[] out = [0.0];
+        out.clear();
+        exists int j = 0;
+        while (j < n_out) {
+                exists float z = b[j];
+                exists int i = 0;
+                while (i < n_in) {
+                        z = z + x[i] * W[j * n_in + i];
+                        i = i + 1;
+                }
+                out.push(sigmoid(z));
+                j = j + 1;
         }
-        out.push(sigmoid(z));
-        j = j + 1;
-    }
-    return out;
+        return out;
 }
 
 // ---- a 2-layer network: n_in -> h -> 1 -------------------------------
 
 // Forward pass. Returns the single output activation.
 nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h) : float {
-    exists float[] hidden = nn_layer(x, W1, b1, h);
-    exists float z = b2;
-    forall j in range(0, h) { z = z + hidden[j] * W2[j]; }
-    free(hidden);
-    return sigmoid(z);
+        exists float[] hidden = nn_layer(x, W1, b1, h);
+        exists float z = b2;
+        forall j in range (0, h) { z = z + hidden[j] * W2[j]; }
+        free(hidden);
+        return sigmoid(z);
 }
 
 // ---- training --------------------------------------------------------
 
 // Backprop, written out. With a2 = sigmoid(z2) and a1 = sigmoid(z1):
-//   dL/da2 = a2 - target
-//   dL/dz2 = dL/da2 * a2*(1-a2)                    -> d2
-//   dL/dW2 = d2 * a1        dL/db2 = d2
-//   dL/da1 = d2 * W2        dL/dz1 = that * a1*(1-a1) -> d1
-//   dL/dW1 = d1 * x         dL/db1 = d1
+// dL/da2 = a2 - target
+// dL/dz2 = dL/da2 * a2*(1-a2) -> d2
+// dL/dW2 = d2 * a1 dL/db2 = d2
+// dL/da1 = d2 * W2 dL/dz1 = that * a1*(1-a1) -> d1
+// dL/dW1 = d1 * x dL/db1 = d1
 //
 // One SGD step: mutates the weights in place, returns the loss from before it.
 nn_train_step(float[] x, float target,
-              float[] W1, float[] b1, float[] W2, float b2,
-              int h, float lr) : float {
-    exists int n_in = x.len;
+        float[] W1, float[] b1, float[] W2, float b2,
+        int h, float lr) : float {
+        exists int n_in = x.len;
 
-    // forward, keeping the intermediates we need for the backward pass
-    exists float[] a1 = nn_layer(x, W1, b1, h);
-    exists float z2 = b2;
-    forall j in range(0, h) { z2 = z2 + a1[j] * W2[j]; }
-    exists float a2 = sigmoid(z2);
+        // forward, keeping the intermediates we need for the backward pass
+        exists float[] a1 = nn_layer(x, W1, b1, h);
+        exists float z2 = b2;
+        forall j in range (0, h) { z2 = z2 + a1[j] * W2[j]; }
+        exists float a2 = sigmoid(z2);
 
-    exists float loss = 0.5 * (a2 - target) * (a2 - target);
+        exists float loss = 0.5 * (a2 - target) * (a2 - target);
 
-    // backward
-    exists float d2 = (a2 - target) * dsigmoid(a2);
+        // backward
+        exists float d2 = (a2 - target) * dsigmoid(a2);
 
-    exists int j = 0;
-    while (j < h) {
-        exists float d1 = d2 * W2[j] * dsigmoid(a1[j]);
-        // update the output weight for this hidden unit
-        W2[j] = W2[j] - lr * d2 * a1[j];
-        // update the hidden unit's incoming weights
-        exists int i = 0;
-        while (i < n_in) {
-            W1[j * n_in + i] = W1[j * n_in + i] - lr * d1 * x[i];
-            i = i + 1;
+        exists int j = 0;
+        while (j < h) {
+                exists float d1 = d2 * W2[j] * dsigmoid(a1[j]);
+                // update the output weight for this hidden unit
+                W2[j] = W2[j] - lr * d2 * a1[j];
+                // update the hidden unit's incoming weights
+                exists int i = 0;
+                while (i < n_in) {
+                        W1[j * n_in + i] = W1[j * n_in + i] - lr * d1 * x[i];
+                        i = i + 1;
+                }
+                b1[j] = b1[j] - lr * d1;
+                j = j + 1;
         }
-        b1[j] = b1[j] - lr * d1;
-        j = j + 1;
-    }
-    b2 = b2 - lr * d2;
+        b2 = b2 - lr * d2;
 
-    free(a1);
-    return loss;
+        free(a1);
+        return loss;
 }
 
 // Train the 2->h->1 network on XOR until the epoch budget runs out.
@@ -155,32 +155,32 @@ nn_train_step(float[] x, float target,
 // you want to keep them.
 // Trains 2->h->1 on XOR and returns the final mean loss.
 nn_train_xor(int epochs, int h, float lr) : float {
-    exists float[] x00 = [0.0, 0.0];
-    exists float[] x01 = [0.0, 1.0];
-    exists float[] x10 = [1.0, 0.0];
-    exists float[] x11 = [1.0, 1.0];
-    exists float[] t   = [0.0, 1.0, 1.0, 0.0];
+        exists float[] x00 = [0.0, 0.0];
+        exists float[] x01 = [0.0, 1.0];
+        exists float[] x10 = [1.0, 0.0];
+        exists float[] x11 = [1.0, 1.0];
+        exists float[] t = [0.0, 1.0, 1.0, 0.0];
 
-    exists float[] W1 = nn_random(h * 2, 1.0);
-    exists float[] b1 = nn_zeros(h);
-    exists float[] W2 = nn_random(h, 1.0);
-    exists float b2 = 0.0;
+        exists float[] W1 = nn_random(h * 2, 1.0);
+        exists float[] b1 = nn_zeros(h);
+        exists float[] W2 = nn_random(h, 1.0);
+        exists float b2 = 0.0;
 
-    exists float total = 0.0;
-    exists int e = 0;
-    while (e < epochs) {
-        exists float s = 0.0;
-        s = s + nn_train_step(x00, t[0], W1, b1, W2, b2, h, lr);
-        s = s + nn_train_step(x01, t[1], W1, b1, W2, b2, h, lr);
-        s = s + nn_train_step(x10, t[2], W1, b1, W2, b2, h, lr);
-        s = s + nn_train_step(x11, t[3], W1, b1, W2, b2, h, lr);
-        total = s / 4.0;
-        e = e + 1;
-    }
+        exists float total = 0.0;
+        exists int e = 0;
+        while (e < epochs) {
+                exists float s = 0.0;
+                s = s + nn_train_step(x00, t[0], W1, b1, W2, b2, h, lr);
+                s = s + nn_train_step(x01, t[1], W1, b1, W2, b2, h, lr);
+                s = s + nn_train_step(x10, t[2], W1, b1, W2, b2, h, lr);
+                s = s + nn_train_step(x11, t[3], W1, b1, W2, b2, h, lr);
+                total = s / 4.0;
+                e = e + 1;
+        }
 
-    free(x00); free(x01); free(x10); free(x11); free(t);
-    free(W1); free(b1); free(W2);
-    return total;
+        free(x00); free(x01); free(x10); free(x11); free(t);
+        free(W1); free(b1); free(W2);
+        return total;
 }
 
 // ---- reporting -------------------------------------------------------
@@ -188,15 +188,15 @@ nn_train_xor(int epochs, int h, float lr) : float {
 // The four XOR outputs, tab separated, as a string you own.
 // Useful for a one-line check that the network actually learned.
 nn_xor_table(float[] W1, float[] b1, float[] W2, float b2, int h) : string {
-    exists float[] x00 = [0.0, 0.0];
-    exists float[] x01 = [0.0, 1.0];
-    exists float[] x10 = [1.0, 0.0];
-    exists float[] x11 = [1.0, 1.0];
-    exists string s = "";
-    s += to_string(nn_forward2(x00, W1, b1, W2, b2, h));
-    s += "  " + to_string(nn_forward2(x01, W1, b1, W2, b2, h));
-    s += "  " + to_string(nn_forward2(x10, W1, b1, W2, b2, h));
-    s += "  " + to_string(nn_forward2(x11, W1, b1, W2, b2, h));
-    free(x00); free(x01); free(x10); free(x11);
-    return s;
+        exists float[] x00 = [0.0, 0.0];
+        exists float[] x01 = [0.0, 1.0];
+        exists float[] x10 = [1.0, 0.0];
+        exists float[] x11 = [1.0, 1.0];
+        exists string s = "";
+        s += to_string(nn_forward2(x00, W1, b1, W2, b2, h));
+        s += "  " + to_string(nn_forward2(x01, W1, b1, W2, b2, h));
+        s += "  " + to_string(nn_forward2(x10, W1, b1, W2, b2, h));
+        s += "  " + to_string(nn_forward2(x11, W1, b1, W2, b2, h));
+        free(x00); free(x01); free(x10); free(x11);
+        return s;
 }

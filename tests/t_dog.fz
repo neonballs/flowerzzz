@@ -1,19 +1,19 @@
 skeleton Cat {
-    hermetic int lives;
-    whory string name;
+        hermetic int lives;
+        whory string name;
 
-    Cat(string n) {
-        my.name = n;
-        my.lives = 9;
-    }
+        Cat(string n) {
+                my.name = n;
+                my.lives = 9;
+        }
 
-    lose() : void {
-        my.lives = my.lives - 1;
-    }
+        lose() : void {
+                my.lives = my.lives - 1;
+        }
 
-    report() : string {
-        return my.name + " has " + my.lives;
-    }
+        report() : string {
+                return my.name + " has " + my.lives;
+        }
 }
 
 exists Cat c = new Cat("Mog");

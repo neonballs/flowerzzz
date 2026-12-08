@@ -260,5 +260,44 @@ checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\ntrue\n0\nfalse'
 checkerr e_gfx_nolink "was not built with --gfx"
 
+# ---- formatter: byte-exact against a fixture, idempotent, string-safe
+fmtstyle() {
+  local tmp rc
+  tmp=$(mktemp --suffix=.fz)
+  cp tests/fmt_in.fz "$tmp"
+  python3 fzfmt.py "$tmp" >/dev/null 2>&1
+  if diff -q tests/fmt_want.fz "$tmp" >/dev/null 2>&1; then
+    echo "  PASS  fmt_style (8-space, K&R, operator spacing)"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_style"; diff -u tests/fmt_want.fz "$tmp" | head -20
+    fail=$((fail+1))
+  fi
+  # idempotent: formatting the output again changes nothing
+  cp "$tmp" "$tmp.2"
+  python3 fzfmt.py "$tmp.2" >/dev/null 2>&1
+  if diff -q "$tmp" "$tmp.2" >/dev/null 2>&1; then
+    echo "  PASS  fmt_idempotent"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_idempotent"; fail=$((fail+1))
+  fi
+  rm -f "$tmp" "$tmp.2"
+}
+fmtstyle
+# the formatter must never change what a program does
+fmtkeeps() {
+  local before after tmp
+  before=$(python3 flowerzzz.py tests/fmt_in.fz --run 2>/dev/null)
+  tmp=$(mktemp --suffix=.fz); cp tests/fmt_in.fz "$tmp"
+  python3 fzfmt.py "$tmp" >/dev/null 2>&1
+  after=$(python3 flowerzzz.py "$tmp" --run 2>/dev/null)
+  if [ "$before" = "$after" ] && [ -n "$after" ]; then
+    echo "  PASS  fmt_preserves_meaning"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_preserves_meaning"; fail=$((fail+1))
+  fi
+  rm -f "$tmp"
+}
+fmtkeeps
+
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

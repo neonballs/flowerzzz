@@ -1,31 +1,31 @@
 takes(string[] xs) : int {
-    return xs.len;
+        return xs.len;
 }
 
 makes() : string[] {
-    return [];
+        return[];
 }
 
 main() : void {
-    exists string[] a = [];
-    defer { free(a); }
-    println(a.len);
+        exists string[] a = [];
+        defer { free(a); }
+        println(a.len);
 
-    exists int[] n = [];
-    defer { free(n); }
-    println(n.len);
+        exists int[] n = [];
+        defer { free(n); }
+        println(n.len);
 
-    exists string[] b = ["x"];
-    defer { free(b); }
-    b = [];
-    println(b.len);
+        exists string[] b = ["x"];
+        defer { free(b); }
+        b = [];
+        println(b.len);
 
-    println(takes([]));
+        println(takes([]));
 
-    exists string[] m = makes();
-    defer { free(m); }
-    println(m.len);
+        exists string[] m = makes();
+        defer { free(m); }
+        println(m.len);
 
-    forall e in m { println(e); }
-    println("done");
+        forall e in m { println(e); }
+        println("done");
 }

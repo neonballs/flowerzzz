@@ -1,11 +1,11 @@
 count() : int {
-    println("tick");
-    return 1;
+        println("tick");
+        return 1;
 }
 
 skeleton Box {
-    whory int n;
-    Box(int v) { my.n = v; }
+        whory int n;
+        Box(int v) { my.n = v; }
 }
 
 exists int[] xs = [10, 20];

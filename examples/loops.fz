@@ -1,7 +1,7 @@
-forall i in range(0, 10) {
-    if (i % 2 == 0) {
-        println(i);
-    }
+forall i in range (0, 10) {
+        if (i % 2 == 0) {
+                println(i);
+        }
 }
 
 exists int[] nums = [1, 2, 3];
@@ -10,13 +10,13 @@ println(nums.len);
 
 exists int total = 0;
 forall n in nums {
-    total = total + n;
+        total = total + n;
 }
 println(total);
 
 exists int k = 0;
 while (k < 3) {
-    println("tick " + k);
-    k = k + 1;
+        println("tick " + k);
+        k = k + 1;
 }
 free(nums);

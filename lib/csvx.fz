@@ -1,102 +1,102 @@
 // lib/csvx.fz - RFC-4180 style CSV, quotes and embedded commas included.
 //
-//   use "csvx.fz";
+// use "csvx.fz";
 //
 // parse returns one string[] per row. to_csv quotes a field only when it has
 // to, which is what every other CSV writer does.
 
 // split one line into fields, honouring double quotes
 split_row(string line) : string[] {
-    exists string[] out = [""];
-    out.clear();
-    exists string cur = "";
-    exists bool inq = false;
-    exists int i = 0;
-    while (i < line.len) {
-        exists string c = line.substr(i, i + 1);
-        if (inq) {
-            if (c == "\"") {
-                // a doubled quote is a literal quote
-                exists bool dbl = false;
-                if (i + 1 < line.len) {
-                    exists string nx = line.substr(i + 1, i + 2);
-                    if (nx == "\"") { dbl = true; }
-                    free(nx);
-                }
-                if (dbl) {
-                    cur = cur + "\"";
-                    i = i + 1;
+        exists string[] out = [""];
+        out.clear();
+        exists string cur = "";
+        exists bool inq = false;
+        exists int i = 0;
+        while (i < line.len) {
+                exists string c = line.substr(i, i + 1);
+                if (inq) {
+                        if (c == "\"") {
+                                // a doubled quote is a literal quote
+                                exists bool dbl = false;
+                                if (i + 1 < line.len) {
+                                        exists string nx = line.substr(i + 1, i + 2);
+                                        if (nx == "\"") { dbl = true; }
+                                        free(nx);
+                                }
+                                if (dbl) {
+                                        cur = cur + "\"";
+                                        i = i + 1;
+                                } else {
+                                        inq = false;
+                                }
+                        } else {
+                                cur = cur + c;
+                        }
                 } else {
-                    inq = false;
+                        if (c == "\"") {
+                                inq = true;
+                        } else if (c == ",") {
+                                out.push(cur.copy());
+                                cur = "";
+                        } else {
+                                cur = cur + c;
+                        }
                 }
-            } else {
-                cur = cur + c;
-            }
-        } else {
-            if (c == "\"") {
-                inq = true;
-            } else if (c == ",") {
-                out.push(cur.copy());
-                cur = "";
-            } else {
-                cur = cur + c;
-            }
+                free(c);
+                i = i + 1;
         }
-        free(c);
-        i = i + 1;
-    }
-    out.push(cur.copy());
-    return out;
+        out.push(cur.copy());
+        return out;
 }
 
 // whole document, one string[][] per record
 parse(string text) : string[][] {
-    exists string[][] out = [[""]];
-    out.clear();
-    exists string[] lines = text.lines();
-    exists int i = 0;
-    while (i < lines.len) {
-        exists string line = lines[i];
-        if (line.len > 0) {
-            exists string[] row = split_row(line);
-            out.push(row);
+        exists string[][] out = [[""]];
+        out.clear();
+        exists string[] lines = text.lines();
+        exists int i = 0;
+        while (i < lines.len) {
+                exists string line = lines[i];
+                if (line.len > 0) {
+                        exists string[] row = split_row(line);
+                        out.push(row);
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    free(lines);
-    return out;
+        free(lines);
+        return out;
 }
 
 // quote only when needed
 field(string s) : string {
-    exists bool need = false;
-    if (s.contains(",") || s.contains("\"") || s.contains("\n")) { need = true; }
-    if (!need) { return s.copy(); }
-    exists string body = s.replace("\"", "\"\"");
-    exists string r = "\"" + body + "\"";
-    free(body);
-    return r;
+        exists bool need = false;
+        if (s.contains(",") || s.contains("\"") || s.contains("\n")) { need = true; }
+        if (!need) { return s.copy(); }
+        exists string body = s.replace("\"", "\"\"");
+        exists string r = "\"" + body + "\"";
+        free(body);
+        return r;
 }
 
 to_csv(string[][] rows) : string {
-    exists string[] lines = [""];
-    lines.clear();
-    exists int i = 0;
-    while (i < rows.len) {
-        exists string[] row = rows[i];
-        exists string[] cells = [""];
-        cells.clear();
-        exists int j = 0;
-        while (j < row.len) {
-            cells.push(field(row[j]));
-            j = j + 1;
+        exists string[] lines = [""];
+        lines.clear();
+        exists int i = 0;
+        while (i < rows.len) {
+                exists string[] row = rows[i];
+                exists string[] cells = [""];
+                cells.clear();
+                exists int j = 0;
+                while (j < row.len) {
+                        cells.push(field(row[j]));
+                        j = j + 1;
+                }
+                exists string line = cells.join(",");
+                lines.push(line.copy());
+                free(cells);
+                i = i + 1;
         }
-        exists string line = cells.join(",");
-        lines.push(line.copy());
-        free(cells);
-        i = i + 1;
-    }
-    exists string r = lines.join("\n");
-    free(lines);
-    return r;
+        exists string r = lines.join("\n");
+        free(lines);
+        return r;
 }

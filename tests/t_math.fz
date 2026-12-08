@@ -1,8 +1,8 @@
-println(abs(-7));
+println(abs(- 7));
 println(min(3, 9));
 println(max(3, 9));
 println(clamp(15, 0, 10));
-println(sign(-4));
+println(sign(- 4));
 println(sqrt(50));
 println(pow(2, 10));
 

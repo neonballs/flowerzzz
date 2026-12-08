@@ -1,201 +1,201 @@
 // lib/httpx.fz - HTTP client.
 //
-//   use "httpx.fz";
+// use "httpx.fz";
 //
 // flowerzzz has no sockets and no FFI, but it can run a process, so this is a
 // real HTTP client built on curl. That is an honest trade: it depends on curl
 // being installed, and it inherits curl's TLS and proxy behaviour, which is
 // usually what you want anyway.
 //
-//   exists Resp r = get("https://example.com");
-//   print(r.status, r.body);
+// exists Resp r = get("https://example.com");
+// print(r.status, r.body);
 //
 // The response body and headers are handed to curl through temporary files so
 // that binary bodies and large payloads do not have to pass through a pipe.
 
 skeleton Resp {
-    whory int status;
-    whory string headers;
-    whory string body;
-    whory string error;
+        whory int status;
+        whory string headers;
+        whory string body;
+        whory string error;
 
-    Resp() {
-        my.status = 0;
-        my.headers = "";
-        my.body = "";
-        my.error = "";
-    }
-
-    ok() : bool { return my.status >= 200 && my.status < 300; }
-
-    // first value of a header, case-insensitive, or ""
-    header(string name) : string {
-        exists string[] lines = my.headers.lines();
-        exists string want = name.lower();
-        exists string found = "";
-        exists int i = 0;
-        while (i < lines.len) {
-            exists string line = lines[i];
-            exists int colon = line.index_of(":");
-            if (colon > 0 && found.len == 0) {
-                exists string key = line.substr(0, colon).trim().lower();
-                if (key == want) {
-                    found = line.substr(colon + 1, line.len).trim();
-                }
-                free(key);
-            }
-            i = i + 1;
+        Resp() {
+                my.status = 0;
+                my.headers = "";
+                my.body = "";
+                my.error = "";
         }
-        free(lines);
-        return found;
-    }
+
+        ok() : bool { return my.status >= 200 && my.status < 300; }
+
+        // first value of a header, case-insensitive, or ""
+        header(string name) : string {
+                exists string[] lines = my.headers.lines();
+                exists string want = name.lower();
+                exists string found = "";
+                exists int i = 0;
+                while (i < lines.len) {
+                        exists string line = lines[i];
+                        exists int colon = line.index_of(":");
+                        if (colon > 0 && found.len == 0) {
+                                exists string key = line.substr(0, colon).trim().lower();
+                                if (key == want) {
+                                        found = line.substr(colon + 1, line.len).trim();
+                                }
+                                free(key);
+                        }
+                        i = i + 1;
+                }
+                free(lines);
+                return found;
+        }
 
 }
 
 // quote a string for sh, wrapping in single quotes
 sh_quote(string s) : string {
-    exists string esc = s.replace("'", "'\\''");
-    exists string r = "'" + esc + "'";
-    free(esc);
-    return r;
+        exists string esc = s.replace("'", "'\\''");
+        exists string r = "'" + esc + "'";
+        free(esc);
+        return r;
 }
 
 // percent-encode a query component
 url_encode(string s) : string {
-    exists string hex = "0123456789ABCDEF";
-    exists string out = "";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s.substr(i, i + 1);
-        exists bool safe = false;
-        if (c.len == 1) {
-            if (c.is_alpha() || c.is_digit()) { safe = true; }
-            if (c == "-" || c == "_" || c == "." || c == "~") { safe = true; }
+        exists string hex = "0123456789ABCDEF";
+        exists string out = "";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s.substr(i, i + 1);
+                exists bool safe = false;
+                if (c.len == 1) {
+                        if (c.is_alpha() || c.is_digit()) { safe = true; }
+                        if (c == "-" || c == "_" || c == "." || c == "~") { safe = true; }
+                }
+                if (safe) {
+                        out = out + c;
+                } else {
+                        exists int code = code_of_char(c);
+                        exists int hi = code / 16;
+                        exists int lo = code % 16;
+                        out = out + "%" + hex.substr(hi, hi + 1) + hex.substr(lo, lo + 1);
+                }
+                free(c);
+                i = i + 1;
         }
-        if (safe) {
-            out = out + c;
-        } else {
-            exists int code = code_of_char(c);
-            exists int hi = code / 16;
-            exists int lo = code % 16;
-            out = out + "%" + hex.substr(hi, hi + 1) + hex.substr(lo, lo + 1);
-        }
-        free(c);
-        i = i + 1;
-    }
-    return out;
+        return out;
 }
 
 // the printable-ASCII table again, index i == code 32 + i
 code_of_char(string c) : int {
-    exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-    exists int at = tbl.index_of(c);
-    if (at < 0) { return 63; }
-    return at + 32;
+        exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        exists int at = tbl.index_of(c);
+        if (at < 0) { return 63; }
+        return at + 32;
 }
 
 // "a=1&b=2" from parallel arrays
 query(map[string, string] params) : string {
-    exists string[] keys = params.keys();
-    exists string[] parts = [""];
-    parts.clear();
-    exists int i = 0;
-    while (i < keys.len) {
-        exists string k = keys[i];
-        exists string v = params[k];
-        exists string ek = url_encode(k);
-        exists string ev = url_encode(v);
-        parts.push(ek + "=" + ev);
-        free(ek);
-        free(ev);
-        i = i + 1;
-    }
-    exists string r = parts.join("&");
-    free(parts);
-    free(keys);
-    return r;
+        exists string[] keys = params.keys();
+        exists string[] parts = [""];
+        parts.clear();
+        exists int i = 0;
+        while (i < keys.len) {
+                exists string k = keys[i];
+                exists string v = params[k];
+                exists string ek = url_encode(k);
+                exists string ev = url_encode(v);
+                parts.push(ek + "=" + ev);
+                free(ek);
+                free(ev);
+                i = i + 1;
+        }
+        exists string r = parts.join("&");
+        free(parts);
+        free(keys);
+        return r;
 }
 
 // stable short key for temp-file names, so two requests do not collide
 hkey(string s) : int {
-    exists int h = 5381;
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s.substr(i, i + 1);
-        h = (h * 33 + code_of_char(c)) % 1000000007;
-        free(c);
-        i = i + 1;
-    }
-    return h;
+        exists int h = 5381;
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s.substr(i, i + 1);
+                h = (h * 33 + code_of_char(c)) % 1000000007;
+                free(c);
+                i = i + 1;
+        }
+        return h;
 }
 
 // the one place that talks to curl
 perform(string method, string url, string[] header_lines, string body, int timeout) : Resp {
-    exists Resp r = new Resp();
+        exists Resp r = new Resp();
 
-    exists int key = hkey(method + url);
-    exists string hdr_file = "/tmp/fz_http_hdr_" + to_string(key);
-    exists string body_file = "/tmp/fz_http_body_" + to_string(key);
+        exists int key = hkey(method + url);
+        exists string hdr_file = "/tmp/fz_http_hdr_" + to_string(key);
+        exists string body_file = "/tmp/fz_http_body_" + to_string(key);
 
-    exists string cmd = "curl -sS -L --max-time " + to_string(timeout);
-    cmd = cmd + " -X " + method;
-    cmd = cmd + " -D " + sh_quote(hdr_file);
-    cmd = cmd + " -o " + sh_quote(body_file);
-    cmd = cmd + " -w '%{http_code}'";
+        exists string cmd = "curl -sS -L --max-time " + to_string(timeout);
+        cmd = cmd + " -X " + method;
+        cmd = cmd + " -D " + sh_quote(hdr_file);
+        cmd = cmd + " -o " + sh_quote(body_file);
+        cmd = cmd + " -w '%{http_code}'";
 
-    exists int i = 0;
-    while (i < header_lines.len) {
-        cmd = cmd + " -H " + sh_quote(header_lines[i]);
-        i = i + 1;
-    }
-    if (body.len > 0) {
-        exists string bf = "/tmp/fz_http_in_" + to_string(key);
-        write_file(bf, body);
-        cmd = cmd + " --data-binary @" + sh_quote(bf);
-    }
+        exists int i = 0;
+        while (i < header_lines.len) {
+                cmd = cmd + " -H " + sh_quote(header_lines[i]);
+                i = i + 1;
+        }
+        if (body.len > 0) {
+                exists string bf = "/tmp/fz_http_in_" + to_string(key);
+                write_file(bf, body);
+                cmd = cmd + " --data-binary @" + sh_quote(bf);
+        }
 
-    cmd = cmd + " " + sh_quote(url);
+        cmd = cmd + " " + sh_quote(url);
 
-    exists string out = exec(cmd);
-    exists int rc = status();
+        exists string out = exec(cmd);
+        exists int rc = status();
 
-    if (rc != 0) {
-        r.status = 0;
-        r.error = out.trim();
-    } else {
-        r.status = out.trim().to_int();
-        // curl wrote both files because it exited 0
-        r.headers = read_file(hdr_file);
-        r.body = read_file(body_file);
-    }
-    free(out);
-    return r;
+        if (rc != 0) {
+                r.status = 0;
+                r.error = out.trim();
+        } else {
+                r.status = out.trim().to_int();
+                // curl wrote both files because it exited 0
+                r.headers = read_file(hdr_file);
+                r.body = read_file(body_file);
+        }
+        free(out);
+        return r;
 }
 
 get(string url) : Resp {
-    exists string[] none = [""];
-    none.clear();
-    exists Resp r = perform("GET", url, none, "", 30);
-    free(none);
-    return r;
+        exists string[] none = [""];
+        none.clear();
+        exists Resp r = perform("GET", url, none, "", 30);
+        free(none);
+        return r;
 }
 
 get_with(string url, string[] headers) : Resp {
-    return perform("GET", url, headers, "", 30);
+        return perform("GET", url, headers, "", 30);
 }
 
 post_json(string url, string json) : Resp {
-    exists string[] h = ["Content-Type: application/json", "Accept: application/json"];
-    exists Resp r = perform("POST", url, h, json, 30);
-    free(h);
-    return r;
+        exists string[] h = ["Content-Type: application/json", "Accept: application/json"];
+        exists Resp r = perform("POST", url, h, json, 30);
+        free(h);
+        return r;
 }
 
 post_form(string url, map[string, string] params) : Resp {
-    exists string body = query(params);
-    exists string[] h = ["Content-Type: application/x-www-form-urlencoded"];
-    exists Resp r = perform("POST", url, h, body, 30);
-    free(h);
-    free(body);
-    return r;
+        exists string body = query(params);
+        exists string[] h = ["Content-Type: application/x-www-form-urlencoded"];
+        exists Resp r = perform("POST", url, h, body, 30);
+        free(h);
+        free(body);
+        return r;
 }

@@ -1,15 +1,15 @@
 count_words(string text, string word) : int {
-    exists string[] parts = split(text, " ");
-    exists int n = 0;
-    forall p in parts {
-        if (compare(p, word) == 0) { n = n + 1; }
-    }
-    free(parts);
-    return n;
+        exists string[] parts = split(text, " ");
+        exists int n = 0;
+        forall p in parts {
+                if (compare(p, word) == 0) { n = n + 1; }
+        }
+        free(parts);
+        return n;
 }
 
 report(string name, int score) : void {
-    println(pad_right(name, 8, ".") + " " + score);
+        println(pad_right(name, 8, ".") + " " + score);
 }
 
 exists string text = "the cat sat on the mat and the cat slept";

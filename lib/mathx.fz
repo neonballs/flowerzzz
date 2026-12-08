@@ -1,286 +1,285 @@
 // lib/mathx.fz - number theory and integer helpers.
 //
-//   use "mathx.fz";
+// use "mathx.fz";
 //
 // Integer maths that is easy to get subtly wrong: gcd by Euclid, modular
 // exponentiation that does not overflow, base conversion that handles
 // negatives, and a sieve that does not fall off the end.
 
 gcd(int a, int b) : int {
-    exists int x = a;
-    exists int y = b;
-    if (x < 0) { x = -x; }
-    if (y < 0) { y = -y; }
-    while (y != 0) {
-        exists int t = x % y;
-        x = y;
-        y = t;
-    }
-    return x;
+        exists int x = a;
+        exists int y = b;
+        if (x < 0) { x = - x; }
+        if (y < 0) { y = - y; }
+        while (y != 0) {
+                exists int t = x % y;
+                x = y;
+                y = t;
+        }
+        return x;
 }
 
 lcm(int a, int b) : int {
-    if (a == 0 || b == 0) { return 0; }
-    exists int g = gcd(a, b);
-    return (a / g) * b;
+        if (a == 0 || b == 0) { return 0; }
+        exists int g = gcd(a, b);
+        return(a / g) * b;
 }
 
 is_prime(int n) : bool {
-    if (n < 2) { return false; }
-    if (n < 4) { return true; }
-    if (n % 2 == 0) { return false; }
-    exists int d = 3;
-    while (d * d <= n) {
-        if (n % d == 0) { return false; }
-        d = d + 2;
-    }
-    return true;
+        if (n < 2) { return false; }
+        if (n < 4) { return true; }
+        if (n % 2 == 0) { return false; }
+        exists int d = 3;
+        while (d * d <= n) {
+                if (n % d == 0) { return false; }
+                d = d + 2;
+        }
+        return true;
 }
 
 // every prime below n, by sieve
 primes_upto(int n) : int[] {
-    exists int[] out = [0];
-    out.clear();
-    if (n < 2) { return out; }
-    exists bool[] sieve = [false];
-    sieve.clear();
-    exists int i = 0;
-    while (i <= n) { sieve.push(true); i = i + 1; }
-    sieve[0] = false;
-    sieve[1] = false;
-    i = 2;
-    while (i * i <= n) {
-        if (sieve[i]) {
-            exists int j = i * i;
-            while (j <= n) { sieve[j] = false; j = j + i; }
+        exists int[] out = [0];
+        out.clear();
+        if (n < 2) { return out; }
+        exists bool[] sieve = [false];
+        sieve.clear();
+        exists int i = 0;
+        while (i <= n) { sieve.push(true); i = i + 1; }
+        sieve[0] = false;
+        sieve[1] = false;
+        i = 2;
+        while (i * i <= n) {
+                if (sieve[i]) {
+                        exists int j = i * i;
+                        while (j <= n) { sieve[j] = false; j = j + i; }
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    i = 2;
-    while (i <= n) {
-        if (sieve[i]) { out.push(i); }
-        i = i + 1;
-    }
-    free(sieve);
-    return out;
+        i = 2;
+        while (i <= n) {
+                if (sieve[i]) { out.push(i); }
+                i = i + 1;
+        }
+        free(sieve);
+        return out;
 }
 
 factorial(int n) : int {
-    if (n < 0) { return 0; }
-    exists int r = 1;
-    exists int i = 2;
-    while (i <= n) { r = r * i; i = i + 1; }
-    return r;
+        if (n < 0) { return 0; }
+        exists int r = 1;
+        exists int i = 2;
+        while (i <= n) { r = r * i; i = i + 1; }
+        return r;
 }
 
 fib(int n) : int {
-    if (n < 0) { return 0; }
-    exists int a = 0;
-    exists int b = 1;
-    exists int i = 0;
-    while (i < n) {
-        exists int t = a + b;
-        a = b;
-        b = t;
-        i = i + 1;
-    }
-    return a;
+        if (n < 0) { return 0; }
+        exists int a = 0;
+        exists int b = 1;
+        exists int i = 0;
+        while (i < n) {
+                exists int t = a + b;
+                a = b;
+                b = t;
+                i = i + 1;
+        }
+        return a;
 }
 
 // (base ^ exp) mod m, without ever holding base^exp
 mod_pow(int base, int exp, int m) : int {
-    if (m == 1) { return 0; }
-    exists int result = 1;
-    exists int b = base % m;
-    if (b < 0) { b = b + m; }
-    exists int e = exp;
-    while (e > 0) {
-        if (e % 2 == 1) { result = (result * b) % m; }
-        b = (b * b) % m;
-        e = e / 2;
-    }
-    return result;
+        if (m == 1) { return 0; }
+        exists int result = 1;
+        exists int b = base % m;
+        if (b < 0) { b = b + m; }
+        exists int e = exp;
+        while (e > 0) {
+                if (e % 2 == 1) { result = (result * b) % m; }
+                b = (b * b) % m;
+                e = e / 2;
+        }
+        return result;
 }
 
 // binomial coefficient, multiplicative form, no overflow until it overflows
 binom(int n, int k) : int {
-    if (k < 0 || k > n) { return 0; }
-    if (k > n - k) { k = n - k; }
-    exists int r = 1;
-    exists int i = 1;
-    while (i <= k) {
-        r = r * (n - k + i);
-        r = r / i;
-        i = i + 1;
-    }
-    return r;
+        if (k < 0 || k > n) { return 0; }
+        if (k > n - k) { k = n - k; }
+        exists int r = 1;
+        exists int i = 1;
+        while (i <= k) {
+                r = r * (n - k + i);
+                r = r / i;
+                i = i + 1;
+        }
+        return r;
 }
 
 digit_sum(int n) : int {
-    exists int x = n;
-    if (x < 0) { x = -x; }
-    exists int s = 0;
-    while (x > 0) {
-        s = s + (x % 10);
-        x = x / 10;
-    }
-    return s;
+        exists int x = n;
+        if (x < 0) { x = - x; }
+        exists int s = 0;
+        while (x > 0) {
+                s = s + (x % 10);
+                x = x / 10;
+        }
+        return s;
 }
 
 digit_count(int n) : int {
-    exists int x = n;
-    if (x < 0) { x = -x; }
-    if (x == 0) { return 1; }
-    exists int c = 0;
-    while (x > 0) { c = c + 1; x = x / 10; }
-    return c;
+        exists int x = n;
+        if (x < 0) { x = - x; }
+        if (x == 0) { return 1; }
+        exists int c = 0;
+        while (x > 0) { c = c + 1; x = x / 10; }
+        return c;
 }
 
 reverse_int(int n) : int {
-    exists int x = n;
-    exists bool neg = false;
-    if (x < 0) { neg = true; x = -x; }
-    exists int r = 0;
-    while (x > 0) {
-        r = r * 10 + (x % 10);
-        x = x / 10;
-    }
-    if (neg) { return -r; }
-    return r;
+        exists int x = n;
+        exists bool neg = false;
+        if (x < 0) { neg = true; x = - x; }
+        exists int r = 0;
+        while (x > 0) {
+                r = r * 10 + (x % 10);
+                x = x / 10;
+        }
+        if (neg) { return- r; }
+        return r;
 }
 
 is_palindrome_num(int n) : bool {
-    return n == reverse_int(n);
+        return n == reverse_int(n);
 }
 
 // base conversion, 2..36, lowercase digits, handles negatives
 to_base(int n, int base) : string {
-    if (base < 2 || base > 36) { return ""; }
-    exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
-    if (n == 0) { return "0"; }
-    exists bool neg = false;
-    exists int x = n;
-    if (x < 0) { neg = true; x = -x; }
-    exists string[] parts = [""];
-    parts.clear();
-    while (x > 0) {
-        // the indexed character is a view into `digits`, so it is copied
-        // into the array and never freed
-        exists string d = digits[x % base];
-        parts.push(d.copy());
-        x = x / base;
-    }
-    parts.reverse();
-    exists string body = parts.join("");
-    free(parts);
-    if (neg) {
-        exists string r = "-" + body;
-        free(body);
-        return r;
-    }
-    return body;
+        if (base < 2 || base > 36) { return ""; }
+        exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        if (n == 0) { return "0"; }
+        exists bool neg = false;
+        exists int x = n;
+        if (x < 0) { neg = true; x = - x; }
+        exists string[] parts = [""];
+        parts.clear();
+        while (x > 0) {
+                // the indexed character is a view into `digits`, so it is copied
+                // into the array and never freed
+                exists string d = digits[x % base];
+                parts.push(d.copy());
+                x = x / base;
+        }
+        parts.reverse();
+        exists string body = parts.join("");
+        free(parts);
+        if (neg) {
+                exists string r = "-" + body;
+                free(body);
+                return r;
+        }
+        return body;
 }
 
 from_base(string s, int base) : int {
-    if (base < 2 || base > 36) { return 0; }
-    exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
-    exists string t = s.trim().lower();
-    exists bool neg = false;
-    if (t.len > 0 && t[0] == "-") {
-        neg = true;
-        t = t.substr(1, t.len);
-    }
-    exists int r = 0;
-    exists int i = 0;
-    while (i < t.len) {
-        exists string c = t.substr(i, i + 1);
-        exists int d = digits.index_of(c);
-        if (d < 0 || d >= base) { free(c); return 0; }
-        r = r * base + d;
-        free(c);
-        i = i + 1;
-    }
-    if (neg) { return -r; }
-    return r;
+        if (base < 2 || base > 36) { return 0; }
+        exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        exists string t = s.trim().lower();
+        exists bool neg = false;
+        if (t.len > 0 && t[0] == "-") {
+                neg = true;
+                t = t.substr(1, t.len);
+        }
+        exists int r = 0;
+        exists int i = 0;
+        while (i < t.len) {
+                exists string c = t.substr(i, i + 1);
+                exists int d = digits.index_of(c);
+                if (d < 0 || d >= base) { free(c); return 0; }
+                r = r * base + d;
+                free(c);
+                i = i + 1;
+        }
+        if (neg) { return- r; }
+        return r;
 }
 
 // 1..3999, the standard subtractive notation
 to_roman(int n) : string {
-    if (n <= 0 || n > 3999) { return ""; }
-    exists int[] vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    exists string[] syms = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
-    exists string out = "";
-    exists int x = n;
-    exists int i = 0;
-    while (i < vals.len) {
-        while (x >= vals[i]) {
-            out = out + syms[i];
-            x = x - vals[i];
+        if (n <= 0 || n > 3999) { return ""; }
+        exists int[] vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+        exists string[] syms = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+        exists string out = "";
+        exists int x = n;
+        exists int i = 0;
+        while (i < vals.len) {
+                while (x >= vals[i]) {
+                        out = out + syms[i];
+                        x = x - vals[i];
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    free(vals);
-    free(syms);
-    return out;
+        free(vals);
+        free(syms);
+        return out;
 }
 
 collatz_len(int n) : int {
-    if (n < 1) { return 0; }
-    exists int x = n;
-    exists int steps = 0;
-    while (x != 1) {
-        if (x % 2 == 0) { x = x / 2; } else { x = 3 * x + 1; }
-        steps = steps + 1;
-    }
-    return steps;
+        if (n < 1) { return 0; }
+        exists int x = n;
+        exists int steps = 0;
+        while (x != 1) {
+                if (x % 2 == 0) { x = x / 2; } else { x = 3 * x + 1; }
+                steps = steps + 1;
+        }
+        return steps;
 }
 
 triangular(int n) : int {
-    return n * (n + 1) / 2;
+        return n * (n + 1) / 2;
 }
 
 // proper divisors, ascending
 divisors(int n) : int[] {
-    exists int[] out = [0];
-    out.clear();
-    if (n < 1) { return out; }
-    exists int d = 1;
-    while (d * d <= n) {
-        if (n % d == 0) {
-            out.push(d);
-            exists int other = n / d;
-            if (other != d) { out.push(other); }
+        exists int[] out = [0];
+        out.clear();
+        if (n < 1) { return out; }
+        exists int d = 1;
+        while (d * d <= n) {
+                if (n % d == 0) {
+                        out.push(d);
+                        exists int other = n / d;
+                        if (other != d) { out.push(other); }
+                }
+                d = d + 1;
         }
-        d = d + 1;
-    }
-    out.sort();
-    return out;
+        out.sort();
+        return out;
 }
 
 is_perfect(int n) : bool {
-    if (n < 2) { return false; }
-    exists int[] ds = divisors(n);
-    exists int s = 0;
-    exists int i = 0;
-    while (i < ds.len) {
-        if (ds[i] != n) { s = s + ds[i]; }
-        i = i + 1;
-    }
-    free(ds);
-    return s == n;
+        if (n < 2) { return false; }
+        exists int[] ds = divisors(n);
+        exists int s = 0;
+        exists int i = 0;
+        while (i < ds.len) {
+                if (ds[i] != n) { s = s + ds[i]; }
+                i = i + 1;
+        }
+        free(ds);
+        return s == n;
 }
-
 
 // join an int array, since the builtin join only takes string[]
 join_ints(int[] a, string sep) : string {
-    exists string[] parts = [""];
-    parts.clear();
-    exists int i = 0;
-    while (i < a.len) {
-        parts.push(to_string(a[i]));
-        i = i + 1;
-    }
-    exists string r = parts.join(sep);
-    free(parts);
-    return r;
+        exists string[] parts = [""];
+        parts.clear();
+        exists int i = 0;
+        while (i < a.len) {
+                parts.push(to_string(a[i]));
+                i = i + 1;
+        }
+        exists string r = parts.join(sep);
+        free(parts);
+        return r;
 }

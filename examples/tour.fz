@@ -1,85 +1,85 @@
 // flowerzzz 2.1 - a tour of everything new, in one file.
 //
-//   fz tour.fz --audit --run
+// fz tour.fz --audit --run
 //
 // every line below compiles to C you can read: fz tour.fz --emit-c
 
 trait Sized {
-    size() : int;
-    label() : string;
+        size() : int;
+        label() : string;
 }
 
 skeleton Crate {
-    whory int units;
-    Crate(int n) { my.units = n; }
-    size() : int { return my.units; }
-    label() : string { return "crate"; }
+        whory int units;
+        Crate(int n) { my.units = n; }
+        size() : int { return my.units; }
+        label() : string { return "crate"; }
 }
 
 skeleton Pallet {
-    whory int boxes;
-    Pallet(int n) { my.boxes = n; }
-    size() : int { return my.boxes * 12; }
-    label() : string { return "pallet"; }
+        whory int boxes;
+        Pallet(int n) { my.boxes = n; }
+        size() : int { return my.boxes * 12; }
+        label() : string { return "pallet"; }
 }
 
 choice Event {
-    Shipped(int units);
-    Arrived(int units);
-    Counted;
+        Shipped(int units);
+        Arrived(int units);
+        Counted;
 }
 
 // a trait parameter: one copy per concrete skeleton, direct calls in the C
 describe(Sized s) : string {
-    require s.size() >= 0;
-    return s.label() + "(" + to_string(s.size()) + ")";
+        require s.size() >= 0;
+        return s.label() + "(" + to_string(s.size()) + ")";
 }
 
 // contracts: checked on entry, and on every exit
 net(int start, Event e) : int {
-    require start >= 0;
-    ensure result >= 0;
-    match (e) {
-        Shipped(n) => { return start - n; }
-        Arrived(n) => { return start + n; }
-        Counted => { return start; }
-    }
-    return start;
+        require start >= 0;
+        ensure result >= 0;
+        match (e) {
+                Shipped(n) => { return start - n; }
+                Arrived(n) => { return start + n; }
+                Counted => { return start; }
+        }
+        return start;
 }
 
 run() : void {
-    defer { println("done"); }
+        defer { println("done"); }
 
-    exists Crate c = new Crate(5);
-    exists Pallet p = new Pallet(2);
+        exists Crate c = new Crate(5);
+        exists Pallet p = new Pallet(2);
 
-    println(describe(c));
-    println(describe(p));
+        println(describe(c));
+        println(describe(p));
 
-    exists int stock = 10;
-    stock = net(stock, Event.Arrived(4));
-    stock = net(stock, Event.Shipped(3));
-    println(stock);
+        exists int stock = 10;
+        stock = net(stock, Event.Arrived(4));
+        stock = net(stock, Event.Shipped(3));
+        println(stock);
 
-    // a map: no initialiser, starts empty, you free it
-    exists map[string, int] stockByKind;
-    stockByKind["crate"] = 5;
-    stockByKind["pallet"] = 24;
-    println(stockByKind.len);              // 2
-    println(stockByKind["pallet"]);        // 24
-    println(stockByKind.get_or("bin", 0)); // 0
-    free(stockByKind);
+        // a map: no initialiser, starts empty, you free it
+        exists map[string, int] stockByKind;
+        stockByKind["crate"] = 5;
+        stockByKind["pallet"] = 24;
+        println(stockByKind.len); // 2
+        println(stockByKind["pallet"]); // 24
+        println(stockByKind.get_or("bin", 0)); // 0
+        free(stockByKind);
 
-    // the newer string and array procedures
-    exists string csv = "  alpha, beta ,gamma ";
-    exists string[] bits = csv.trim().split(",");
-    println(bits.len);                     // 3
-    println(bits[1].trim().capitalize());  // Beta
-    println(bits.join("|"));               // alpha| beta |gamma
-    free(bits);
+        // the newer string and array procedures
+        exists string csv = "  alpha, beta ,gamma ";
+        exists string[] bits = csv.trim().split(",");
+        println(bits.len); // 3
+        println(bits[1].trim().capitalize()); // Beta
+        println(bits.join("|")); // alpha| beta |gamma
+        free(bits);
 
-    free(c);
-    free(p);
+        free(c);
+        free(p);
 }
 
 run();

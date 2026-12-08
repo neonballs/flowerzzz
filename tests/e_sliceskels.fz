@@ -1,8 +1,8 @@
 skeleton Dog {
-    whory int age;
-    Dog(int a) {
-        my.age = a;
-    }
+        whory int age;
+        Dog(int a) {
+                my.age = a;
+        }
 }
 exists Dog[] d = [new Dog(1), new Dog(2)];
 exists Dog[] e = d.slice(0, 1);

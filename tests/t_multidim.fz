@@ -1,38 +1,38 @@
 /* multidimensional arrays: int[][], string[][], Dog[][], int[][][] */
 skeleton P {
-    whory int x;
-    P(int v) { my.x = v; }
+        whory int x;
+        P(int v) { my.x = v; }
 }
 
 exists int[][] g = [[1, 2, 3], [4, 5, 6]];
 exists int sum = 0;
 forall row in g {
-    forall v in row {
-        sum = sum + v;
-    }
+        forall v in row {
+                sum = sum + v;
+        }
 }
-println(sum);          /* 21 */
-println(g[1][2]);      /* 6 */
-println(g.len);        /* 2 */
-println(g[0].len);     /* 3 */
+println(sum); /* 21 */
+println(g[1][2]); /* 6 */
+println(g.len); /* 2 */
+println(g[0].len); /* 3 */
 
 exists string[][] names = [["ann", "bob"], ["cy", "dee"]];
-println(names[0][1]);  /* bob */
-println(names[1][0]);  /* cy */
+println(names[0][1]); /* bob */
+println(names[1][0]); /* cy */
 
 exists P[][] ps = [[new P(7), new P(8)], [new P(9)]];
-println(ps[0][1].x);   /* 8 */
-println(ps[1][0].x);   /* 9 */
+println(ps[0][1].x); /* 8 */
+println(ps[1][0].x); /* 9 */
 
 exists int[][][] cube = [[[1, 2], [3]], [[4]]];
 println(cube[0][1][0]); /* 3 */
 println(cube[1][0][0]); /* 4 */
 
 g.push([7, 8, 9]);
-println(g.len);         /* 3 */
-println(g[2][1]);       /* 8 */
+println(g.len); /* 3 */
+println(g[2][1]); /* 8 */
 g.reverse();
-println(g[0][0]);       /* 7 */
+println(g[0][0]); /* 7 */
 
 free(g);
 free(names);

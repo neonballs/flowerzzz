@@ -5,7 +5,7 @@ println(min_of(xs));
 println(max_of(xs));
 free(xs);
 
-exists int[] empty = range(0, 0);
+exists int[] empty = range (0, 0);
 println(sum(empty));
 println(avg(empty));
 free(empty);

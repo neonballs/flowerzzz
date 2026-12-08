@@ -7,7 +7,7 @@ println(s == "nope");
 exists string[] words = ["a", "b", "c"];
 println(words.len);
 forall w in words {
-    println(w + "!");
+        println(w + "!");
 }
 free(words);
 free(s);

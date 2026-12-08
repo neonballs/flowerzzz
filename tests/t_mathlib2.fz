@@ -1,5 +1,5 @@
 println(sign(9));
-println(clamp(-3, 0, 5));
+println(clamp(- 3, 0, 5));
 println(sqrt(81));
 println(pow(10, 2));
 println(abs(0));

@@ -1,5 +1,48 @@
 # Changelog
 
+## 3.0.0 — `fz fmt`
+
+The first quality-of-life release, and the first thing here that is not a
+language change.
+
+**`fz fmt`** formats source to the style actually used in hand-written
+flowerzzz, measured from the author's own files rather than invented: 8-space
+indent, K&R braces, `name(args) : type {` with a space on both sides of the
+colon, `if (cond) {` but `println(x);`, `defer { free(x); }` kept on one line,
+binary operators spaced and `.member` / `[i]` tight. `--check` exits 1 if
+anything would change; `--diff` shows the diff and writes nothing; a directory
+argument is walked.
+
+**It is a normaliser, not a re-flowing formatter.** It fixes indentation,
+operator spacing and blank-line hygiene and leaves every statement on the line
+the author put it on. This is forced by a real constraint: the lexer discards
+comments, so an AST pass would delete every `//` note in the file. Formatting
+your code by deleting your comments is not a trade worth making.
+
+**Three bugs found and fixed while building it**, each caught by a test:
+
+1. `/* */` was only recognised at the start of a line, so a trailing
+   `println(x); /* 21 */` became `/ * 21 * /` and stopped compiling. Block
+   comments are now atomic tokens with carry state, and the body of a
+   multi-line comment is passed through verbatim.
+2. That mangled `/` was in the binary-operator set, so the *following* line was
+   misread as a continuation and got a phantom extra indent.
+3. `}` hugged a preceding `;`, turning `defer { free(x); }` into
+   `defer { free(x);}`.
+
+**Also fixed:** the man page claimed "No modules; one file in, one file out".
+`use` has worked for some time; the limitation is the absence of namespaces, not
+of modules. Documentation that understates the language is a bug too.
+
+**Verified:** `format(format(x)) == format(x)`; formatting never changes what a
+program prints; the formatter's output on the author's `gayme2.fz` is
+byte-identical to what she wrote by hand, which is the only test of a house
+style that means anything.
+
+The whole `examples/`, `lib/` and `tests/` tree was reformatted from 4-space to
+8-space indent. `make test` 85/85 (+3: `fmt_style`, `fmt_idempotent`,
+`fmt_preserves_meaning`).
+
 ## 2.10.1 — empty arrays
 
 `exists string[] xs = [];` now compiles. It used to be an error — *"cannot tell

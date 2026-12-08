@@ -1,24 +1,24 @@
 trait Speaker {
-    speak() : string;
-    volume() : int;
+        speak() : string;
+        volume() : int;
 }
 
 skeleton Dog {
-    whory string name;
-    Dog(string n) { my.name = n; }
-    speak() : string { return my.name + " says woof"; }
-    volume() : int { return 7; }
+        whory string name;
+        Dog(string n) { my.name = n; }
+        speak() : string { return my.name + " says woof"; }
+        volume() : int { return 7; }
 }
 
 skeleton Cat {
-    whory string name;
-    Cat(string n) { my.name = n; }
-    speak() : string { return my.name + " says meow"; }
-    volume() : int { return 3; }
+        whory string name;
+        Cat(string n) { my.name = n; }
+        speak() : string { return my.name + " says meow"; }
+        volume() : int { return 3; }
 }
 
 announce(Speaker s) : string {
-    return "[" + to_string(s.volume()) + "] " + s.speak();
+        return "[" + to_string(s.volume()) + "] " + s.speak();
 }
 
 exists Dog d = new Dog("Rex");

@@ -1,20 +1,20 @@
 skeleton Bag {
-    whory map[string, int] counts;
-    whory int[] xs;
-    whory string label;
-    Bag() { }
-    add(int v) : void {
-        my.xs.push(v);
-        my.counts.set("n", my.counts.get("n") + 1);
-    }
+        whory map[string, int] counts;
+        whory int[] xs;
+        whory string label;
+        Bag() { }
+        add(int v) : void {
+                my.xs.push(v);
+                my.counts.set("n", my.counts.get("n") + 1);
+        }
 }
 main() : void {
-    exists Bag b = new Bag();
-    b.add(4);
-    b.add(9);
-    b.label = "stuff";
-    println(b.xs.len);
-    println(b.counts.get("n"));
-    println(b.label);
-    free(b);
+        exists Bag b = new Bag();
+        b.add(4);
+        b.add(9);
+        b.label = "stuff";
+        println(b.xs.len);
+        println(b.counts.get("n"));
+        println(b.label);
+        free(b);
 }

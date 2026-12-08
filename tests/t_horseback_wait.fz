@@ -1,7 +1,7 @@
 // a task handle lets main collect the result later
 square(int n) : int {
-    forall i in range(0, 50000) { }
-    return n * n;
+        forall i in range (0, 50000) { }
+        return n * n;
 }
 
 greet(string s) : string { return "hi " + s; }
@@ -14,10 +14,10 @@ exists string who = "tam";
 exists task c = horseback greet(who);
 exists task d = horseback noisy();
 
-println(to_string(wait(a)));
-println(to_string(wait(b)));
-exists string msg = wait(c);
+println(to_string(wait (a)));
+println(to_string(wait (b)));
+exists string msg = wait (c);
 println(msg);
-wait(d);
+wait (d);
 free(msg);
 free(who);

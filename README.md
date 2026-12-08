@@ -23,6 +23,24 @@ If `man fz` says nothing, the page is not installed:
 cp man/fz.1 ~/.local/share/man/man1/ && mandb -q
 ```
 
+## Formatting: `fz fmt`
+
+```sh
+fz fmt app.fz            # rewrite in place
+fz fmt --check src/      # exit 1 if anything would change — what CI runs
+fz fmt --diff app.fz     # show the diff, touch nothing
+```
+
+8-space indent, K&R braces, spaced binary operators, tight member access. It is
+a *normaliser*: it fixes indentation, spacing and blank lines and leaves every
+statement on the line you put it on, because a formatter that re-wrapped your
+code and ate your `//` comments would not be worth running. Idempotent, and it
+never changes what a program prints — both are tested.
+
+An operator is spaced only when it is binary, so `-x` and `!ok` stay tight while
+`a - b` opens up, and `/* 21 */` survives as a comment rather than becoming
+`/ * 21 * /`.
+
 ## Looking things up: `fz search`
 
 You do not have to remember what is in the language, or grep the man page.

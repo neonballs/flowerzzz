@@ -1,93 +1,93 @@
 // lib/randx.fz - a seeded pseudo-random generator.
 //
-//   use "randx.fz";
+// use "randx.fz";
 //
 // A 64-bit LCG, chosen because it is three lines and reproducible. It is
 // not cryptographic and must not be used for anything secret. Being able to
 // seed it and replay the same sequence is the point.
 //
-//   exists Rand r = new Rand(12345);
-//   int x = r.next();
+// exists Rand r = new Rand(12345);
+// int x = r.next();
 
 skeleton Rand {
-    whory int state;
+        whory int state;
 
-    // flowerzzz ints are 32-bit, so the constants are the 32-bit
-    // Numerical-Recipes LCG rather than a 64-bit one
-    Rand(int seed) {
-        my.state = seed * 1664525 + 1013904223;
-        if (my.state == 0) { my.state = 1; }
-    }
-
-    // one step of the LCG, returns the new state
-    step() : int {
-        my.state = my.state * 1664525 + 1013904223;
-        return my.state;
-    }
-
-    // non-negative 31-bit value
-    next() : int {
-        exists int s = my.step();
-        if (s < 0) { s = -s; }
-        return s % 2147483647;
-    }
-
-    // uniform in [lo, hi]
-    between(int lo, int hi) : int {
-        if (hi <= lo) { return lo; }
-        exists int span = hi - lo + 1;
-        return lo + (my.next() % span);
-    }
-
-    // 0.0 .. 1.0
-    unit() : float {
-        return to_float(my.next()) / 2147483647.0;
-    }
-
-    chance(float p) : bool {
-        return my.unit() < p;
-    }
-
-    // Fisher-Yates, in place
-    shuffle(int[] a) {
-        exists int i = a.len - 1;
-        while (i > 0) {
-            exists int j = my.between(0, i);
-            exists int t = a[i];
-            a[i] = a[j];
-            a[j] = t;
-            i = i - 1;
+        // flowerzzz ints are 32-bit, so the constants are the 32-bit
+        // Numerical-Recipes LCG rather than a 64-bit one
+        Rand(int seed) {
+                my.state = seed * 1664525 + 1013904223;
+                if (my.state == 0) { my.state = 1; }
         }
-    }
 
-    // n distinct elements, or the whole array shuffled if n is too large
-    sample(int[] a, int n) : int[] {
-        exists int[] c = a.copy();
-        my.shuffle(c);
-        exists int[] out = [0];
-        out.clear();
-        exists int i = 0;
-        while (i < n && i < c.len) { out.push(c[i]); i = i + 1; }
-        free(c);
-        return out;
-    }
-
-    // a UUID-shaped string, from this generator, not from entropy
-    uuid() : string {
-        exists string hex = "0123456789abcdef";
-        exists string out = "";
-        exists int i = 0;
-        while (i < 32) {
-            if (i == 8 || i == 12 || i == 16 || i == 20) { out = out + "-"; }
-            if (i == 16) {
-                out = out + "4";
-            } else if (i == 12) {
-                out = out + hex[8 + my.between(0, 3)];
-            } else {
-                out = out + hex[my.between(0, 15)];
-            }
-            i = i + 1;
+        // one step of the LCG, returns the new state
+        step() : int {
+                my.state = my.state * 1664525 + 1013904223;
+                return my.state;
         }
-        return out;
-    }
+
+        // non-negative 31-bit value
+        next() : int {
+                exists int s = my.step();
+                if (s < 0) { s = - s; }
+                return s % 2147483647;
+        }
+
+        // uniform in [lo, hi]
+        between(int lo, int hi) : int {
+                if (hi <= lo) { return lo; }
+                exists int span = hi - lo + 1;
+                return lo + (my.next() % span);
+        }
+
+        // 0.0 .. 1.0
+        unit() : float {
+                return to_float(my.next()) / 2147483647.0;
+        }
+
+        chance(float p) : bool {
+                return my.unit() < p;
+        }
+
+        // Fisher-Yates, in place
+        shuffle(int[] a) {
+                exists int i = a.len - 1;
+                while (i > 0) {
+                        exists int j = my.between(0, i);
+                        exists int t = a[i];
+                        a[i] = a[j];
+                        a[j] = t;
+                        i = i - 1;
+                }
+        }
+
+        // n distinct elements, or the whole array shuffled if n is too large
+        sample(int[] a, int n) : int[] {
+                exists int[] c = a.copy();
+                my.shuffle(c);
+                exists int[] out = [0];
+                out.clear();
+                exists int i = 0;
+                while (i < n && i < c.len) { out.push(c[i]); i = i + 1; }
+                free(c);
+                return out;
+        }
+
+        // a UUID-shaped string, from this generator, not from entropy
+        uuid() : string {
+                exists string hex = "0123456789abcdef";
+                exists string out = "";
+                exists int i = 0;
+                while (i < 32) {
+                        if (i == 8 || i == 12 || i == 16 || i == 20) { out = out + "-"; }
+                        if (i == 16) {
+                                out = out + "4";
+                        } else if (i == 12) {
+                                out = out + hex[8 + my.between(0, 3)];
+                        } else {
+                                out = out + hex[my.between(0, 15)];
+                        }
+                        i = i + 1;
+                }
+                return out;
+        }
 }

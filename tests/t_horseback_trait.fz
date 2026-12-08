@@ -1,14 +1,14 @@
 trait Named {
-    label() : string;
+        label() : string;
 }
 
 skeleton Box {
-    hermetic int n;
-    Box(int v) { my.n = v; }
-    label() : string { return "box" + to_string(my.n); }
-    fire() : void {
-        horseback report(my.n);
-    }
+        hermetic int n;
+        Box(int v) { my.n = v; }
+        label() : string { return "box" + to_string(my.n); }
+        fire() : void {
+                horseback report(my.n);
+        }
 }
 
 report(int n) : void { println("box " + to_string(n)); }

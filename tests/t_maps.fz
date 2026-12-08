@@ -1,11 +1,11 @@
 skeleton Point {
-    whory int x;
-    whory int y;
+        whory int x;
+        whory int y;
 
-    Point(int a, int b) {
-        my.x = a;
-        my.y = b;
-    }
+        Point(int a, int b) {
+                my.x = a;
+                my.y = b;
+        }
 }
 
 // ---------------- maps ----------------
@@ -18,7 +18,7 @@ println(ages["ada"]);
 println(ages.get("bob"));
 println(ages.get("nobody"));
 println(ages.has("cy"));
-println(ages.get_or("nobody", -1));
+println(ages.get_or("nobody", - 1));
 println(ages.remove("cy"));
 println(ages.len);
 
@@ -28,7 +28,7 @@ println(ages["ada"]);
 exists string[] names = ages.keys();
 println(names.len);
 forall k in names {
-    println(k);
+        println(k);
 }
 free(names);
 
@@ -53,8 +53,8 @@ println(temps.len);
 
 // grow past the first resize and read everything back
 exists map[int, int] big;
-forall i in range(0, 200) {
-    big[i] = i * i;
+forall i in range (0, 200) {
+        big[i] = i * i;
 }
 println(big.len);
 println(big[17]);
@@ -192,7 +192,7 @@ exists string text = "the cat sat on the mat the end";
 exists map[string, int] tally;
 exists string[] tokens = text.words();
 forall t in tokens {
-    tally[t] = tally.get(t) + 1;
+        tally[t] = tally.get(t) + 1;
 }
 println(tally.len);
 println(tally["the"]);

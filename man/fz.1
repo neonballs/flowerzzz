@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.10.1" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.0.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1147,10 +1147,60 @@ gcc -g -o dog dog.c && valgrind --leak-check=full ./dog
 .PP
 The last line should report zero leaks and zero errors. That is not a boast; it
 is a test, and it is how the runtime was verified.
+.SH FORMATTING
+.TP
+.BI "fz fmt [" "--check" "|" "--diff" "] " file " ..."
+Rewrites source in place to the house style. With
+.B --check
+it writes nothing and exits 1 if any file would change, which is what CI wants.
+With
+.B --diff
+it prints a unified diff and touches nothing. A directory is walked for
+.B .fz
+files.
+.PP
+The style is measured from hand-written flowerzzz, not invented:
+.RS 4
+.EX
+8 spaces per level, never tabs
+name(args) : type {          space on both sides of the return colon
+if (cond) { ... }            keyword, space, paren
+println(x);                  a call hugs its paren
+defer { free(x); }           a one-line block stays on one line
+exists int[] a = [1, 2];     binary operators spaced, .member and [i] tight
+"a  b"                       string literals are never touched
+.EE
+.RE
+.PP
+It is a
+.I normaliser,
+not a re-flowing formatter: it fixes indentation, operator spacing and
+blank-line hygiene and leaves every statement on the line you put it on. It
+cannot re-wrap your code because the lexer discards comments, and a formatter
+that lost your
+.B //
+notes would not be worth running.
+.PP
+Two guarantees, both tested:
+.B format(format(x)) == format(x)
+(it is idempotent), and formatting never changes what a program prints.
+.PP
+An operator is spaced only when it is binary, so
+.B -x
+and
+.B !ok
+stay tight while
+.B a - b
+opens up; and
+.B /
+is spaced only outside a comment, so
+.B /* 21 */
+survives intact.
 .SH LIMITATIONS
 No inheritance; compose instead. No generics; arrays are of the three scalars
 and of skeleton types, including nested arrays to any depth. No exceptions; the
-runtime aborts. No modules; one file in, one file out.
+runtime aborts. No namespaces: `use` splices a file's declarations into yours,
+so two files cannot each define `report()` under different roofs.
 No
 .B exists(x, type)
 runtime test: types are static, so such a test would always be true, and a

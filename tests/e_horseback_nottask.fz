@@ -1,2 +1,2 @@
 exists int x = 5;
-println(to_string(wait(x)));
+println(to_string(wait (x)));

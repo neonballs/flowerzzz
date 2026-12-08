@@ -1,6 +1,6 @@
 // exit(0) is an ordinary early return; nothing after it runs.
 main() {
-    println("before");
-    if (true) { exit(0); }
-    println("never");
+        println("before");
+        if (true) { exit(0); }
+        println("never");
 }

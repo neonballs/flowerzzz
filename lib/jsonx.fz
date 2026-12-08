@@ -1,456 +1,456 @@
 // lib/jsonx.fz - a JSON parser and serialiser.
 //
-//   use "jsonx.fz";
+// use "jsonx.fz";
 //
-//   exists Json j = new Json();
-//   exists int root = j.parse(text);
-//   if (j.ok) { print(j.get(root, "name")); }
+// exists Json j = new Json();
+// exists int root = j.parse(text);
+// if (j.ok) { print(j.get(root, "name")); }
 //
 // Values live in a flat arena and are referred to by integer ids, the same
 // way formulas are in lib/logic.fz. Children are linked by first/next, so
 // there is no nested allocation to get wrong and free() on the arena frees
 // everything.
 //
-//   kind  0 null   1 bool   2 number   3 string   4 array   5 object
+// kind 0 null 1 bool 2 number 3 string 4 array 5 object
 
 skeleton Json {
-    whory string src;
-    whory int pos;
-    whory int[] kind;
-    whory int[] ival;
-    whory float[] num;
-    whory int[] first;
-    whory int[] next;
-    whory string[] key;
-    whory int[] keyi;
-    whory int n;
-    whory bool ok;
-    whory string err;
+        whory string src;
+        whory int pos;
+        whory int[] kind;
+        whory int[] ival;
+        whory float[] num;
+        whory int[] first;
+        whory int[] next;
+        whory string[] key;
+        whory int[] keyi;
+        whory int n;
+        whory bool ok;
+        whory string err;
 
-    Json() {
-        my.src = "".copy();
-        my.pos = 0;
-        my.kind = [0];
-        my.ival = [0];
-        my.num = [0.0];
-        my.first = [0];
-        my.next = [0];
-        // the arena keeps its dummy element at index 0 so that node ids
-        // and array indices line up: node 1 is element 1
-        my.kind = [0];
-        my.ival = [0];
-        my.num = [0.0];
-        my.first = [0];
-        my.next = [0];
-        my.key = ["".copy()];
-        my.keyi = [0];
-        my.n = 0;
-        my.ok = true;
-        my.err = "".copy();
-    }
-
-    // ---- arena -------------------------------------------------------
-
-    newNode(int k) : int {
-        my.kind.push(k);
-        my.ival.push(0);
-        my.num.push(0.0);
-        my.first.push(0);
-        my.next.push(0);
-        my.key.push("");
-        my.keyi.push(0);
-        my.n = my.n + 1;
-        return my.n;
-    }
-
-    addChild(int parent, int child) {
-        if (my.first[parent] == 0) {
-            my.first[parent] = child;
-        } else {
-            exists int c = my.first[parent];
-            while (my.next[c] != 0) { c = my.next[c]; }
-            my.next[c] = child;
+        Json() {
+                my.src = "".copy();
+                my.pos = 0;
+                my.kind = [0];
+                my.ival = [0];
+                my.num = [0.0];
+                my.first = [0];
+                my.next = [0];
+                // the arena keeps its dummy element at index 0 so that node ids
+                // and array indices line up: node 1 is element 1
+                my.kind = [0];
+                my.ival = [0];
+                my.num = [0.0];
+                my.first = [0];
+                my.next = [0];
+                my.key = ["".copy()];
+                my.keyi = [0];
+                my.n = 0;
+                my.ok = true;
+                my.err = "".copy();
         }
-    }
 
-    // ---- parsing -----------------------------------------------------
+        // ---- arena -------------------------------------------------------
 
-    fail(string msg) {
-        if (my.ok) {
-            my.ok = false;
-            my.err = msg + " at " + to_string(my.pos);
+        newNode(int k) : int {
+                my.kind.push(k);
+                my.ival.push(0);
+                my.num.push(0.0);
+                my.first.push(0);
+                my.next.push(0);
+                my.key.push("");
+                my.keyi.push(0);
+                my.n = my.n + 1;
+                return my.n;
         }
-    }
 
-    skipWs() {
-        while (my.pos < my.src.len) {
-            exists string c = my.src.substr(my.pos, my.pos + 1);
-            exists bool ws = c == " " || c == "\n" || c == "\r" || c == "\t";
-            free(c);
-            if (!ws) { return; }
-            my.pos = my.pos + 1;
-        }
-    }
-
-    peek() : string {
-        if (my.pos >= my.src.len) { return ""; }
-        return my.src.substr(my.pos, my.pos + 1);
-    }
-
-    expect(string lit) : bool {
-        if (my.pos + lit.len > my.src.len) { return false; }
-        exists string got = my.src.substr(my.pos, my.pos + lit.len);
-        exists bool same = got == lit;
-        free(got);
-        if (same) { my.pos = my.pos + lit.len; }
-        return same;
-    }
-
-    parseString() : string {
-        // the opening quote has already been consumed
-        exists string out = "";
-        while (my.pos < my.src.len) {
-            exists string c = my.src.substr(my.pos, my.pos + 1);
-            my.pos = my.pos + 1;
-            if (c == "\"") { free(c); return out; }
-            if (c == "\\") {
-                exists string e = my.src.substr(my.pos, my.pos + 1);
-                my.pos = my.pos + 1;
-                if (e == "n") { out = out + "\n"; }
-                else if (e == "t") { out = out + "\t"; }
-                else if (e == "r") { out = out + "\r"; }
-                else if (e == "u") {
-                    // four hex digits; characters outside ASCII become '?'
-                    exists string h = my.src.substr(my.pos, my.pos + 4);
-                    my.pos = my.pos + 4;
-                    exists int code = my.hex4(h);
-                    if (code < 128) { out = out + chr(code); } else { out = out + "?"; }
-                    free(h);
+        addChild(int parent, int child) {
+                if (my.first[parent] == 0) {
+                        my.first[parent] = child;
+                } else {
+                        exists int c = my.first[parent];
+                        while (my.next[c] != 0) { c = my.next[c]; }
+                        my.next[c] = child;
                 }
-                else { out = out + e; }
-                free(e);
-            } else {
-                out = out + c;
-            }
-            free(c);
-        }
-        my.fail("unterminated string");
-        return out;
-    }
-
-    hex4(string h) : int {
-        exists int v = 0;
-        exists int i = 0;
-        while (i < h.len) {
-            exists string c = h.substr(i, i + 1).lower();
-            exists int d = "0123456789abcdef".index_of(c);
-            free(c);
-            if (d < 0) { return 0; }
-            v = v * 16 + d;
-            i = i + 1;
-        }
-        return v;
-    }
-
-    parseNumber() : float {
-        exists int start = my.pos;
-        while (my.pos < my.src.len) {
-            exists string c = my.src.substr(my.pos, my.pos + 1);
-            exists bool part = c.is_digit() || c == "-" || c == "+" || c == "." || c == "e" || c == "E";
-            free(c);
-            if (!part) { break; }
-            my.pos = my.pos + 1;
-        }
-        exists string tok = my.src.substr(start, my.pos);
-        // to_int refuses a decimal point, so integers and reals are split
-        exists float v = 0.0;
-        if (tok.contains(".") || tok.contains("e") || tok.contains("E")) {
-            v = parse_real(tok);
-        } else {
-            v = to_float(tok.to_int());
-        }
-        free(tok);
-        return v;
-    }
-
-    parseValue() : int {
-        my.skipWs();
-        if (my.pos >= my.src.len) {
-            my.fail("unexpected end of input");
-            return my.newNode(0);
-        }
-        exists string c = my.peek();
-        free(c);
-
-        if (my.expect("null")) { return my.newNode(0); }
-
-        if (my.expect("true")) {
-            exists int b = my.newNode(1);
-            my.ival[b] = 1;
-            return b;
-        }
-        if (my.expect("false")) { return my.newNode(1); }
-
-        if (my.src.substr(my.pos, my.pos + 1) == "\"") {
-            my.pos = my.pos + 1;
-            exists int s = my.newNode(3);
-            exists string body = my.parseString();
-            // strings live in the same pool as object keys
-            my.key.push(body);
-            my.ival[s] = my.key.len - 1;
-            return s;
         }
 
-        if (my.src.substr(my.pos, my.pos + 1) == "[") {
-            my.pos = my.pos + 1;
-            exists int arr = my.newNode(4);
-            my.skipWs();
-            if (my.expect("]")) { return arr; }
-            exists bool more = true;
-            while (more && my.ok) {
-                exists int v = my.parseValue();
-                my.addChild(arr, v);
+        // ---- parsing -----------------------------------------------------
+
+        fail(string msg) {
+                if (my.ok) {
+                        my.ok = false;
+                        my.err = msg + " at " + to_string(my.pos);
+                }
+        }
+
+        skipWs() {
+                while (my.pos < my.src.len) {
+                        exists string c = my.src.substr(my.pos, my.pos + 1);
+                        exists bool ws = c == " " || c == "\n" || c == "\r" || c == "\t";
+                        free(c);
+                        if (!ws) { return; }
+                        my.pos = my.pos + 1;
+                }
+        }
+
+        peek() : string {
+                if (my.pos >= my.src.len) { return ""; }
+                return my.src.substr(my.pos, my.pos + 1);
+        }
+
+        expect(string lit) : bool {
+                if (my.pos + lit.len > my.src.len) { return false; }
+                exists string got = my.src.substr(my.pos, my.pos + lit.len);
+                exists bool same = got == lit;
+                free(got);
+                if (same) { my.pos = my.pos + lit.len; }
+                return same;
+        }
+
+        parseString() : string {
+                // the opening quote has already been consumed
+                exists string out = "";
+                while (my.pos < my.src.len) {
+                        exists string c = my.src.substr(my.pos, my.pos + 1);
+                        my.pos = my.pos + 1;
+                        if (c == "\"") { free(c); return out; }
+                        if (c == "\\") {
+                                exists string e = my.src.substr(my.pos, my.pos + 1);
+                                my.pos = my.pos + 1;
+                                if (e == "n") { out = out + "\n"; }
+                                else if (e == "t") { out = out + "\t"; }
+                                else if (e == "r") { out = out + "\r"; }
+                                else if (e == "u") {
+                                        // four hex digits; characters outside ASCII become '?'
+                                        exists string h = my.src.substr(my.pos, my.pos + 4);
+                                        my.pos = my.pos + 4;
+                                        exists int code = my.hex4(h);
+                                        if (code < 128) { out = out + chr(code); } else { out = out + "?"; }
+                                        free(h);
+                                }
+                                else { out = out + e; }
+                                free(e);
+                        } else {
+                                out = out + c;
+                        }
+                        free(c);
+                }
+                my.fail("unterminated string");
+                return out;
+        }
+
+        hex4(string h) : int {
+                exists int v = 0;
+                exists int i = 0;
+                while (i < h.len) {
+                        exists string c = h.substr(i, i + 1).lower();
+                        exists int d = "0123456789abcdef".index_of(c);
+                        free(c);
+                        if (d < 0) { return 0; }
+                        v = v * 16 + d;
+                        i = i + 1;
+                }
+                return v;
+        }
+
+        parseNumber() : float {
+                exists int start = my.pos;
+                while (my.pos < my.src.len) {
+                        exists string c = my.src.substr(my.pos, my.pos + 1);
+                        exists bool part = c.is_digit() || c == "-" || c == "+" || c == "." || c == "e" || c == "E";
+                        free(c);
+                        if (!part) { break; }
+                        my.pos = my.pos + 1;
+                }
+                exists string tok = my.src.substr(start, my.pos);
+                // to_int refuses a decimal point, so integers and reals are split
+                exists float v = 0.0;
+                if (tok.contains(".") || tok.contains("e") || tok.contains("E")) {
+                        v = parse_real(tok);
+                } else {
+                        v = to_float(tok.to_int());
+                }
+                free(tok);
+                return v;
+        }
+
+        parseValue() : int {
                 my.skipWs();
-                if (my.expect(",")) { }
-                else { more = false; }
-            }
-            my.expect("]");
-            return arr;
+                if (my.pos >= my.src.len) {
+                        my.fail("unexpected end of input");
+                        return my.newNode(0);
+                }
+                exists string c = my.peek();
+                free(c);
+
+                if (my.expect("null")) { return my.newNode(0); }
+
+                if (my.expect("true")) {
+                        exists int b = my.newNode(1);
+                        my.ival[b] = 1;
+                        return b;
+                }
+                if (my.expect("false")) { return my.newNode(1); }
+
+                if (my.src.substr(my.pos, my.pos + 1) == "\"") {
+                        my.pos = my.pos + 1;
+                        exists int s = my.newNode(3);
+                        exists string body = my.parseString();
+                        // strings live in the same pool as object keys
+                        my.key.push(body);
+                        my.ival[s] = my.key.len - 1;
+                        return s;
+                }
+
+                if (my.src.substr(my.pos, my.pos + 1) == "[") {
+                        my.pos = my.pos + 1;
+                        exists int arr = my.newNode(4);
+                        my.skipWs();
+                        if (my.expect("]")) { return arr; }
+                        exists bool more = true;
+                        while (more && my.ok) {
+                                exists int v = my.parseValue();
+                                my.addChild(arr, v);
+                                my.skipWs();
+                                if (my.expect(",")) { }
+                                else { more = false; }
+                        }
+                        my.expect("]");
+                        return arr;
+                }
+
+                if (my.src.substr(my.pos, my.pos + 1) == "{") {
+                        my.pos = my.pos + 1;
+                        exists int obj = my.newNode(5);
+                        my.skipWs();
+                        if (my.expect("}")) { return obj; }
+                        exists bool more2 = true;
+                        while (more2 && my.ok) {
+                                my.skipWs();
+                                if (!my.expect("\"")) { my.fail("expected a key"); break; }
+                                exists string k = my.parseString();
+                                my.skipWs();
+                                if (!my.expect(":")) { my.fail("expected ':'"); break; }
+                                exists int v = my.parseValue();
+                                my.key.push(k);
+                                exists int ki = my.key.len - 1;
+                                // the member's key is stored alongside the child
+                                my.addChild(obj, v);
+                                my.setKey(v, ki);
+                                my.skipWs();
+                                if (my.expect(",")) { } else { more2 = false; }
+                        }
+                        my.expect("}");
+                        return obj;
+                }
+
+                // number
+                exists int n = my.newNode(2);
+                my.num[n] = my.parseNumber();
+                return n;
         }
 
-        if (my.src.substr(my.pos, my.pos + 1) == "{") {
-            my.pos = my.pos + 1;
-            exists int obj = my.newNode(5);
-            my.skipWs();
-            if (my.expect("}")) { return obj; }
-            exists bool more2 = true;
-            while (more2 && my.ok) {
+        // per-node key, kept in a parallel pool
+        setKey(int node, int ki) { my.keyi[node] = ki; }
+
+        keyOf(int node) : string {
+                exists int ki = my.keyi[node];
+                if (ki <= 0) { return "".copy(); }
+                return my.key[ki].copy();
+        }
+
+        parse(string text) : int {
+                my.src = text.copy();
+                my.pos = 0;
+                my.ok = true;
+                my.err = "".copy();
+                exists int root = my.parseValue();
                 my.skipWs();
-                if (!my.expect("\"")) { my.fail("expected a key"); break; }
-                exists string k = my.parseString();
-                my.skipWs();
-                if (!my.expect(":")) { my.fail("expected ':'"); break; }
-                exists int v = my.parseValue();
-                my.key.push(k);
-                exists int ki = my.key.len - 1;
-                // the member's key is stored alongside the child
-                my.addChild(obj, v);
-                my.setKey(v, ki);
-                my.skipWs();
-                if (my.expect(",")) { } else { more2 = false; }
-            }
-            my.expect("}");
-            return obj;
+                if (my.ok && my.pos < my.src.len) { my.fail("trailing characters"); }
+                return root;
         }
 
-        // number
-        exists int n = my.newNode(2);
-        my.num[n] = my.parseNumber();
-        return n;
-    }
+        // ---- access ------------------------------------------------------
 
-    // per-node key, kept in a parallel pool
-    setKey(int node, int ki) { my.keyi[node] = ki; }
-
-    keyOf(int node) : string {
-        exists int ki = my.keyi[node];
-        if (ki <= 0) { return "".copy(); }
-        return my.key[ki].copy();
-    }
-
-    parse(string text) : int {
-        my.src = text.copy();
-        my.pos = 0;
-        my.ok = true;
-        my.err = "".copy();
-        exists int root = my.parseValue();
-        my.skipWs();
-        if (my.ok && my.pos < my.src.len) { my.fail("trailing characters"); }
-        return root;
-    }
-
-    // ---- access ------------------------------------------------------
-
-    get(int obj, string k) : int {
-        if (my.kind[obj] != 5) { return -1; }
-        exists int c = my.first[obj];
-        while (c != 0) {
-            if (my.keyOf(c) == k) { return c; }
-            c = my.next[c];
+        get(int obj, string k) : int {
+                if (my.kind[obj] != 5) { return- 1; }
+                exists int c = my.first[obj];
+                while (c != 0) {
+                        if (my.keyOf(c) == k) { return c; }
+                        c = my.next[c];
+                }
+                return- 1;
         }
-        return -1;
-    }
 
-    at(int arr, int idx) : int {
-        if (my.kind[arr] != 4) { return -1; }
-        exists int c = my.first[arr];
-        exists int i = 0;
-        while (c != 0) {
-            if (i == idx) { return c; }
-            c = my.next[c];
-            i = i + 1;
+        at(int arr, int idx) : int {
+                if (my.kind[arr] != 4) { return- 1; }
+                exists int c = my.first[arr];
+                exists int i = 0;
+                while (c != 0) {
+                        if (i == idx) { return c; }
+                        c = my.next[c];
+                        i = i + 1;
+                }
+                return- 1;
         }
-        return -1;
-    }
 
-    count(int arr) : int {
-        exists int c = my.first[arr];
-        exists int i = 0;
-        while (c != 0) { i = i + 1; c = my.next[c]; }
-        return i;
-    }
-
-    asString(int v) : string {
-        if (my.kind[v] != 3) { return "".copy(); }
-        // a copy, because + consumes its string operands
-        exists int idx = my.ival[v];
-        return my.key[idx].copy();
-    }
-
-    asNumber(int v) : float {
-        if (my.kind[v] != 2) { return 0.0; }
-        return my.num[v];
-    }
-
-    asInt(int v) : int {
-        return to_int(my.asNumber(v));
-    }
-
-    asBool(int v) : bool {
-        return my.ival[v] == 1;
-    }
-
-    // ---- emitting ----------------------------------------------------
-
-    emit(int v) : string {
-        exists int k = my.kind[v];
-        if (k == 0) { return "null"; }
-        if (k == 1) {
-            if (my.ival[v] == 1) { return "true"; }
-            return "false";
+        count(int arr) : int {
+                exists int c = my.first[arr];
+                exists int i = 0;
+                while (c != 0) { i = i + 1; c = my.next[c]; }
+                return i;
         }
-        if (k == 2) { return num_text(my.num[v]); }
-        if (k == 3) { return quote(my.asString(v)); }
-        if (k == 4) {
-            exists string out = "[";
-            exists int c = my.first[v];
-            exists bool firstOne = true;
-            while (c != 0) {
-                if (!firstOne) { out = out + ","; }
-                out = out + my.emit(c);
-                firstOne = false;
-                c = my.next[c];
-            }
-            return out + "]";
+
+        asString(int v) : string {
+                if (my.kind[v] != 3) { return "".copy(); }
+                // a copy, because + consumes its string operands
+                exists int idx = my.ival[v];
+                return my.key[idx].copy();
         }
-        exists string o = "{";
-        exists int c2 = my.first[v];
-        exists bool f2 = true;
-        while (c2 != 0) {
-            if (!f2) { o = o + ","; }
-            o = o + quote(my.keyOf(c2)) + ":" + my.emit(c2);
-            f2 = false;
-            c2 = my.next[c2];
+
+        asNumber(int v) : float {
+                if (my.kind[v] != 2) { return 0.0; }
+                return my.num[v];
         }
-        return o + "}";
-    }
+
+        asInt(int v) : int {
+                return to_int(my.asNumber(v));
+        }
+
+        asBool(int v) : bool {
+                return my.ival[v] == 1;
+        }
+
+        // ---- emitting ----------------------------------------------------
+
+        emit(int v) : string {
+                exists int k = my.kind[v];
+                if (k == 0) { return "null"; }
+                if (k == 1) {
+                        if (my.ival[v] == 1) { return "true"; }
+                        return "false";
+                }
+                if (k == 2) { return num_text(my.num[v]); }
+                if (k == 3) { return quote(my.asString(v)); }
+                if (k == 4) {
+                        exists string out = "[";
+                        exists int c = my.first[v];
+                        exists bool firstOne = true;
+                        while (c != 0) {
+                                if (!firstOne) { out = out + ","; }
+                                out = out + my.emit(c);
+                                firstOne = false;
+                                c = my.next[c];
+                        }
+                        return out + "]";
+                }
+                exists string o = "{";
+                exists int c2 = my.first[v];
+                exists bool f2 = true;
+                while (c2 != 0) {
+                        if (!f2) { o = o + ","; }
+                        o = o + quote(my.keyOf(c2)) + ":" + my.emit(c2);
+                        f2 = false;
+                        c2 = my.next[c2];
+                }
+                return o + "}";
+        }
 }
 
 // ---- helpers outside the arena ---------------------------------------
 
 // parse a decimal/exponent token without a float library
 parse_real(string tok) : float {
-    exists bool neg = false;
-    exists string t = tok;
-    if (t.starts_with("-")) {
-        neg = true;
-        t = t.substr(1, t.len);
-    }
-    exists int dot = t.index_of(".");
-    exists int epos = t.index_of("e");
-    if (epos < 0) { epos = t.index_of("E"); }
-    exists string mant = t;
-    exists int exp = 0;
-    if (epos >= 0) {
-        exists string es = t.substr(epos + 1, t.len);
-        exp = es.to_int();
-        mant = t.substr(0, epos);
-        free(es);
-    }
-    exists int dp = mant.index_of(".");
-    exists float v = 0.0;
-    if (dp < 0) {
-        v = to_float(mant.to_int());
-    } else {
-        exists string ip = mant.substr(0, dp);
-        exists string fp = mant.substr(dp + 1, mant.len);
-        v = to_float(ip.to_int());
-        exists float scale = 1.0;
-        exists int i = 0;
-        while (i < fp.len) {
-            exists string c = fp.substr(i, i + 1);
-            scale = scale / 10.0;
-            v = v + to_float(c.to_int()) * scale;
-            free(c);
-            i = i + 1;
+        exists bool neg = false;
+        exists string t = tok;
+        if (t.starts_with("-")) {
+                neg = true;
+                t = t.substr(1, t.len);
         }
-        free(ip);
-        free(fp);
-    }
-    exists int j = 0;
-    while (j < exp) { v = v * 10.0; j = j + 1; }
-    while (j > exp) { v = v / 10.0; j = j - 1; }
-    if (neg) { v = -v; }
-    return v;
+        exists int dot = t.index_of(".");
+        exists int epos = t.index_of("e");
+        if (epos < 0) { epos = t.index_of("E"); }
+        exists string mant = t;
+        exists int exp = 0;
+        if (epos >= 0) {
+                exists string es = t.substr(epos + 1, t.len);
+                exp = es.to_int();
+                mant = t.substr(0, epos);
+                free(es);
+        }
+        exists int dp = mant.index_of(".");
+        exists float v = 0.0;
+        if (dp < 0) {
+                v = to_float(mant.to_int());
+        } else {
+                exists string ip = mant.substr(0, dp);
+                exists string fp = mant.substr(dp + 1, mant.len);
+                v = to_float(ip.to_int());
+                exists float scale = 1.0;
+                exists int i = 0;
+                while (i < fp.len) {
+                        exists string c = fp.substr(i, i + 1);
+                        scale = scale / 10.0;
+                        v = v + to_float(c.to_int()) * scale;
+                        free(c);
+                        i = i + 1;
+                }
+                free(ip);
+                free(fp);
+        }
+        exists int j = 0;
+        while (j < exp) { v = v * 10.0; j = j + 1; }
+        while (j > exp) { v = v / 10.0; j = j - 1; }
+        if (neg) { v = - v; }
+        return v;
 }
 
 // trim trailing zeros: 1.500000 -> 1.5, 7.000000 -> 7
 num_text(float x) : string {
-    exists bool neg = x < 0.0;
-    exists float ax = x;
-    if (neg) { ax = -ax; }
-    exists int ip = to_int(ax);
-    exists float frac = ax - to_float(ip);
-    exists string out = to_string(ip);
-    if (frac > 0.0000001) {
-        exists int scaled = to_int(frac * 1000000.0 + 0.5);
-        exists string fs = to_string(scaled);
-        while (fs.len < 6) { fs = "0" + fs; }
-        // drop trailing zeros
-        exists int end = fs.len;
-        while (end > 0) {
-            exists string last = fs.substr(end - 1, end);
-            exists bool zero = last == "0";
-            free(last);
-            if (!zero) { break; }
-            end = end - 1;
+        exists bool neg = x < 0.0;
+        exists float ax = x;
+        if (neg) { ax = - ax; }
+        exists int ip = to_int(ax);
+        exists float frac = ax - to_float(ip);
+        exists string out = to_string(ip);
+        if (frac > 0.0000001) {
+                exists int scaled = to_int(frac * 1000000.0 + 0.5);
+                exists string fs = to_string(scaled);
+                while (fs.len < 6) { fs = "0" + fs; }
+                // drop trailing zeros
+                exists int end = fs.len;
+                while (end > 0) {
+                        exists string last = fs.substr(end - 1, end);
+                        exists bool zero = last == "0";
+                        free(last);
+                        if (!zero) { break; }
+                        end = end - 1;
+                }
+                out = out + "." + fs.substr(0, end);
         }
-        out = out + "." + fs.substr(0, end);
-    }
-    if (neg) { return "-" + out; }
-    return out;
+        if (neg) { return "-" + out; }
+        return out;
 }
 
 quote(string s) : string {
-    exists string out = "\"";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s.substr(i, i + 1);
-        if (c == "\"") { out = out + "\\\""; }
-        else if (c == "\\") { out = out + "\\\\"; }
-        else if (c == "\n") { out = out + "\\n"; }
-        else if (c == "\t") { out = out + "\\t"; }
-        else if (c == "\r") { out = out + "\\r"; }
-        else { out = out + c; }
-        free(c);
-        i = i + 1;
-    }
-    return out + "\"";
+        exists string out = "\"";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s.substr(i, i + 1);
+                if (c == "\"") { out = out + "\\\""; }
+                else if (c == "\\") { out = out + "\\\\"; }
+                else if (c == "\n") { out = out + "\\n"; }
+                else if (c == "\t") { out = out + "\\t"; }
+                else if (c == "\r") { out = out + "\\r"; }
+                else { out = out + c; }
+                free(c);
+                i = i + 1;
+        }
+        return out + "\"";
 }
 
 // code -> character for ASCII
 chr(int code) : string {
-    exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-    if (code < 32 || code > 126) { return "?"; }
-    return tbl.substr(code - 32, code - 31);
+        exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+        if (code < 32 || code > 126) { return "?"; }
+        return tbl.substr(code - 32, code - 31);
 }

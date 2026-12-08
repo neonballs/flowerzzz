@@ -1,6 +1,6 @@
 main() {
-    exists string[] a = args();
-    println(a.len);
-    forall x in a { println(x); }
-    free(a);
+        exists string[] a = args();
+        println(a.len);
+        forall x in a { println(x); }
+        free(a);
 }

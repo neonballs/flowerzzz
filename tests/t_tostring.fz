@@ -3,33 +3,33 @@
 // skeleton's own to_string(): string.
 
 skeleton Dog {
-    string name;
-    int age;
-    Dog(string n, int a) { my.name = n; my.age = a; }
-    to_string(): string {
-        return my.name + " the dog, age " + to_string(my.age);
-    }
+        string name;
+        int age;
+        Dog(string n, int a) { my.name = n; my.age = a; }
+        to_string() : string {
+                return my.name + " the dog, age " + to_string(my.age);
+        }
 }
 
 // a skeleton that formats another skeleton
 skeleton Kennel {
-    string town;
-    Dog who;
-    Kennel(string t, Dog d) { my.town = t; my.who = d; }
-    to_string(): string {
-        return my.town + ": " + my.who.to_string();
-    }
+        string town;
+        Dog who;
+        Kennel(string t, Dog d) { my.town = t; my.who = d; }
+        to_string() : string {
+                return my.town + ": " + my.who.to_string();
+        }
 }
 
 exists Dog d = new Dog("Rex", 4);
-println(d);                 // println dispatches
-print(d);                   // print dispatches
+println(d); // println dispatches
+print(d); // print dispatches
 println("");
 
-exists string s = to_string(d);   // to_string builtin dispatches
+exists string s = to_string(d); // to_string builtin dispatches
 println(s);
 free(s);
 
 exists Kennel k = new Kennel("Victoria", d);
-println(k);                 // nested: Kennel -> Dog
-free(k);                    // k owns its Dog field, so this frees d too
+println(k); // nested: Kennel -> Dog
+free(k); // k owns its Dog field, so this frees d too

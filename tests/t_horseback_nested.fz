@@ -1,12 +1,12 @@
 // a job that waits for another job must not deadlock, even on one thread
 leaf(int x) : int { return x + 1; }
 mid(int x) : int {
-    exists task t = horseback leaf(x);
-    return wait(t) * 2;
+        exists task t = horseback leaf(x);
+        return wait (t) * 2;
 }
 top(int x) : int {
-    exists task t = horseback mid(x);
-    return wait(t) + 100;
+        exists task t = horseback mid(x);
+        return wait (t) + 100;
 }
 exists task t = horseback top(5);
-println(to_string(wait(t)));
+println(to_string(wait (t)));

@@ -1,77 +1,77 @@
 // crunch.fz — 100 balanced tiles of Mandelbrot, no allocation in the hot path.
-//   fz crunch.fz --run --threads 20
+// fz crunch.fz --run --threads 20
 //
 // Each tile returns an int (points that stayed in the set), so the parallel
 // section allocates nothing at all. That is the shape threading likes.
 
 escapes(float cr, float ci, int c) : int {
-    exists float zr = 0.0;
-    exists float zi = 0.0;
-    exists int n = 0;
-    while (n < c) {
-        exists float a = zr * zr;
-        exists float b = zi * zi;
-        if (a + b > 4.0) { return n; }
-        zi = 2.0 * zr * zi + ci;
-        zr = a - b + cr;
-        n = n + 1;
-    }
-    return c;
+        exists float zr = 0.0;
+        exists float zi = 0.0;
+        exists int n = 0;
+        while (n < c) {
+                exists float a = zr * zr;
+                exists float b = zi * zi;
+                if (a + b > 4.0) { return n; }
+                zi = 2.0 * zr * zi + ci;
+                zr = a - b + cr;
+                n = n + 1;
+        }
+        return c;
 }
 
 tile(int y0, int y1, int W, int H, float x0, float dx, float yy0, float dy, int c) : int {
-    exists int inside = 0;
-    exists int y = y0;
-    while (y < y1) {
-        exists float ci = yy0 + dy * to_float(y);
-        exists int x = 0;
-        while (x < W) {
-            if (escapes(x0 + dx * to_float(x), ci, c) >= c) { inside = inside + 1; }
-            x = x + 1;
+        exists int inside = 0;
+        exists int y = y0;
+        while (y < y1) {
+                exists float ci = yy0 + dy * to_float(y);
+                exists int x = 0;
+                while (x < W) {
+                        if (escapes(x0 + dx * to_float(x), ci, c) >= c) { inside = inside + 1; }
+                        x = x + 1;
+                }
+                y = y + 1;
         }
-        y = y + 1;
-    }
-    return inside;
+        return inside;
 }
 
 group(int W, int H, int q, int g, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
-    exists int acc = 0;
-    forall k in range(0, tiles) {
-        exists int band = (q * 5 + g) * tiles + k;
-        exists int y0 = band * H / (tiles * 20);
-        exists int y1 = (band + 1) * H / (tiles * 20);
-        acc = acc + tile(y0, y1, W, H, x0, dx, yy0, dy, c);
-    }
-    return acc;
+        exists int acc = 0;
+        forall k in range (0, tiles) {
+                exists int band = (q * 5 + g) * tiles + k;
+                exists int y0 = band * H / (tiles * 20);
+                exists int y1 = (band + 1) * H / (tiles * 20);
+                acc = acc + tile(y0, y1, W, H, x0, dx, yy0, dy, c);
+        }
+        return acc;
 }
 
 // one quarter = 5 sub-jobs in flight at once, each doing 5 tiles serially.
 // All five are launched before any is waited on: that is what keeps 20 jobs
 // running instead of 4.
 quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
-    exists task s0 = horseback group(W, H, q, 0, tiles, x0, dx, yy0, dy, c);
-    exists task s1 = horseback group(W, H, q, 1, tiles, x0, dx, yy0, dy, c);
-    exists task s2 = horseback group(W, H, q, 2, tiles, x0, dx, yy0, dy, c);
-    exists task s3 = horseback group(W, H, q, 3, tiles, x0, dx, yy0, dy, c);
-    exists task s4 = horseback group(W, H, q, 4, tiles, x0, dx, yy0, dy, c);
-    return wait(s0) + wait(s1) + wait(s2) + wait(s3) + wait(s4);
+        exists task s0 = horseback group(W, H, q, 0, tiles, x0, dx, yy0, dy, c);
+        exists task s1 = horseback group(W, H, q, 1, tiles, x0, dx, yy0, dy, c);
+        exists task s2 = horseback group(W, H, q, 2, tiles, x0, dx, yy0, dy, c);
+        exists task s3 = horseback group(W, H, q, 3, tiles, x0, dx, yy0, dy, c);
+        exists task s4 = horseback group(W, H, q, 4, tiles, x0, dx, yy0, dy, c);
+        return wait (s0) + wait (s1) + wait (s2) + wait (s3) + wait (s4);
 }
 
 main() : void {
-    exists int W = 1600;
-    exists int H = 1200;
-    exists int tiles = 25;
-    exists int c = 2000;
-    exists float x0 = -2.2;
-    exists float x1 = 0.8;
-    exists float yy0 = -1.1;
-    exists float yy1 = 1.1;
-    exists float dx = (x1 - x0) / to_float(W);
-    exists float dy = (yy1 - yy0) / to_float(H);
-    exists task q0 = horseback quarter(W, H, 0, tiles, x0, dx, yy0, dy, c);
-    exists task q1 = horseback quarter(W, H, 1, tiles, x0, dx, yy0, dy, c);
-    exists task q2 = horseback quarter(W, H, 2, tiles, x0, dx, yy0, dy, c);
-    exists task q3 = horseback quarter(W, H, 3, tiles, x0, dx, yy0, dy, c);
-    exists int inside = wait(q0) + wait(q1) + wait(q2) + wait(q3);
-    println(to_string(W * H) + " pixels, " + to_string(inside) + " inside the set");
+        exists int W = 1600;
+        exists int H = 1200;
+        exists int tiles = 25;
+        exists int c = 2000;
+        exists float x0 = - 2.2;
+        exists float x1 = 0.8;
+        exists float yy0 = - 1.1;
+        exists float yy1 = 1.1;
+        exists float dx = (x1 - x0) / to_float(W);
+        exists float dy = (yy1 - yy0) / to_float(H);
+        exists task q0 = horseback quarter(W, H, 0, tiles, x0, dx, yy0, dy, c);
+        exists task q1 = horseback quarter(W, H, 1, tiles, x0, dx, yy0, dy, c);
+        exists task q2 = horseback quarter(W, H, 2, tiles, x0, dx, yy0, dy, c);
+        exists task q3 = horseback quarter(W, H, 3, tiles, x0, dx, yy0, dy, c);
+        exists int inside = wait (q0) + wait (q1) + wait (q2) + wait (q3);
+        println(to_string(W * H) + " pixels, " + to_string(inside) + " inside the set");
 }

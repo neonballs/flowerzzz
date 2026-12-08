@@ -2,7 +2,7 @@
 // not silently linked into something that fails at run time.
 
 run() : void {
-    exists int c = gfx_begin(64, 64, "nope");
-    println(c);
+        exists int c = gfx_begin(64, 64, "nope");
+        println(c);
 }
 run();

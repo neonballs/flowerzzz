@@ -1,6 +1,6 @@
 // lib/validx.fz - shape checks for common input formats.
 //
-//   use "validx.fz";
+// use "validx.fz";
 //
 // These are shape checks, not proofs of existence: a string that passes
 // is_email is well-formed as an address, which is not the same as deliverable.
@@ -9,229 +9,229 @@
 // leaks: temporaries are freed before each exit.
 
 is_digits_only(string s) : bool {
-    if (s.len == 0) { return false; }
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s[i];
-        exists bool d = c.is_digit();
-        free(c);
-        if (!d) { return false; }
-        i = i + 1;
-    }
-    return true;
+        if (s.len == 0) { return false; }
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s[i];
+                exists bool d = c.is_digit();
+                free(c);
+                if (!d) { return false; }
+                i = i + 1;
+        }
+        return true;
 }
 
 is_hex_only(string s) : bool {
-    if (s.len == 0) { return false; }
-    exists int i = 0;
-    while (i < s.len) {
-        exists string ch = s[i];
-        exists string c = ch.lower();
-        exists bool ok = "0123456789abcdef".contains(c);
-        free(c);
-        free(ch);
-        if (!ok) { return false; }
-        i = i + 1;
-    }
-    return true;
+        if (s.len == 0) { return false; }
+        exists int i = 0;
+        while (i < s.len) {
+                exists string ch = s[i];
+                exists string c = ch.lower();
+                exists bool ok = "0123456789abcdef".contains(c);
+                free(c);
+                free(ch);
+                if (!ok) { return false; }
+                i = i + 1;
+        }
+        return true;
 }
 
 // one @, something before, a dotted domain with a 2+ letter tail
 is_email(string s) : bool {
-    exists string t = s.trim();
-    exists bool ok = true;
-    if (t.len < 5) { ok = false; }
-    if (ok && t.count("@") != 1) { ok = false; }
-    exists int at = -1;
-    if (ok) { at = t.index_of("@"); }
-    if (ok && at < 1) { ok = false; }
-    if (ok) {
-        exists string domain = t.substr(at + 1, t.len);
-        exists int dot = domain.last_index_of(".");
-        if (domain.len < 4 || dot < 1) { ok = false; }
-        if (ok && (domain.contains(" ") || domain.starts_with(".") || domain.ends_with("."))) { ok = false; }
+        exists string t = s.trim();
+        exists bool ok = true;
+        if (t.len < 5) { ok = false; }
+        if (ok && t.count("@") != 1) { ok = false; }
+        exists int at = - 1;
+        if (ok) { at = t.index_of("@"); }
+        if (ok && at < 1) { ok = false; }
         if (ok) {
-            exists string tld = domain.substr(dot + 1, domain.len);
-            if (tld.len < 2) { ok = false; }
-            exists int i = 0;
-            while (i < tld.len) {
-                exists string c = tld.substr(i, i + 1);
-                exists bool a = c.is_alpha();
-                free(c);
-                if (!a) { ok = false; }
-                i = i + 1;
-            }
-            free(tld);
+                exists string domain = t.substr(at + 1, t.len);
+                exists int dot = domain.last_index_of(".");
+                if (domain.len < 4 || dot < 1) { ok = false; }
+                if (ok && (domain.contains(" ") || domain.starts_with(".") || domain.ends_with("."))) { ok = false; }
+                if (ok) {
+                        exists string tld = domain.substr(dot + 1, domain.len);
+                        if (tld.len < 2) { ok = false; }
+                        exists int i = 0;
+                        while (i < tld.len) {
+                                exists string c = tld.substr(i, i + 1);
+                                exists bool a = c.is_alpha();
+                                free(c);
+                                if (!a) { ok = false; }
+                                i = i + 1;
+                        }
+                        free(tld);
+                }
+                free(domain);
         }
-        free(domain);
-    }
-    free(t);
-    return ok;
+        free(t);
+        return ok;
 }
 
 // dotted quad, each 0..255, no leading zeros
 is_ipv4(string s) : bool {
-    exists string t = s.trim();
-    exists string[] parts = t.split(".");
-    exists bool ok = true;
-    if (parts.len != 4) { ok = false; }
-    exists int i = 0;
-    while (ok && i < 4) {
-        exists string p = parts[i];
-        if (p.len == 0 || p.len > 3 || !is_digits_only(p)) { ok = false; }
-        if (ok) { if (p.len > 1) { if (p[0] == "0") { ok = false; } } }
-        if (ok) {
-            exists int v = p.to_int();
-            if (v < 0 || v > 255) { ok = false; }
+        exists string t = s.trim();
+        exists string[] parts = t.split(".");
+        exists bool ok = true;
+        if (parts.len != 4) { ok = false; }
+        exists int i = 0;
+        while (ok && i < 4) {
+                exists string p = parts[i];
+                if (p.len == 0 || p.len > 3 || !is_digits_only(p)) { ok = false; }
+                if (ok) { if (p.len > 1) { if (p[0] == "0") { ok = false; } } }
+                if (ok) {
+                        exists int v = p.to_int();
+                        if (v < 0 || v > 255) { ok = false; }
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    free(parts);
-    free(t);
-    return ok;
+        free(parts);
+        free(t);
+        return ok;
 }
 
 // #rgb or #rrggbb
 is_hex_color(string s) : bool {
-    exists string t = s.trim();
-    exists bool ok = false;
-    if ((t.len == 4 || t.len == 7) && t.starts_with("#")) {
-        exists string body = t.substr(1, t.len);
-        ok = is_hex_only(body);
-        free(body);
-    }
-    free(t);
-    return ok;
+        exists string t = s.trim();
+        exists bool ok = false;
+        if ((t.len == 4 || t.len == 7) && t.starts_with("#")) {
+                exists string body = t.substr(1, t.len);
+                ok = is_hex_only(body);
+                free(body);
+        }
+        free(t);
+        return ok;
 }
 
 // YYYY-MM-DD, calendar-plausible
 is_date_ymd(string s) : bool {
-    exists string t = s.trim();
-    exists bool ok = true;
-    if (t.len != 10) { ok = false; }
-    if (ok) {
-        if (t[4] != "-") { ok = false; }
-        if (t[7] != "-") { ok = false; }
-    }
-    if (ok) {
-        exists string ys = t.substr(0, 4);
-        exists string ms = t.substr(5, 7);
-        exists string ds = t.substr(8, 10);
-        if (!is_digits_only(ys) || !is_digits_only(ms) || !is_digits_only(ds)) { ok = false; }
+        exists string t = s.trim();
+        exists bool ok = true;
+        if (t.len != 10) { ok = false; }
         if (ok) {
-            exists int m = ms.to_int();
-            exists int d = ds.to_int();
-            if (m < 1 || m > 12 || d < 1 || d > 31) { ok = false; }
+                if (t[4] != "-") { ok = false; }
+                if (t[7] != "-") { ok = false; }
         }
-        free(ys);
-        free(ms);
-        free(ds);
-    }
-    free(t);
-    return ok;
+        if (ok) {
+                exists string ys = t.substr(0, 4);
+                exists string ms = t.substr(5, 7);
+                exists string ds = t.substr(8, 10);
+                if (!is_digits_only(ys) || !is_digits_only(ms) || !is_digits_only(ds)) { ok = false; }
+                if (ok) {
+                        exists int m = ms.to_int();
+                        exists int d = ds.to_int();
+                        if (m < 1 || m > 12 || d < 1 || d > 31) { ok = false; }
+                }
+                free(ys);
+                free(ms);
+                free(ds);
+        }
+        free(t);
+        return ok;
 }
 
 // 8-4-4-4-12 hex
 is_uuid(string s) : bool {
-    exists string trimmed = s.trim();
-    exists string t = trimmed.lower();
-    free(trimmed);
-    exists bool ok = true;
-    if (t.len != 36) { ok = false; }
-    // && does not reliably short-circuit an indexed right side, so the
-    // index tests are nested rather than chained
-    if (ok) { if (t[8] != "-") { ok = false; } }
-    if (ok) { if (t[13] != "-") { ok = false; } }
-    if (ok) { if (t[18] != "-") { ok = false; } }
-    if (ok) { if (t[23] != "-") { ok = false; } }
-    exists string[] parts = t.split("-");
-    if (parts.len != 5) { ok = false; }
-    if (ok) {
-        // lengths are 8-4-4-4-12, checked without allocating a table
-        if (ok) { if (parts[0].len != 8) { ok = false; } }
-        if (ok) { if (parts[1].len != 4) { ok = false; } }
-        if (ok) { if (parts[2].len != 4) { ok = false; } }
-        if (ok) { if (parts[3].len != 4) { ok = false; } }
-        if (ok) { if (parts[4].len != 12) { ok = false; } }
-        exists int i = 0;
-        while (ok && i < 5) {
-            if (!is_hex_only(parts[i])) { ok = false; }
-            i = i + 1;
+        exists string trimmed = s.trim();
+        exists string t = trimmed.lower();
+        free(trimmed);
+        exists bool ok = true;
+        if (t.len != 36) { ok = false; }
+        // && does not reliably short-circuit an indexed right side, so the
+        // index tests are nested rather than chained
+        if (ok) { if (t[8] != "-") { ok = false; } }
+        if (ok) { if (t[13] != "-") { ok = false; } }
+        if (ok) { if (t[18] != "-") { ok = false; } }
+        if (ok) { if (t[23] != "-") { ok = false; } }
+        exists string[] parts = t.split("-");
+        if (parts.len != 5) { ok = false; }
+        if (ok) {
+                // lengths are 8-4-4-4-12, checked without allocating a table
+                if (ok) { if (parts[0].len != 8) { ok = false; } }
+                if (ok) { if (parts[1].len != 4) { ok = false; } }
+                if (ok) { if (parts[2].len != 4) { ok = false; } }
+                if (ok) { if (parts[3].len != 4) { ok = false; } }
+                if (ok) { if (parts[4].len != 12) { ok = false; } }
+                exists int i = 0;
+                while (ok && i < 5) {
+                        if (!is_hex_only(parts[i])) { ok = false; }
+                        i = i + 1;
+                }
         }
-    }
-    free(parts);
-    free(t);
-    return ok;
+        free(parts);
+        free(t);
+        return ok;
 }
 
 // Luhn checksum, as used on card numbers
 luhn(string s) : bool {
-    exists string digits = "";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s[i];
-        exists bool d = c.is_digit();
-        if (d) { digits = digits + c; }
-        free(c);
-        i = i + 1;
-    }
-    exists bool ok = digits.len >= 2;
-    if (ok) {
-        exists int sum = 0;
-        exists bool dbl = false;
-        exists int j = digits.len - 1;
-        while (j >= 0) {
-            exists string c = digits[j];
-            exists int v = c.to_int();
-            free(c);
-            if (dbl) {
-                v = v * 2;
-                if (v > 9) { v = v - 9; }
-            }
-            sum = sum + v;
-            dbl = !dbl;
-            j = j - 1;
+        exists string digits = "";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s[i];
+                exists bool d = c.is_digit();
+                if (d) { digits = digits + c; }
+                free(c);
+                i = i + 1;
         }
-        ok = sum % 10 == 0;
-    }
-    free(digits);
-    return ok;
+        exists bool ok = digits.len >= 2;
+        if (ok) {
+                exists int sum = 0;
+                exists bool dbl = false;
+                exists int j = digits.len - 1;
+                while (j >= 0) {
+                        exists string c = digits[j];
+                        exists int v = c.to_int();
+                        free(c);
+                        if (dbl) {
+                                v = v * 2;
+                                if (v > 9) { v = v - 9; }
+                        }
+                        sum = sum + v;
+                        dbl = !dbl;
+                        j = j - 1;
+                }
+                ok = sum % 10 == 0;
+        }
+        free(digits);
+        return ok;
 }
 
 // 7..15 digits once punctuation is stripped
 is_phone(string s) : bool {
-    exists string digits = "";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s[i];
-        exists bool d = c.is_digit();
-        if (d) { digits = digits + c; }
-        free(c);
-        i = i + 1;
-    }
-    exists bool ok = digits.len >= 7 && digits.len <= 15;
-    free(digits);
-    return ok;
+        exists string digits = "";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s[i];
+                exists bool d = c.is_digit();
+                if (d) { digits = digits + c; }
+                free(c);
+                i = i + 1;
+        }
+        exists bool ok = digits.len >= 7 && digits.len <= 15;
+        free(digits);
+        return ok;
 }
 
 // scheme, then a host that is non-empty and has no spaces
 is_url(string s) : bool {
-    exists string t = s.trim();
-    exists bool ok = false;
-    if (t.starts_with("https://")) { ok = true; }
-    if (t.starts_with("http://")) { ok = true; }
-    if (ok) {
-        exists int start = t.index_of("://") + 3;
-        exists string rest = t.substr(start, t.len);
-        exists int slash = rest.index_of("/");
-        exists string host = rest.copy();
-        if (slash >= 0) { host = rest.substr(0, slash); }
-        if (host.len == 0 || host.contains(" ")) { ok = false; }
-        // a bare name is only acceptable if it is localhost or carries a port
-        if (ok && !host.contains(".") && !host.contains(":") && host != "localhost") { ok = false; }
-        free(host);
-        free(rest);
-    }
-    free(t);
-    return ok;
+        exists string t = s.trim();
+        exists bool ok = false;
+        if (t.starts_with("https://")) { ok = true; }
+        if (t.starts_with("http://")) { ok = true; }
+        if (ok) {
+                exists int start = t.index_of("://") + 3;
+                exists string rest = t.substr(start, t.len);
+                exists int slash = rest.index_of("/");
+                exists string host = rest.copy();
+                if (slash >= 0) { host = rest.substr(0, slash); }
+                if (host.len == 0 || host.contains(" ")) { ok = false; }
+                // a bare name is only acceptable if it is localhost or carries a port
+                if (ok && !host.contains(".") && !host.contains(":") && host != "localhost") { ok = false; }
+                free(host);
+                free(rest);
+        }
+        free(t);
+        return ok;
 }

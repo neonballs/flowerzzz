@@ -1,22 +1,22 @@
 skeleton Pet {
-    whory string name;
-    whory int age;
+        whory string name;
+        whory int age;
 
-    Pet(string n, int a) {
-        my.name = n;
-        my.age = a;
-    }
+        Pet(string n, int a) {
+                my.name = n;
+                my.age = a;
+        }
 
-    hello() : string {
-        return "hi " + my.name;
-    }
+        hello() : string {
+                return "hi " + my.name;
+        }
 }
 
 exists Pet[] pets = [new Pet("ann", 3), new Pet("bo", 5)];
 pets.push(new Pet("cy", 1));
 println(pets.len);
 forall p in pets {
-    println(p.hello());
+        println(p.hello());
 }
 exists Pet popped = pets.pop();
 println(popped.name);

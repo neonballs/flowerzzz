@@ -1,6 +1,6 @@
 // lib/strx.fz - string utilities that the builtins do not cover.
 //
-//   use "strx.fz";
+// use "strx.fz";
 //
 // Everything here returns a fresh string you own, unless the comment says
 // otherwise. The builtins already cover split, join, replace, trim, upper,
@@ -10,307 +10,307 @@
 // ---- repetition and padding ------------------------------------------
 
 repeat_n(string s, int n) : string {
-    if (n <= 0) { return ""; }
-    exists string out = "";
-    exists int i = 0;
-    while (i < n) {
-        out = out + s;
-        i = i + 1;
-    }
-    return out;
+        if (n <= 0) { return ""; }
+        exists string out = "";
+        exists int i = 0;
+        while (i < n) {
+                out = out + s;
+                i = i + 1;
+        }
+        return out;
 }
 
 center(string s, int width, string pad) : string {
-    if (s.len >= width) { return s.copy(); }
-    exists int total = width - s.len;
-    exists int left = total / 2;
-    exists int right = total - left;
-    return repeat_n(pad, left) + s + repeat_n(pad, right);
+        if (s.len >= width) { return s.copy(); }
+        exists int total = width - s.len;
+        exists int left = total / 2;
+        exists int right = total - left;
+        return repeat_n(pad, left) + s + repeat_n(pad, right);
 }
 
 // left-pad with a character to a minimum width
 pad_left(string s, int width, string pad) : string {
-    if (s.len >= width) { return s.copy(); }
-    return repeat_n(pad, width - s.len) + s;
+        if (s.len >= width) { return s.copy(); }
+        return repeat_n(pad, width - s.len) + s;
 }
 
 pad_right(string s, int width, string pad) : string {
-    if (s.len >= width) { return s.copy(); }
-    return s + repeat_n(pad, width - s.len);
+        if (s.len >= width) { return s.copy(); }
+        return s + repeat_n(pad, width - s.len);
 }
 
 zfill(string s, int width) : string {
-    return pad_left(s, width, "0");
+        return pad_left(s, width, "0");
 }
 
 indent(string s, int n) : string {
-    exists string pad = repeat_n(" ", n);
-    exists string[] ls = s.lines();
-    exists string out = "";
-    exists int i = 0;
-    while (i < ls.len) {
-        if (i > 0) { out = out + "\n"; }
-        out = out + pad + ls[i];
-        i = i + 1;
-    }
-    free(pad);
-    free(ls);
-    return out;
+        exists string pad = repeat_n(" ", n);
+        exists string[] ls = s.lines();
+        exists string out = "";
+        exists int i = 0;
+        while (i < ls.len) {
+                if (i > 0) { out = out + "\n"; }
+                out = out + pad + ls[i];
+                i = i + 1;
+        }
+        free(pad);
+        free(ls);
+        return out;
 }
 
 // ---- case conversion -------------------------------------------------
 
 is_upper(string s) : bool {
-    exists int i = 0;
-    exists bool any = false;
-    while (i < s.len) {
-        exists string c = s[i];
-        if (c.is_alpha()) {
-            if (c != c.upper()) { return false; }
-            any = true;
+        exists int i = 0;
+        exists bool any = false;
+        while (i < s.len) {
+                exists string c = s[i];
+                if (c.is_alpha()) {
+                        if (c != c.upper()) { return false; }
+                        any = true;
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    return any;
+        return any;
 }
 
 is_lower(string s) : bool {
-    exists int i = 0;
-    exists bool any = false;
-    while (i < s.len) {
-        exists string c = s[i];
-        if (c.is_alpha()) {
-            if (c != c.lower()) { return false; }
-            any = true;
+        exists int i = 0;
+        exists bool any = false;
+        while (i < s.len) {
+                exists string c = s[i];
+                if (c.is_alpha()) {
+                        if (c != c.lower()) { return false; }
+                        any = true;
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    return any;
+        return any;
 }
 
 // "hello world" -> "Hello World"
 title(string s) : string {
-    exists string[] parts = s.words();
-    exists string[] out = [""];
-    out.clear();
-    forall w in parts {
-        out.push(w.capitalize());
-    }
-    exists string r = out.join(" ");
-    free(parts);
-    free(out);
-    return r;
+        exists string[] parts = s.words();
+        exists string[] out = [""];
+        out.clear();
+        forall w in parts {
+                out.push(w.capitalize());
+        }
+        exists string r = out.join(" ");
+        free(parts);
+        free(out);
+        return r;
 }
 
 // "helloWorld" / "hello-world" / "hello_world" -> "hello_world"
 snake(string s) : string {
-    exists string[] parts = split_words(s);
-    exists string joined = parts.join("_");
-    exists string out = joined.lower();
-    free(joined);
-    free(parts);
-    return out;
+        exists string[] parts = split_words(s);
+        exists string joined = parts.join("_");
+        exists string out = joined.lower();
+        free(joined);
+        free(parts);
+        return out;
 }
 
 // "hello_world" -> "helloWorld"
 camel(string s) : string {
-    exists string[] parts = split_words(s);
-    exists string out = "";
-    exists int i = 0;
-    while (i < parts.len) {
-        exists string w = parts[i].lower();
-        if (i == 0) {
-            out = out + w;
-        } else {
-            out = out + w.capitalize();
+        exists string[] parts = split_words(s);
+        exists string out = "";
+        exists int i = 0;
+        while (i < parts.len) {
+                exists string w = parts[i].lower();
+                if (i == 0) {
+                        out = out + w;
+                } else {
+                        out = out + w.capitalize();
+                }
+                free(w);
+                i = i + 1;
         }
-        free(w);
-        i = i + 1;
-    }
-    free(parts);
-    return out;
+        free(parts);
+        return out;
 }
 
 // "helloWorld" -> "HelloWorld"
 pascal(string s) : string {
-    exists string[] parts = split_words(s);
-    exists string[] out = [""];
-    out.clear();
-    forall w in parts { out.push(w.lower().capitalize()); }
-    exists string r = out.join("");
-    free(parts);
-    free(out);
-    return r;
+        exists string[] parts = split_words(s);
+        exists string[] out = [""];
+        out.clear();
+        forall w in parts { out.push(w.lower().capitalize()); }
+        exists string r = out.join("");
+        free(parts);
+        free(out);
+        return r;
 }
 
 // "hello_world" -> "hello-world"
 kebab(string s) : string {
-    exists string[] parts = split_words(s);
-    exists string joined = parts.join("-");
-    exists string out = joined.lower();
-    free(joined);
-    free(parts);
-    return out;
+        exists string[] parts = split_words(s);
+        exists string joined = parts.join("-");
+        exists string out = joined.lower();
+        free(joined);
+        free(parts);
+        return out;
 }
 
 // split on whitespace, underscores, hyphens and camel-case boundaries
 split_words(string s) : string[] {
-    exists string[] out = [""];
-    out.clear();
-    exists string cur = "";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s[i];
-        exists bool sep = c == " " || c == "_" || c == "-" || c == "\t" || c == "\n";
-        if (sep) {
-            if (cur.len > 0) { out.push(cur.copy()); cur = ""; }
-        } else if (c.is_alpha()) {
-            // a capital after a lowercase starts a new word
-            if (cur.len > 0 && c == c.upper() && c != c.lower()) {
-                out.push(cur.copy());
-                cur = "";
-            }
-            cur = cur + c;
-        } else {
-            if (cur.len > 0) { out.push(cur.copy()); cur = ""; }
+        exists string[] out = [""];
+        out.clear();
+        exists string cur = "";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s[i];
+                exists bool sep = c == " " || c == "_" || c == "-" || c == "\t" || c == "\n";
+                if (sep) {
+                        if (cur.len > 0) { out.push(cur.copy()); cur = ""; }
+                } else if (c.is_alpha()) {
+                        // a capital after a lowercase starts a new word
+                        if (cur.len > 0 && c == c.upper() && c != c.lower()) {
+                                out.push(cur.copy());
+                                cur = "";
+                        }
+                        cur = cur + c;
+                } else {
+                        if (cur.len > 0) { out.push(cur.copy()); cur = ""; }
+                }
+                free(c);
+                i = i + 1;
         }
-        free(c);
-        i = i + 1;
-    }
-    if (cur.len > 0) { out.push(cur.copy()); }
-    free(cur);
-    return out;
+        if (cur.len > 0) { out.push(cur.copy()); }
+        free(cur);
+        return out;
 }
 
 // "Hello, World! 2026" -> "hello-world-2026"
 slug(string s) : string {
-    exists string out = "";
-    exists string cur = "";
-    exists int i = 0;
-    while (i < s.len) {
-        exists string c = s[i].lower();
-        exists bool keep = false;
-        if (c.is_alpha() || c.is_digit()) { keep = true; }
-        if (keep) {
-            cur = cur + c;
-        } else if (cur.len > 0) {
-            if (out.len > 0) { out = out + "-"; }
-            out = out + cur;
-            cur = "";
+        exists string out = "";
+        exists string cur = "";
+        exists int i = 0;
+        while (i < s.len) {
+                exists string c = s[i].lower();
+                exists bool keep = false;
+                if (c.is_alpha() || c.is_digit()) { keep = true; }
+                if (keep) {
+                        cur = cur + c;
+                } else if (cur.len > 0) {
+                        if (out.len > 0) { out = out + "-"; }
+                        out = out + cur;
+                        cur = "";
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    if (cur.len > 0) {
-        if (out.len > 0) { out = out + "-"; }
-        out = out + cur;
-    }
-    return out;
+        if (cur.len > 0) {
+                if (out.len > 0) { out = out + "-"; }
+                out = out + cur;
+        }
+        return out;
 }
 
 // ---- inspection ------------------------------------------------------
 
 // how many non-overlapping occurrences of needle in haystack
 count_of(string hay, string needle) : int {
-    if (needle.len == 0) { return 0; }
-    return hay.count(needle);
+        if (needle.len == 0) { return 0; }
+        return hay.count(needle);
 }
 
 // does the string contain anything other than whitespace
 is_blank(string s) : bool {
-    return s.trim().len == 0;
+        return s.trim().len == 0;
 }
 
 // cut to at most n characters, ending with ellipsis if anything was cut
 truncate(string s, int n, string ellipsis) : string {
-    if (s.len <= n) { return s.copy(); }
-    exists int keep = n - ellipsis.len;
-    if (keep < 0) { keep = 0; }
-    return s.substr(0, keep) + ellipsis;
+        if (s.len <= n) { return s.copy(); }
+        exists int keep = n - ellipsis.len;
+        if (keep < 0) { keep = 0; }
+        return s.substr(0, keep) + ellipsis;
 }
 
 // remove a trailing newline (and a preceding carriage return)
 chomp(string s) : string {
-    exists int n = s.len;
-    if (n > 0 && s[n - 1] == "\n") { n = n - 1; }
-    if (n > 0 && s[n - 1] == "\r") { n = n - 1; }
-    return s.substr(0, n);
+        exists int n = s.len;
+        if (n > 0 && s[n - 1] == "\n") { n = n - 1; }
+        if (n > 0 && s[n - 1] == "\r") { n = n - 1; }
+        return s.substr(0, n);
 }
 
 // ---- distance --------------------------------------------------------
 
 // Levenshtein edit distance, two rolling rows.
 levenshtein(string a, string b) : int {
-    exists int n = a.len;
-    exists int m = b.len;
-    if (n == 0) { return m; }
-    if (m == 0) { return n; }
+        exists int n = a.len;
+        exists int m = b.len;
+        if (n == 0) { return m; }
+        if (m == 0) { return n; }
 
-    exists int[] prev = [0];
-    exists int[] cur = [0];
-    prev.clear();
-    cur.clear();
-    exists int j = 0;
-    while (j <= m) { prev.push(j); cur.push(0); j = j + 1; }
+        exists int[] prev = [0];
+        exists int[] cur = [0];
+        prev.clear();
+        cur.clear();
+        exists int j = 0;
+        while (j <= m) { prev.push(j); cur.push(0); j = j + 1; }
 
-    exists int i = 1;
-    while (i <= n) {
-        cur[0] = i;
-        exists int k = 1;
-        while (k <= m) {
-            exists int cost = 1;
-            if (a[i - 1] == b[k - 1]) { cost = 0; }
-            exists int del = prev[k] + 1;
-            exists int ins = cur[k - 1] + 1;
-            exists int sub = prev[k - 1] + cost;
-            exists int best = del;
-            if (ins < best) { best = ins; }
-            if (sub < best) { best = sub; }
-            cur[k] = best;
-            k = k + 1;
+        exists int i = 1;
+        while (i <= n) {
+                cur[0] = i;
+                exists int k = 1;
+                while (k <= m) {
+                        exists int cost = 1;
+                        if (a[i - 1] == b[k - 1]) { cost = 0; }
+                        exists int del = prev[k] + 1;
+                        exists int ins = cur[k - 1] + 1;
+                        exists int sub = prev[k - 1] + cost;
+                        exists int best = del;
+                        if (ins < best) { best = ins; }
+                        if (sub < best) { best = sub; }
+                        cur[k] = best;
+                        k = k + 1;
+                }
+                // swap rows
+                exists int t = 0;
+                k = 0;
+                while (k <= m) { t = prev[k]; prev[k] = cur[k]; cur[k] = t; k = k + 1; }
+                i = i + 1;
         }
-        // swap rows
-        exists int t = 0;
-        k = 0;
-        while (k <= m) { t = prev[k]; prev[k] = cur[k]; cur[k] = t; k = k + 1; }
-        i = i + 1;
-    }
-    exists int r = prev[m];
-    free(prev);
-    free(cur);
-    return r;
+        exists int r = prev[m];
+        free(prev);
+        free(cur);
+        return r;
 }
 
 // 0.0 identical, 1.0 completely different
 similarity(string a, string b) : float {
-    exists int n = a.len;
-    if (b.len > n) { n = b.len; }
-    if (n == 0) { return 1.0; }
-    exists int d = levenshtein(a, b);
-    return 1.0 - to_float(d) / to_float(n);
+        exists int n = a.len;
+        if (b.len > n) { n = b.len; }
+        if (n == 0) { return 1.0; }
+        exists int d = levenshtein(a, b);
+        return 1.0 - to_float(d) / to_float(n);
 }
 
 // ---- wrapping --------------------------------------------------------
 
 // greedy word wrap at width columns
 wrap(string s, int width) : string {
-    exists string[] words = s.words();
-    exists string out = "";
-    exists int line = 0;
-    exists int i = 0;
-    while (i < words.len) {
-        exists string w = words[i];
-        if (line == 0) {
-            out = out + w;
-            line = w.len;
-        } else if (line + 1 + w.len <= width) {
-            out = out + " " + w;
-            line = line + 1 + w.len;
-        } else {
-            out = out + "\n" + w;
-            line = w.len;
+        exists string[] words = s.words();
+        exists string out = "";
+        exists int line = 0;
+        exists int i = 0;
+        while (i < words.len) {
+                exists string w = words[i];
+                if (line == 0) {
+                        out = out + w;
+                        line = w.len;
+                } else if (line + 1 + w.len <= width) {
+                        out = out + " " + w;
+                        line = line + 1 + w.len;
+                } else {
+                        out = out + "\n" + w;
+                        line = w.len;
+                }
+                i = i + 1;
         }
-        i = i + 1;
-    }
-    free(words);
-    return out;
+        free(words);
+        return out;
 }

@@ -2,124 +2,124 @@
 //
 // Three derivations, run in order:
 //
-//   1. P -> P, from nothing but the propositional axioms. The textbook
-//      five-line proof, which is the smallest thing that proves the
-//      machinery actually works end to end.
-//   2. symmetry of equality, taken from ZFC's axiom and walked down to
-//      an instance and back up with generalisation.
-//   3. a derivation that looks right and is not, to show the checker is
-//      checking rather than agreeing.
+// 1. P -> P, from nothing but the propositional axioms. The textbook
+// five-line proof, which is the smallest thing that proves the
+// machinery actually works end to end.
+// 2. symmetry of equality, taken from ZFC's axiom and walked down to
+// an instance and back up with generalisation.
+// 3. a derivation that looks right and is not, to show the checker is
+// checking rather than agreeing.
 
 use "../lib/logic.fz";
 use "../lib/zfc.fz";
 use "../lib/hilbert.fz";
 
 main() {
-    exists Form fm = new Form();
+        exists Form fm = new Form();
 
-    // ==================================================================
-    // 1.  |- P -> P
-    // ==================================================================
-    //
-    //   K1  P -> ((P -> P) -> P)
-    //   S1  (P -> ((P -> P) -> P)) -> ((P -> (P -> P)) -> (P -> P))
-    //   m1  (P -> (P -> P)) -> (P -> P)          from S1, K1
-    //   K2  P -> (P -> P)
-    //   m2  P -> P                               from m1, K2
+        // ==================================================================
+        // 1. |- P -> P
+        // ==================================================================
+        //
+        // K1 P -> ((P -> P) -> P)
+        // S1 (P -> ((P -> P) -> P)) -> ((P -> (P -> P)) -> (P -> P))
+        // m1 (P -> (P -> P)) -> (P -> P) from S1, K1
+        // K2 P -> (P -> P)
+        // m2 P -> P from m1, K2
 
-    exists Proof p = new Proof();
-    exists int prop = fm.atom(1, 100, 101);       // some proposition: 100 in 101
-    exists int selfImp = fm.impl(prop, prop);
+        exists Proof p = new Proof();
+        exists int prop = fm.atom(1, 100, 101); // some proposition: 100 in 101
+        exists int selfImp = fm.impl(prop, prop);
 
-    exists int k1 = axK(fm, prop, selfImp);
-    exists int s1 = axS(fm, prop, selfImp, prop);
-    exists int k2 = axK(fm, prop, prop);
+        exists int k1 = axK(fm, prop, selfImp);
+        exists int s1 = axS(fm, prop, selfImp, prop);
+        exists int k2 = axK(fm, prop, prop);
 
-    p.install(k1);
-    p.install(s1);
-    p.install(k2);
+        p.install(k1);
+        p.install(s1);
+        p.install(k2);
 
-    exists int st1 = p.ax(k1);
-    exists int st2 = p.ax(s1);
-    exists int st3 = p.mp(fm, st2, st1);
-    exists int st4 = p.ax(k2);
-    exists int st5 = p.mp(fm, st3, st4);
+        exists int st1 = p.ax(k1);
+        exists int st2 = p.ax(s1);
+        exists int st3 = p.mp(fm, st2, st1);
+        exists int st4 = p.ax(k2);
+        exists int st5 = p.mp(fm, st3, st4);
 
-    exists bool ok1 = p.check(fm);
-    println("1. P -> P");
-    println("   " + p.report());
-    println("   proved: " + fm.str(p.conclusion(st5)));
+        exists bool ok1 = p.check(fm);
+        println("1. P -> P");
+        println("   " + p.report());
+        println("   proved: " + fm.str(p.conclusion(st5)));
 
-    // ==================================================================
-    // 2.  equality is symmetric, as an instance
-    // ==================================================================
-    //
-    // axSymm is A0. A1. (0 = 1 -> 1 = 0). Instantiate 0 := 300, then
-    // 1 := 301, then generalise back up and check it is the axiom again.
+        // ==================================================================
+        // 2. equality is symmetric, as an instance
+        // ==================================================================
+        //
+        // axSymm is A0. A1. (0 = 1 -> 1 = 0). Instantiate 0 := 300, then
+        // 1 := 301, then generalise back up and check it is the axiom again.
 
-    exists Proof q = new Proof();
-    q.installCore(fm);
+        exists Proof q = new Proof();
+        q.installCore(fm);
 
-    exists int symm = axSymm(fm);
-    exists int t1 = q.ax(symm);
+        exists int symm = axSymm(fm);
+        exists int t1 = q.ax(symm);
 
-    // down to a real instance: 300 = 301 -> 301 = 300
-    exists int t2 = q.inst(fm, t1, 0, 300);
-    exists int t3 = q.inst(fm, t2, 1, 301);
+        // down to a real instance: 300 = 301 -> 301 = 300
+        exists int t2 = q.inst(fm, t1, 0, 300);
+        exists int t3 = q.inst(fm, t2, 1, 301);
 
-    // and a round trip that returns exactly the axiom: instantiate each
-    // variable with itself, then generalise it back on. Vacuous, legal,
-    // and it has to land on the same formula.
-    exists int r1 = q.inst(fm, t1, 0, 0);
-    exists int r2 = q.inst(fm, r1, 1, 1);
-    exists int r3 = q.gen(fm, r2, 1);
-    exists int r4 = q.gen(fm, r3, 0);
+        // and a round trip that returns exactly the axiom: instantiate each
+        // variable with itself, then generalise it back on. Vacuous, legal,
+        // and it has to land on the same formula.
+        exists int r1 = q.inst(fm, t1, 0, 0);
+        exists int r2 = q.inst(fm, r1, 1, 1);
+        exists int r3 = q.gen(fm, r2, 1);
+        exists int r4 = q.gen(fm, r3, 0);
 
-    exists bool ok2 = q.check(fm);
-    println("");
-    println("2. symmetry of equality");
-    println("   " + q.report());
-    println("   axiom:    " + fm.str(symm));
-    println("   instance: " + fm.str(q.conclusion(t3)));
-    println("   round trip lands on the axiom: " + to_string(fm.same(q.conclusion(r4), symm)));
+        exists bool ok2 = q.check(fm);
+        println("");
+        println("2. symmetry of equality");
+        println("   " + q.report());
+        println("   axiom:    " + fm.str(symm));
+        println("   instance: " + fm.str(q.conclusion(t3)));
+        println("   round trip lands on the axiom: " + to_string(fm.same(q.conclusion(r4), symm)));
 
-    // ==================================================================
-    // 3.  the same shape, with one step that does not follow
-    // ==================================================================
-    //
-    // Cite k2 as if it were the implication that modus ponens needs.
-    // P -> (P -> P) is an implication, so the shape is right; its
-    // antecedent is not what step 3 hands over.
+        // ==================================================================
+        // 3. the same shape, with one step that does not follow
+        // ==================================================================
+        //
+        // Cite k2 as if it were the implication that modus ponens needs.
+        // P -> (P -> P) is an implication, so the shape is right; its
+        // antecedent is not what step 3 hands over.
 
-    exists Proof r = new Proof();
-    r.install(k1);
-    r.install(s1);
-    r.install(k2);
+        exists Proof r = new Proof();
+        r.install(k1);
+        r.install(s1);
+        r.install(k2);
 
-    exists int u1 = r.ax(k1);
-    exists int u2 = r.ax(s1);
-    exists int u3 = r.mp(fm, u2, u1);
-    exists int u4 = r.mp(fm, u3, u2);      // u2 is S1, not (P -> (P -> P))
+        exists int u1 = r.ax(k1);
+        exists int u2 = r.ax(s1);
+        exists int u3 = r.mp(fm, u2, u1);
+        exists int u4 = r.mp(fm, u3, u2); // u2 is S1, not (P -> (P -> P))
 
-    exists bool ok3 = r.check(fm);
-    println("");
-    println("3. a derivation that does not follow");
-    println("   " + r.report());
+        exists bool ok3 = r.check(fm);
+        println("");
+        println("3. a derivation that does not follow");
+        println("   " + r.report());
 
-    // ==================================================================
-    // summary
-    // ==================================================================
+        // ==================================================================
+        // summary
+        // ==================================================================
 
-    println("");
-    if (ok1 && ok2 && !ok3) {
-        println("checker behaves: two proofs accepted, one rejected");
-    } else {
-        println("CHECKER IS WRONG");
-    }
+        println("");
+        if (ok1 && ok2 && !ok3) {
+                println("checker behaves: two proofs accepted, one rejected");
+        } else {
+                println("CHECKER IS WRONG");
+        }
 
-    free(p);
-    free(q);
-    free(r);
-    free(fm);
+        free(p);
+        free(q);
+        free(r);
+        free(fm);
 }
 main();

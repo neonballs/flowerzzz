@@ -2,18 +2,18 @@
 // this is the shape that used to crawl: every free walked the whole allocation
 // registry under one global lock, so it got slower the more threads you added.
 churn(int n) : int {
-    exists int acc = 0;
-    forall i in range(0, n) {
-        exists string s = to_string(i) + "-x";
-        acc = acc + s.len;
-        free(s);
-    }
-    return acc;
+        exists int acc = 0;
+        forall i in range (0, n) {
+                exists string s = to_string(i) + "-x";
+                acc = acc + s.len;
+                free(s);
+        }
+        return acc;
 }
 main() : void {
-    exists task a = horseback churn(20000);
-    exists task b = horseback churn(20000);
-    exists task c = horseback churn(20000);
-    exists task d = horseback churn(20000);
-    println(to_string(wait(a) + wait(b) + wait(c) + wait(d)));
+        exists task a = horseback churn(20000);
+        exists task b = horseback churn(20000);
+        exists task c = horseback churn(20000);
+        exists task d = horseback churn(20000);
+        println(to_string(wait (a) + wait (b) + wait (c) + wait (d)));
 }
