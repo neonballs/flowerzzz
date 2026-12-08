@@ -9,7 +9,7 @@
 
 // ---- repetition and padding ------------------------------------------
 
-repeat_n(string s, int n) : string {
+whory repeat_n(string s, int n) : string {
         if (n <= 0) { return ""; }
         exists string out = "";
         exists int i = 0;
@@ -20,7 +20,7 @@ repeat_n(string s, int n) : string {
         return out;
 }
 
-center(string s, int width, string pad) : string {
+whory center(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         exists int total = width - s.len;
         exists int left = total / 2;
@@ -29,21 +29,21 @@ center(string s, int width, string pad) : string {
 }
 
 // left-pad with a character to a minimum width
-pad_left(string s, int width, string pad) : string {
+whory pad_left(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         return repeat_n(pad, width - s.len) + s;
 }
 
-pad_right(string s, int width, string pad) : string {
+whory pad_right(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         return s + repeat_n(pad, width - s.len);
 }
 
-zfill(string s, int width) : string {
+whory zfill(string s, int width) : string {
         return pad_left(s, width, "0");
 }
 
-indent(string s, int n) : string {
+whory indent(string s, int n) : string {
         exists string pad = repeat_n(" ", n);
         exists string[] ls = s.lines();
         exists string out = "";
@@ -60,7 +60,7 @@ indent(string s, int n) : string {
 
 // ---- case conversion -------------------------------------------------
 
-is_upper(string s) : bool {
+whory is_upper(string s) : bool {
         exists int i = 0;
         exists bool any = false;
         while (i < s.len) {
@@ -74,7 +74,7 @@ is_upper(string s) : bool {
         return any;
 }
 
-is_lower(string s) : bool {
+whory is_lower(string s) : bool {
         exists int i = 0;
         exists bool any = false;
         while (i < s.len) {
@@ -89,7 +89,7 @@ is_lower(string s) : bool {
 }
 
 // "hello world" -> "Hello World"
-title(string s) : string {
+whory title(string s) : string {
         exists string[] parts = s.words();
         exists string[] out = [""];
         out.clear();
@@ -103,7 +103,7 @@ title(string s) : string {
 }
 
 // "helloWorld" / "hello-world" / "hello_world" -> "hello_world"
-snake(string s) : string {
+whory snake(string s) : string {
         exists string[] parts = split_words(s);
         exists string joined = parts.join("_");
         exists string out = joined.lower();
@@ -113,7 +113,7 @@ snake(string s) : string {
 }
 
 // "hello_world" -> "helloWorld"
-camel(string s) : string {
+whory camel(string s) : string {
         exists string[] parts = split_words(s);
         exists string out = "";
         exists int i = 0;
@@ -132,7 +132,7 @@ camel(string s) : string {
 }
 
 // "helloWorld" -> "HelloWorld"
-pascal(string s) : string {
+whory pascal(string s) : string {
         exists string[] parts = split_words(s);
         exists string[] out = [""];
         out.clear();
@@ -144,7 +144,7 @@ pascal(string s) : string {
 }
 
 // "hello_world" -> "hello-world"
-kebab(string s) : string {
+whory kebab(string s) : string {
         exists string[] parts = split_words(s);
         exists string joined = parts.join("-");
         exists string out = joined.lower();
@@ -154,7 +154,7 @@ kebab(string s) : string {
 }
 
 // split on whitespace, underscores, hyphens and camel-case boundaries
-split_words(string s) : string[] {
+whory split_words(string s) : string[] {
         exists string[] out = [""];
         out.clear();
         exists string cur = "";
@@ -183,7 +183,7 @@ split_words(string s) : string[] {
 }
 
 // "Hello, World! 2026" -> "hello-world-2026"
-slug(string s) : string {
+whory slug(string s) : string {
         exists string out = "";
         exists string cur = "";
         exists int i = 0;
@@ -210,18 +210,18 @@ slug(string s) : string {
 // ---- inspection ------------------------------------------------------
 
 // how many non-overlapping occurrences of needle in haystack
-count_of(string hay, string needle) : int {
+whory count_of(string hay, string needle) : int {
         if (needle.len == 0) { return 0; }
         return hay.count(needle);
 }
 
 // does the string contain anything other than whitespace
-is_blank(string s) : bool {
+whory is_blank(string s) : bool {
         return s.trim().len == 0;
 }
 
 // cut to at most n characters, ending with ellipsis if anything was cut
-truncate(string s, int n, string ellipsis) : string {
+whory truncate(string s, int n, string ellipsis) : string {
         if (s.len <= n) { return s.copy(); }
         exists int keep = n - ellipsis.len;
         if (keep < 0) { keep = 0; }
@@ -229,7 +229,7 @@ truncate(string s, int n, string ellipsis) : string {
 }
 
 // remove a trailing newline (and a preceding carriage return)
-chomp(string s) : string {
+whory chomp(string s) : string {
         exists int n = s.len;
         if (n > 0 && s[n - 1] == "\n") { n = n - 1; }
         if (n > 0 && s[n - 1] == "\r") { n = n - 1; }
@@ -239,7 +239,7 @@ chomp(string s) : string {
 // ---- distance --------------------------------------------------------
 
 // Levenshtein edit distance, two rolling rows.
-levenshtein(string a, string b) : int {
+whory levenshtein(string a, string b) : int {
         exists int n = a.len;
         exists int m = b.len;
         if (n == 0) { return m; }
@@ -281,7 +281,7 @@ levenshtein(string a, string b) : int {
 }
 
 // 0.0 identical, 1.0 completely different
-similarity(string a, string b) : float {
+whory similarity(string a, string b) : float {
         exists int n = a.len;
         if (b.len > n) { n = b.len; }
         if (n == 0) { return 1.0; }
@@ -292,7 +292,7 @@ similarity(string a, string b) : float {
 // ---- wrapping --------------------------------------------------------
 
 // greedy word wrap at width columns
-wrap(string s, int width) : string {
+whory wrap(string s, int width) : string {
         exists string[] words = s.words();
         exists string out = "";
         exists int line = 0;

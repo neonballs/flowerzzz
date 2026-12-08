@@ -1,5 +1,5 @@
 choice C { A; B; }
-f(C x) : int {
+whory f(C x) : int {
         match (x) {
                 A => { return 1; }
         }

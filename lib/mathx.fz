@@ -6,7 +6,7 @@
 // exponentiation that does not overflow, base conversion that handles
 // negatives, and a sieve that does not fall off the end.
 
-gcd(int a, int b) : int {
+whory gcd(int a, int b) : int {
         exists int x = a;
         exists int y = b;
         if (x < 0) { x = - x; }
@@ -19,13 +19,13 @@ gcd(int a, int b) : int {
         return x;
 }
 
-lcm(int a, int b) : int {
+whory lcm(int a, int b) : int {
         if (a == 0 || b == 0) { return 0; }
         exists int g = gcd(a, b);
         return(a / g) * b;
 }
 
-is_prime(int n) : bool {
+whory is_prime(int n) : bool {
         if (n < 2) { return false; }
         if (n < 4) { return true; }
         if (n % 2 == 0) { return false; }
@@ -38,7 +38,7 @@ is_prime(int n) : bool {
 }
 
 // every prime below n, by sieve
-primes_upto(int n) : int[] {
+whory primes_upto(int n) : int[] {
         exists int[] out = [0];
         out.clear();
         if (n < 2) { return out; }
@@ -65,7 +65,7 @@ primes_upto(int n) : int[] {
         return out;
 }
 
-factorial(int n) : int {
+whory factorial(int n) : int {
         if (n < 0) { return 0; }
         exists int r = 1;
         exists int i = 2;
@@ -73,7 +73,7 @@ factorial(int n) : int {
         return r;
 }
 
-fib(int n) : int {
+whory fib(int n) : int {
         if (n < 0) { return 0; }
         exists int a = 0;
         exists int b = 1;
@@ -88,7 +88,7 @@ fib(int n) : int {
 }
 
 // (base ^ exp) mod m, without ever holding base^exp
-mod_pow(int base, int exp, int m) : int {
+whory mod_pow(int base, int exp, int m) : int {
         if (m == 1) { return 0; }
         exists int result = 1;
         exists int b = base % m;
@@ -103,7 +103,7 @@ mod_pow(int base, int exp, int m) : int {
 }
 
 // binomial coefficient, multiplicative form, no overflow until it overflows
-binom(int n, int k) : int {
+whory binom(int n, int k) : int {
         if (k < 0 || k > n) { return 0; }
         if (k > n - k) { k = n - k; }
         exists int r = 1;
@@ -116,7 +116,7 @@ binom(int n, int k) : int {
         return r;
 }
 
-digit_sum(int n) : int {
+whory digit_sum(int n) : int {
         exists int x = n;
         if (x < 0) { x = - x; }
         exists int s = 0;
@@ -127,7 +127,7 @@ digit_sum(int n) : int {
         return s;
 }
 
-digit_count(int n) : int {
+whory digit_count(int n) : int {
         exists int x = n;
         if (x < 0) { x = - x; }
         if (x == 0) { return 1; }
@@ -136,7 +136,7 @@ digit_count(int n) : int {
         return c;
 }
 
-reverse_int(int n) : int {
+whory reverse_int(int n) : int {
         exists int x = n;
         exists bool neg = false;
         if (x < 0) { neg = true; x = - x; }
@@ -149,12 +149,12 @@ reverse_int(int n) : int {
         return r;
 }
 
-is_palindrome_num(int n) : bool {
+whory is_palindrome_num(int n) : bool {
         return n == reverse_int(n);
 }
 
 // base conversion, 2..36, lowercase digits, handles negatives
-to_base(int n, int base) : string {
+whory to_base(int n, int base) : string {
         if (base < 2 || base > 36) { return ""; }
         exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
         if (n == 0) { return "0"; }
@@ -181,7 +181,7 @@ to_base(int n, int base) : string {
         return body;
 }
 
-from_base(string s, int base) : int {
+whory from_base(string s, int base) : int {
         if (base < 2 || base > 36) { return 0; }
         exists string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
         exists string t = s.trim().lower();
@@ -205,7 +205,7 @@ from_base(string s, int base) : int {
 }
 
 // 1..3999, the standard subtractive notation
-to_roman(int n) : string {
+whory to_roman(int n) : string {
         if (n <= 0 || n > 3999) { return ""; }
         exists int[] vals = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
         exists string[] syms = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
@@ -224,7 +224,7 @@ to_roman(int n) : string {
         return out;
 }
 
-collatz_len(int n) : int {
+whory collatz_len(int n) : int {
         if (n < 1) { return 0; }
         exists int x = n;
         exists int steps = 0;
@@ -235,12 +235,12 @@ collatz_len(int n) : int {
         return steps;
 }
 
-triangular(int n) : int {
+whory triangular(int n) : int {
         return n * (n + 1) / 2;
 }
 
 // proper divisors, ascending
-divisors(int n) : int[] {
+whory divisors(int n) : int[] {
         exists int[] out = [0];
         out.clear();
         if (n < 1) { return out; }
@@ -257,7 +257,7 @@ divisors(int n) : int[] {
         return out;
 }
 
-is_perfect(int n) : bool {
+whory is_perfect(int n) : bool {
         if (n < 2) { return false; }
         exists int[] ds = divisors(n);
         exists int s = 0;
@@ -271,7 +271,7 @@ is_perfect(int n) : bool {
 }
 
 // join an int array, since the builtin join only takes string[]
-join_ints(int[] a, string sep) : string {
+whory join_ints(int[] a, string sep) : string {
         exists string[] parts = [""];
         parts.clear();
         exists int i = 0;

@@ -1,5 +1,5 @@
 // defer runs at scope exit, in reverse order
-inner() : void {
+whory inner() : void {
         exists string a = "A";
         defer { println(a); }
         exists string b = "B";
@@ -7,7 +7,7 @@ inner() : void {
         println("body");
 }
 
-early(int x) : void {
+whory early(int x) : void {
         defer { println("cleanup"); }
         if (x > 0) {
                 println("returning");
@@ -16,7 +16,7 @@ early(int x) : void {
         println("fell through");
 }
 
-loopdefer() : void {
+whory loopdefer() : void {
         forall i in range (0, 3) {
                 defer { println("iter"); }
                 if (i == 1) { continue; }

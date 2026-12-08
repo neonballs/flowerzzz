@@ -1,5 +1,51 @@
 # Changelog
 
+## 3.3.0 — visibility is mandatory, and hermetic skeletons are real
+
+Every skeleton and every top-level procedure now says whether it is `whory` or
+`hermetic`, and every member of a skeleton says so too. Leaving the word off is
+a compile error.
+
+```fz
+whory skeleton Dog {
+    hermetic int age;        // sealed: only Dog's own procedures
+    whory string name;       // open
+    whory Dog(string n) { my.name = n; my.age = 0; }
+    hermetic bump() : void { my.age = my.age + 1; }
+    whory to_string() : string { return my.name; }
+}
+whory main() { ... }
+```
+
+The old defaults were opposite each other — fields were hermetic unless marked,
+procedures whory unless marked — so the same silence meant two different things
+depending on where you were standing. Now silence is never legal, and the word
+is always there to read.
+
+`hermetic` on a **skeleton** is a new meaning, not the old field one: a hermetic
+skeleton can only be named by code in its own file. A file that `use`s yours
+cannot see it. This is what the field meaning always implied — the type was
+sealed but the name was not.
+
+Three consequences the compiler now enforces:
+
+- **A constructor cannot be hermetic.** Its only call site is `new`, which is
+  always outside the skeleton, so a hermetic constructor is a type nobody could
+  ever build. The error says to say `whory`.
+- **`to_string` cannot be hermetic.** `print`, `println` and `to_string(x)` all
+  call it from outside.
+- **A whory declaration cannot expose a hermetic skeleton** in its parameters,
+  return type or field type. Another file could call it and still not be
+  allowed to name the type. Caught where the signature is written, not at the
+  stranger's call site.
+
+`fz --audit` now also reports a hermetic procedure that no other member of its
+skeleton calls: only its own body could reach it, so it can never run.
+
+Everything in `lib/`, `examples/`, `tests/` and the playground samples was
+migrated with the old defaults preserved, so behaviour is unchanged. This is a
+breaking syntax change: existing sources need the words added.
+
 ## 3.2.0 — `to_int` is the mirror of `to_string`
 
 `to_string(x)` has always taken an int, a bool, a float or a string. `to_int`

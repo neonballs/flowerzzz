@@ -15,27 +15,27 @@
 use "logic.fz";
 
 // K: a -> (b -> a)
-axK(Form fm, int a, int b) : int {
+whory axK(Form fm, int a, int b) : int {
         return fm.impl(a, fm.impl(b, a));
 }
 
 // S: (a -> (b -> c)) -> ((a -> b) -> (a -> c))
-axS(Form fm, int a, int b, int c) : int {
+whory axS(Form fm, int a, int b, int c) : int {
         return fm.impl(fm.impl(a, fm.impl(b, c)), fm.impl(fm.impl(a, b), fm.impl(a, c)));
 }
 
 // classical double negation: not not a -> a
-axDN(Form fm, int a) : int {
+whory axDN(Form fm, int a) : int {
         return fm.impl(fm.neg(fm.neg(a)), a);
 }
 
 // quantifier elimination: A v. phi -> phi[t/v]
-axAllInst(Form fm, int phi, int v, int t) : int {
+whory axAllInst(Form fm, int phi, int v, int t) : int {
         return fm.impl(fm.all(v, phi), fm.subst(phi, v, t));
 }
 
 // quantifier distribution: A v. (phi -> psi) -> (A v. phi -> A v. psi)
-axAllImp(Form fm, int phi, int psi, int v) : int {
+whory axAllImp(Form fm, int phi, int psi, int v) : int {
         return fm.impl(fm.all(v, fm.impl(phi, psi)),
                 fm.impl(fm.all(v, phi), fm.all(v, psi)));
 }

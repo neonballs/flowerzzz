@@ -13,23 +13,23 @@
 // The response body and headers are handed to curl through temporary files so
 // that binary bodies and large payloads do not have to pass through a pipe.
 
-skeleton Resp {
+whory skeleton Resp {
         whory int status;
         whory string headers;
         whory string body;
         whory string error;
 
-        Resp() {
+        whory Resp() {
                 my.status = 0;
                 my.headers = "";
                 my.body = "";
                 my.error = "";
         }
 
-        ok() : bool { return my.status >= 200 && my.status < 300; }
+        whory ok() : bool { return my.status >= 200 && my.status < 300; }
 
         // first value of a header, case-insensitive, or ""
-        header(string name) : string {
+        whory header(string name) : string {
                 exists string[] lines = my.headers.lines();
                 exists string want = name.lower();
                 exists string found = "";
@@ -53,7 +53,7 @@ skeleton Resp {
 }
 
 // quote a string for sh, wrapping in single quotes
-sh_quote(string s) : string {
+whory sh_quote(string s) : string {
         exists string esc = s.replace("'", "'\\''");
         exists string r = "'" + esc + "'";
         free(esc);
@@ -61,7 +61,7 @@ sh_quote(string s) : string {
 }
 
 // percent-encode a query component
-url_encode(string s) : string {
+whory url_encode(string s) : string {
         exists string hex = "0123456789ABCDEF";
         exists string out = "";
         exists int i = 0;
@@ -87,7 +87,7 @@ url_encode(string s) : string {
 }
 
 // the printable-ASCII table again, index i == code 32 + i
-code_of_char(string c) : int {
+whory code_of_char(string c) : int {
         exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
         exists int at = tbl.index_of(c);
         if (at < 0) { return 63; }
@@ -95,7 +95,7 @@ code_of_char(string c) : int {
 }
 
 // "a=1&b=2" from parallel arrays
-query(map[string, string] params) : string {
+whory query(map[string, string] params) : string {
         exists string[] keys = params.keys();
         exists string[] parts = [""];
         parts.clear();
@@ -117,7 +117,7 @@ query(map[string, string] params) : string {
 }
 
 // stable short key for temp-file names, so two requests do not collide
-hkey(string s) : int {
+whory hkey(string s) : int {
         exists int h = 5381;
         exists int i = 0;
         while (i < s.len) {
@@ -130,7 +130,7 @@ hkey(string s) : int {
 }
 
 // the one place that talks to curl
-perform(string method, string url, string[] header_lines, string body, int timeout) : Resp {
+whory perform(string method, string url, string[] header_lines, string body, int timeout) : Resp {
         exists Resp r = new Resp();
 
         exists int key = hkey(method + url);
@@ -172,7 +172,7 @@ perform(string method, string url, string[] header_lines, string body, int timeo
         return r;
 }
 
-get(string url) : Resp {
+whory get(string url) : Resp {
         exists string[] none = [""];
         none.clear();
         exists Resp r = perform("GET", url, none, "", 30);
@@ -180,18 +180,18 @@ get(string url) : Resp {
         return r;
 }
 
-get_with(string url, string[] headers) : Resp {
+whory get_with(string url, string[] headers) : Resp {
         return perform("GET", url, headers, "", 30);
 }
 
-post_json(string url, string json) : Resp {
+whory post_json(string url, string json) : Resp {
         exists string[] h = ["Content-Type: application/json", "Accept: application/json"];
         exists Resp r = perform("POST", url, h, json, 30);
         free(h);
         return r;
 }
 
-post_form(string url, map[string, string] params) : Resp {
+whory post_form(string url, map[string, string] params) : Resp {
         exists string body = query(params);
         exists string[] h = ["Content-Type: application/x-www-form-urlencoded"];
         exists Resp r = perform("POST", url, h, body, 30);

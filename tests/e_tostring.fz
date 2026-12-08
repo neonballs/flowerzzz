@@ -1,6 +1,6 @@
-skeleton Rock {
-        int weight;
-        Rock(int w) { my.weight = w; }
+whory skeleton Rock {
+        hermetic int weight;
+        whory Rock(int w) { my.weight = w; }
 }
 exists Rock r = new Rock(3);
 println(r);

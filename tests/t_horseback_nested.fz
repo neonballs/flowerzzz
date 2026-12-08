@@ -1,10 +1,10 @@
 // a job that waits for another job must not deadlock, even on one thread
-leaf(int x) : int { return x + 1; }
-mid(int x) : int {
+whory leaf(int x) : int { return x + 1; }
+whory mid(int x) : int {
         exists task t = horseback leaf(x);
         return wait (t) * 2;
 }
-top(int x) : int {
+whory top(int x) : int {
         exists task t = horseback mid(x);
         return wait (t) + 100;
 }

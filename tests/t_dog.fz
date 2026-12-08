@@ -1,17 +1,17 @@
-skeleton Cat {
+whory skeleton Cat {
         hermetic int lives;
         whory string name;
 
-        Cat(string n) {
+        whory Cat(string n) {
                 my.name = n;
                 my.lives = 9;
         }
 
-        lose() : void {
+        whory lose() : void {
                 my.lives = my.lives - 1;
         }
 
-        report() : string {
+        whory report() : string {
                 return my.name + " has " + my.lives;
         }
 }

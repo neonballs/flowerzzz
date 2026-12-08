@@ -9,18 +9,18 @@ trait Sized {
         label() : string;
 }
 
-skeleton Crate {
+whory skeleton Crate {
         whory int units;
-        Crate(int n) { my.units = n; }
-        size() : int { return my.units; }
-        label() : string { return "crate"; }
+        whory Crate(int n) { my.units = n; }
+        whory size() : int { return my.units; }
+        whory label() : string { return "crate"; }
 }
 
-skeleton Pallet {
+whory skeleton Pallet {
         whory int boxes;
-        Pallet(int n) { my.boxes = n; }
-        size() : int { return my.boxes * 12; }
-        label() : string { return "pallet"; }
+        whory Pallet(int n) { my.boxes = n; }
+        whory size() : int { return my.boxes * 12; }
+        whory label() : string { return "pallet"; }
 }
 
 choice Event {
@@ -30,13 +30,13 @@ choice Event {
 }
 
 // a trait parameter: one copy per concrete skeleton, direct calls in the C
-describe(Sized s) : string {
+whory describe(Sized s) : string {
         require s.size() >= 0;
         return s.label() + "(" + to_string(s.size()) + ")";
 }
 
 // contracts: checked on entry, and on every exit
-net(int start, Event e) : int {
+whory net(int start, Event e) : int {
         require start >= 0;
         ensure result >= 0;
         match (e) {
@@ -47,7 +47,7 @@ net(int start, Event e) : int {
         return start;
 }
 
-run() : void {
+whory run() : void {
         defer { println("done"); }
 
         exists Crate c = new Crate(5);

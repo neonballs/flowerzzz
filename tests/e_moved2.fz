@@ -1,5 +1,5 @@
-skeleton Item { whory int q; Item(int k) { my.q = k; } }
-main() : void {
+whory skeleton Item { whory int q; whory Item(int k) { my.q = k; } }
+whory main() : void {
         exists Item a = new Item(1);
         exists Item[] inv = [a];
         free(a);

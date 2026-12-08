@@ -1,12 +1,12 @@
 // a task handle lets main collect the result later
-square(int n) : int {
+whory square(int n) : int {
         forall i in range (0, 50000) { }
         return n * n;
 }
 
-greet(string s) : string { return "hi " + s; }
+whory greet(string s) : string { return "hi " + s; }
 
-noisy() : void { println("noisy done"); }
+whory noisy() : void { println("noisy done"); }
 
 exists task a = horseback square(7);
 exists task b = horseback square(9);

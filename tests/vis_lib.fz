@@ -1,0 +1,11 @@
+hermetic skeleton Secret {
+        whory int n;
+        whory Secret(int v) { my.n = v; }
+        whory to_string() : string { return "secret"; }
+}
+whory skeleton Open {
+        whory int n;
+        whory Open(int v) { my.n = v; }
+        whory to_string() : string { return "open"; }
+}
+hermetic hidden_thing() : int { return 7; }

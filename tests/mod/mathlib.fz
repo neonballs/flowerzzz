@@ -1,10 +1,10 @@
 use "util.fz";
 
-square(int n) : int {
+whory square(int n) : int {
         require n >= 0;
         return n * n;
 }
 
-hypot_sq(int a, int b) : int {
+whory hypot_sq(int a, int b) : int {
         return square(a) + square(b);
 }

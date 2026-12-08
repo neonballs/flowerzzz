@@ -1,0 +1,8 @@
+whory skeleton Dog {
+        int age;
+        whory Dog() { my.age = 0; }
+}
+whory main() {
+        exists Dog d = new Dog();
+        free(d);
+}

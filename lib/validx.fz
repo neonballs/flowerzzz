@@ -8,7 +8,7 @@
 // Every function here takes and returns only borrowed values, so nothing
 // leaks: temporaries are freed before each exit.
 
-is_digits_only(string s) : bool {
+whory is_digits_only(string s) : bool {
         if (s.len == 0) { return false; }
         exists int i = 0;
         while (i < s.len) {
@@ -21,7 +21,7 @@ is_digits_only(string s) : bool {
         return true;
 }
 
-is_hex_only(string s) : bool {
+whory is_hex_only(string s) : bool {
         if (s.len == 0) { return false; }
         exists int i = 0;
         while (i < s.len) {
@@ -37,7 +37,7 @@ is_hex_only(string s) : bool {
 }
 
 // one @, something before, a dotted domain with a 2+ letter tail
-is_email(string s) : bool {
+whory is_email(string s) : bool {
         exists string t = s.trim();
         exists bool ok = true;
         if (t.len < 5) { ok = false; }
@@ -70,7 +70,7 @@ is_email(string s) : bool {
 }
 
 // dotted quad, each 0..255, no leading zeros
-is_ipv4(string s) : bool {
+whory is_ipv4(string s) : bool {
         exists string t = s.trim();
         exists string[] parts = t.split(".");
         exists bool ok = true;
@@ -92,7 +92,7 @@ is_ipv4(string s) : bool {
 }
 
 // #rgb or #rrggbb
-is_hex_color(string s) : bool {
+whory is_hex_color(string s) : bool {
         exists string t = s.trim();
         exists bool ok = false;
         if ((t.len == 4 || t.len == 7) && t.starts_with("#")) {
@@ -105,7 +105,7 @@ is_hex_color(string s) : bool {
 }
 
 // YYYY-MM-DD, calendar-plausible
-is_date_ymd(string s) : bool {
+whory is_date_ymd(string s) : bool {
         exists string t = s.trim();
         exists bool ok = true;
         if (t.len != 10) { ok = false; }
@@ -132,7 +132,7 @@ is_date_ymd(string s) : bool {
 }
 
 // 8-4-4-4-12 hex
-is_uuid(string s) : bool {
+whory is_uuid(string s) : bool {
         exists string trimmed = s.trim();
         exists string t = trimmed.lower();
         free(trimmed);
@@ -165,7 +165,7 @@ is_uuid(string s) : bool {
 }
 
 // Luhn checksum, as used on card numbers
-luhn(string s) : bool {
+whory luhn(string s) : bool {
         exists string digits = "";
         exists int i = 0;
         while (i < s.len) {
@@ -199,7 +199,7 @@ luhn(string s) : bool {
 }
 
 // 7..15 digits once punctuation is stripped
-is_phone(string s) : bool {
+whory is_phone(string s) : bool {
         exists string digits = "";
         exists int i = 0;
         while (i < s.len) {
@@ -215,7 +215,7 @@ is_phone(string s) : bool {
 }
 
 // scheme, then a host that is non-empty and has no spaces
-is_url(string s) : bool {
+whory is_url(string s) : bool {
         exists string t = s.trim();
         exists bool ok = false;
         if (t.starts_with("https://")) { ok = true; }

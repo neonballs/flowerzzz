@@ -6,7 +6,7 @@
 
 use "../lib/gfx.fz";
 
-run() : void {
+whory run() : void {
         exists Canvas c = new Canvas(200, 120, "t_gfx");
         println(c.ok());
         println(c.width());

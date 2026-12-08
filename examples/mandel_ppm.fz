@@ -4,9 +4,9 @@
 // Lesson from m2: one tile near the real axis cost as much as fifty elsewhere,
 // so the whole render waited on that tile. Fine-grained tiles fix it.
 
-cap() : int { return 600; }
+whory cap() : int { return 600; }
 
-escapes(float cr, float ci, int c) : int {
+whory escapes(float cr, float ci, int c) : int {
         exists float zr = 0.0;
         exists float zi = 0.0;
         exists int n = 0;
@@ -23,7 +23,7 @@ escapes(float cr, float ci, int c) : int {
 
 // rows [y0,y1) as PPM body text; pixel strings are batched 32 at a time so the
 // allocator is not hit 480k times
-strip(int W, int y0, int y1, float x0, float dx, float yy0, float dy, int c) : string {
+whory strip(int W, int y0, int y1, float x0, float dx, float yy0, float dy, int c) : string {
         exists string[] rows = [""];
         rows.pop();
         exists int y = y0;
@@ -59,7 +59,7 @@ strip(int W, int y0, int y1, float x0, float dx, float yy0, float dy, int c) : s
 }
 
 // one quarter: 25 tiles launched together, collected together
-quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : string {
+whory quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : string {
         exists string[] parts = [""];
         parts.pop();
         forall k in range (0, tiles) {
@@ -74,7 +74,7 @@ quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy,
         return out;
 }
 
-main() : void {
+whory main() : void {
         exists int W = 800;
         exists int H = 600;
         exists int tiles = 25;

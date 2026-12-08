@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.2.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.3.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -647,32 +647,59 @@ are statements, not expressions, so
 is not legal.
 .SS Skeletons
 .B skeleton
-is the object construct. Fields are
+is the object construct. Every skeleton says whether it is
+.B whory
+or
+.BR hermetic .
+A whory skeleton can be named by any file that uses the file it is declared in;
+a hermetic skeleton can be named only by code in that same file.
+.PP
+Every member says which it is as well. A field is
 .B hermetic
-(private) unless marked
-.BR whory .
+(private: reachable only from the skeleton's own procedures) or
+.B whory
+(readable and writable from outside). A procedure is
+.B whory
+(callable from outside) or
+.B hermetic
+(callable only from other procedures of the same skeleton).
+There is no default. Leaving the word off is an error, so no reader has to
+remember which way the silence fell.
 .PP
 .RS 4
 .EX
-skeleton Dog {
+whory skeleton Dog {
     hermetic int age;
     whory string name;
 
-    Dog(string n) {
+    whory Dog(string n) {
         my.name = n;
         my.age = 0;
     }
 
-    birthday() : void {
+    whory birthday() : void {
         my.age = my.age + 1;
     }
 
-    describe() : string {
+    whory describe() : string {
         return my.name + " is " + my.age;
     }
 }
 .EE
 .RE
+.PP
+A constructor must be
+.BR whory .
+A hermetic constructor would be a type nobody could ever build: the only place
+its name may be written is the call to
+.BR new ,
+and that is always outside the skeleton. The compiler refuses the pair rather
+than accept it and hand back a dead type.
+.PP
+A hermetic procedure that no other procedure of its skeleton calls can never
+run. That is not an error, since it may be work in progress, but
+.B fz --audit
+points it out.
 .PP
 A constructor is a procedure whose name is the skeleton's name and which has no
 return type. It must not declare one; that is the whole distinction. There is
@@ -689,10 +716,10 @@ returns, so a constructor does not have to touch it:
 .PP
 .RS 4
 .EX
-skeleton Bag {
+whory skeleton Bag {
     whory map[string, int] counts;
     whory int[] xs;
-    Bag() { }
+    whory Bag() { }
 }
 exists Bag b = new Bag();
 b.counts.set("n", 1);      // the map is already there
@@ -715,11 +742,11 @@ works in Java. The format belongs to the class, not to the caller:
 .PP
 .RS 4
 .EX
-skeleton Dog {
-    string name;
-    int age;
-    Dog(string n, int a) { my.name = n; my.age = a; }
-    to_string() : string {
+whory skeleton Dog {
+    hermetic string name;
+    hermetic int age;
+    whory Dog(string n, int a) { my.name = n; my.age = a; }
+    whory to_string() : string {
         return my.name + " the dog, age " + to_string(my.age);
     }
 }
@@ -733,10 +760,17 @@ free(d);
 .RE
 .PP
 .B to_string
-is the one member exempt from
-.BR hermetic :
-an object that cannot be printed from outside is useless, and the class author
-decides what the body exposes. A skeleton with no
+must be
+.BR whory .
+It is the skeleton's printable face, and every caller of
+.BR print ,
+.B println
+or
+.BR to_string (x)
+is outside the skeleton, so a hermetic one could never be reached. The compiler
+rejects
+.B hermetic to_string
+and says why. A skeleton with no
 .B to_string
 cannot be printed; the compiler says so and names the skeleton. The string it
 returns is owned by the caller, and
@@ -749,10 +783,17 @@ hold. A value handed to an array, a map or a field is copied when a copy is
 cheap (strings, arrays) and moved otherwise (skeletons); freeing a variable
 after it was moved is a compile error rather than a double free.
 .SS Procedures
+Every procedure is
+.B whory
+or
+.BR hermetic ,
+and a top-level one carries the word too. A whory procedure may be called from
+any file that uses the one it is declared in; a hermetic procedure only from
+code in its own file. Leaving the word off is an error.
 .PP
 .RS 4
 .EX
-add(int a, int b) : int {
+whory add(int a, int b) : int {
     return a + b;
 }
 .EE

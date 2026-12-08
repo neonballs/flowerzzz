@@ -1,2 +1,2 @@
-f(int a) : void { println(a); }
+whory f(int a) : void { println(a); }
 horseback f(1, 2);

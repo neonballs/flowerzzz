@@ -7,7 +7,7 @@
 
 // ---- construction ----------------------------------------------------
 
-range_arr(int a, int b) : int[] {
+whory range_arr(int a, int b) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = a;
@@ -15,7 +15,7 @@ range_arr(int a, int b) : int[] {
         return out;
 }
 
-repeat_val(int v, int n) : int[] {
+whory repeat_val(int v, int n) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = 0;
@@ -25,7 +25,7 @@ repeat_val(int v, int n) : int[] {
 
 // ---- slicing ---------------------------------------------------------
 
-take(int[] a, int n) : int[] {
+whory take(int[] a, int n) : int[] {
         exists int[] out = [0];
         out.clear();
         if (n < 0) { n = 0; }
@@ -34,7 +34,7 @@ take(int[] a, int n) : int[] {
         return out;
 }
 
-drop(int[] a, int n) : int[] {
+whory drop(int[] a, int n) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = n;
@@ -44,7 +44,7 @@ drop(int[] a, int n) : int[] {
 }
 
 // rotate left by k, negative rotates right
-rotate(int[] a, int k) : int[] {
+whory rotate(int[] a, int k) : int[] {
         exists int n = a.len;
         exists int[] out = [0];
         out.clear();
@@ -60,7 +60,7 @@ rotate(int[] a, int k) : int[] {
 }
 
 // split into consecutive runs of at most n
-chunk(int[] a, int n) : int[][] {
+whory chunk(int[] a, int n) : int[][] {
         exists int[][] out = [[0]];
         out.clear();
         if (n <= 0) { return out; }
@@ -81,7 +81,7 @@ chunk(int[] a, int n) : int[][] {
 
 // ---- set algebra (both sorted, result sorted and unique) --------------
 
-intersect(int[] a, int[] b) : int[] {
+whory intersect(int[] a, int[] b) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = 0;
@@ -94,7 +94,7 @@ intersect(int[] a, int[] b) : int[] {
         return out.unique();
 }
 
-union_arr(int[] a, int[] b) : int[] {
+whory union_arr(int[] a, int[] b) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = 0;
@@ -110,7 +110,7 @@ union_arr(int[] a, int[] b) : int[] {
 }
 
 // elements of a not in b
-diff(int[] a, int[] b) : int[] {
+whory diff(int[] a, int[] b) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = 0;
@@ -126,7 +126,7 @@ diff(int[] a, int[] b) : int[] {
 
 // ---- inspection ------------------------------------------------------
 
-max_index(int[] a) : int {
+whory max_index(int[] a) : int {
         if (a.len == 0) { return- 1; }
         exists int best = 0;
         exists int i = 1;
@@ -137,7 +137,7 @@ max_index(int[] a) : int {
         return best;
 }
 
-min_index(int[] a) : int {
+whory min_index(int[] a) : int {
         if (a.len == 0) { return- 1; }
         exists int best = 0;
         exists int i = 1;
@@ -149,7 +149,7 @@ min_index(int[] a) : int {
 }
 
 // longest run of equal adjacent values
-longest_run(int[] a) : int {
+whory longest_run(int[] a) : int {
         if (a.len == 0) { return 0; }
         exists int best = 1;
         exists int cur = 1;
@@ -163,7 +163,7 @@ longest_run(int[] a) : int {
 }
 
 // nth smallest, 0-indexed, without sorting the input
-kth_smallest(int[] a, int k) : int {
+whory kth_smallest(int[] a, int k) : int {
         if (a.len == 0 || k < 0 || k >= a.len) { return 0; }
         exists int[] c = a.copy();
         c.sort();
@@ -174,7 +174,7 @@ kth_smallest(int[] a, int k) : int {
 
 // ---- statistics ------------------------------------------------------
 
-mean(int[] a) : float {
+whory mean(int[] a) : float {
         if (a.len == 0) { return 0.0; }
         exists int s = 0;
         exists int i = 0;
@@ -183,7 +183,7 @@ mean(int[] a) : float {
 }
 
 // nearest-rank percentile, p in 0..100
-percentile(int[] a, float p) : float {
+whory percentile(int[] a, float p) : float {
         if (a.len == 0) { return 0.0; }
         exists int[] c = a.copy();
         c.sort();
@@ -197,7 +197,7 @@ percentile(int[] a, float p) : float {
 }
 
 // Newton's method: the compiler does not link libm, so sqrt is not available
-fz_sqrt(float x) : float {
+whory fz_sqrt(float x) : float {
         if (x <= 0.0) { return 0.0; }
         exists float g = x;
         if (g < 1.0) { g = 1.0; }
@@ -210,7 +210,7 @@ fz_sqrt(float x) : float {
 }
 
 // sample standard deviation
-stddev(int[] a) : float {
+whory stddev(int[] a) : float {
         if (a.len < 2) { return 0.0; }
         exists float m = mean(a);
         exists float acc = 0.0;
@@ -224,7 +224,7 @@ stddev(int[] a) : float {
 }
 
 // mean of each window of k, as floats
-moving_avg(int[] a, int k) : float[] {
+whory moving_avg(int[] a, int k) : float[] {
         exists float[] out = [0.0];
         out.clear();
         if (k <= 0 || k > a.len) { return out; }
@@ -240,7 +240,7 @@ moving_avg(int[] a, int k) : float[] {
 }
 
 // elementwise sum, stopping at the shorter length
-zip_sum(int[] a, int[] b) : int[] {
+whory zip_sum(int[] a, int[] b) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int n = a.len;
@@ -250,7 +250,7 @@ zip_sum(int[] a, int[] b) : int[] {
         return out;
 }
 
-flatten(int[][] grid) : int[] {
+whory flatten(int[][] grid) : int[] {
         exists int[] out = [0];
         out.clear();
         exists int i = 0;

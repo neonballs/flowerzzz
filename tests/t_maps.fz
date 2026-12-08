@@ -1,8 +1,8 @@
-skeleton Point {
+whory skeleton Point {
         whory int x;
         whory int y;
 
-        Point(int a, int b) {
+        whory Point(int a, int b) {
                 my.x = a;
                 my.y = b;
         }

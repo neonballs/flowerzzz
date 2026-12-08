@@ -1,6 +1,6 @@
 // a handle nobody waits on must still be freed, result and all
-shout(string s) : string { return s + "!"; }
-noisy() : void { println("noisy"); }
+whory shout(string s) : string { return s + "!"; }
+whory noisy() : void { println("noisy"); }
 exists task t = horseback shout("hey");
 exists task v = horseback noisy();
 println("not waiting");

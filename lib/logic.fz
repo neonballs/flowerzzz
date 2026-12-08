@@ -20,14 +20,14 @@
 // Fresh variables come from 100000 upward, so they cannot collide with
 // anything a caller wrote.
 
-skeleton Form {
+whory skeleton Form {
         whory int[] k;
         whory int[] a;
         whory int[] b;
         whory int n;
         whory int fresh;
 
-        Form() {
+        whory Form() {
                 my.k = [0];
                 my.a = [0];
                 my.b = [0];
@@ -37,7 +37,7 @@ skeleton Form {
 
         // ---- construction -------------------------------------------------
 
-        atom(int kind, int x, int y) : int {
+        whory atom(int kind, int x, int y) : int {
                 my.k.push(kind);
                 my.a.push(x);
                 my.b.push(y);
@@ -45,28 +45,28 @@ skeleton Form {
                 return my.n;
         }
 
-        neg(int f) : int { return my.atom(3, f, 0); }
-        conj(int f, int g) : int { return my.atom(4, f, g); }
-        disj(int f, int g) : int { return my.atom(5, f, g); }
-        impl(int f, int g) : int { return my.atom(6, f, g); }
-        all(int v, int f) : int { return my.atom(7, v, f); }
-        ex(int v, int f) : int { return my.atom(8, v, f); }
-        iff(int f, int g) : int { return my.conj(my.impl(f, g), my.impl(g, f)); }
+        whory neg(int f) : int { return my.atom(3, f, 0); }
+        whory conj(int f, int g) : int { return my.atom(4, f, g); }
+        whory disj(int f, int g) : int { return my.atom(5, f, g); }
+        whory impl(int f, int g) : int { return my.atom(6, f, g); }
+        whory all(int v, int f) : int { return my.atom(7, v, f); }
+        whory ex(int v, int f) : int { return my.atom(8, v, f); }
+        whory iff(int f, int g) : int { return my.conj(my.impl(f, g), my.impl(g, f)); }
 
         // ---- accessors ----------------------------------------------------
 
-        kind(int f) : int { return my.k[f]; }
-        argA(int f) : int { return my.a[f]; }
-        argB(int f) : int { return my.b[f]; }
+        whory kind(int f) : int { return my.k[f]; }
+        whory argA(int f) : int { return my.a[f]; }
+        whory argB(int f) : int { return my.b[f]; }
 
-        freshVar() : int {
+        whory freshVar() : int {
                 my.fresh = my.fresh + 1;
                 return my.fresh;
         }
 
         // ---- structural equality ------------------------------------------
 
-        same(int f, int g) : bool {
+        whory same(int f, int g) : bool {
                 if (f == g) { return true; }
                 if (my.kind(f) != my.kind(g)) { return false; }
                 exists int kk = my.kind(f);
@@ -89,7 +89,7 @@ skeleton Form {
         // binds w. When that happens the bound variable is renamed away first.
         // Skipping that step is how every broken proof assistant breaks.
 
-        subst(int f, int v, int w) : int {
+        whory subst(int f, int v, int w) : int {
                 exists int kk = my.kind(f);
                 if (kk == 1 || kk == 2) {
                         exists int x = my.argA(f);
@@ -120,7 +120,7 @@ skeleton Form {
 
         // ---- does v occur free in f? --------------------------------------
 
-        freeIn(int f, int v) : bool {
+        whory freeIn(int f, int v) : bool {
                 exists int kk = my.kind(f);
                 if (kk == 1 || kk == 2) { return my.argA(f) == v || my.argB(f) == v; }
                 if (kk == 3) { return my.freeIn(my.argA(f), v); }
@@ -133,7 +133,7 @@ skeleton Form {
 
         // ---- rendering ----------------------------------------------------
 
-        str(int f) : string {
+        whory str(int f) : string {
                 exists int kk = my.kind(f);
                 if (kk == 1) { return to_string(my.argA(f)) + " in " + to_string(my.argB(f)); }
                 if (kk == 2) { return to_string(my.argA(f)) + " = " + to_string(my.argB(f)); }

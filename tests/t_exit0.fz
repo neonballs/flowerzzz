@@ -1,5 +1,5 @@
 // exit(0) is an ordinary early return; nothing after it runs.
-main() {
+whory main() {
         println("before");
         if (true) { exit(0); }
         println("never");

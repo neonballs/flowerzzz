@@ -11,16 +11,16 @@
 // The table index i corresponds to character code 32 + i.
 
 // 95 printable characters, codes 32..126
-TABLE() : string {
+whory TABLE() : string {
         return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 }
 
-ALPHABET() : string {
+whory ALPHABET() : string {
         return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 }
 
 // character -> code, or -1
-code_of(string c) : int {
+whory code_of(string c) : int {
         exists string tbl = TABLE();
         exists int at = tbl.index_of(c);
         if (at < 0) { return- 1; }
@@ -28,14 +28,14 @@ code_of(string c) : int {
 }
 
 // code -> character, or "" outside the printable range
-char_of(int code) : string {
+whory char_of(int code) : string {
         if (code < 32 || code > 126) { return ""; }
         exists string tbl = TABLE();
         exists string r = tbl.substr(code - 32, code - 31);
         return r;
 }
 
-encode(string s) : string {
+whory encode(string s) : string {
         exists string alpha = ALPHABET();
         exists string out = "";
         exists int i = 0;
@@ -91,7 +91,7 @@ encode(string s) : string {
         return out;
 }
 
-decode(string s) : string {
+whory decode(string s) : string {
         exists string alpha = ALPHABET();
         exists string out = "";
         exists int i = 0;
@@ -125,7 +125,7 @@ decode(string s) : string {
 }
 
 // "user:pass" -> the header value for basic auth
-basic_auth(string user, string pass) : string {
+whory basic_auth(string user, string pass) : string {
         exists string raw = user + ":" + pass;
         exists string enc = encode(raw);
         exists string r = "Basic " + enc;

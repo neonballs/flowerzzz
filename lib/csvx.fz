@@ -6,7 +6,7 @@
 // to, which is what every other CSV writer does.
 
 // split one line into fields, honouring double quotes
-split_row(string line) : string[] {
+whory split_row(string line) : string[] {
         exists string[] out = [""];
         out.clear();
         exists string cur = "";
@@ -50,7 +50,7 @@ split_row(string line) : string[] {
 }
 
 // whole document, one string[][] per record
-parse(string text) : string[][] {
+whory parse(string text) : string[][] {
         exists string[][] out = [[""]];
         out.clear();
         exists string[] lines = text.lines();
@@ -68,7 +68,7 @@ parse(string text) : string[][] {
 }
 
 // quote only when needed
-field(string s) : string {
+whory field(string s) : string {
         exists bool need = false;
         if (s.contains(",") || s.contains("\"") || s.contains("\n")) { need = true; }
         if (!need) { return s.copy(); }
@@ -78,7 +78,7 @@ field(string s) : string {
         return r;
 }
 
-to_csv(string[][] rows) : string {
+whory to_csv(string[][] rows) : string {
         exists string[] lines = [""];
         lines.clear();
         exists int i = 0;

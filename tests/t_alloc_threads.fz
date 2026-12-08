@@ -1,7 +1,7 @@
 // thousands of small strings created and freed inside four horseback jobs.
 // this is the shape that used to crawl: every free walked the whole allocation
 // registry under one global lock, so it got slower the more threads you added.
-churn(int n) : int {
+whory churn(int n) : int {
         exists int acc = 0;
         forall i in range (0, n) {
                 exists string s = to_string(i) + "-x";
@@ -10,7 +10,7 @@ churn(int n) : int {
         }
         return acc;
 }
-main() : void {
+whory main() : void {
         exists task a = horseback churn(20000);
         exists task b = horseback churn(20000);
         exists task c = horseback churn(20000);

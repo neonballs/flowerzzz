@@ -1,17 +1,17 @@
-skeleton Item {
+whory skeleton Item {
         whory string name;
         whory int qty;
 
-        Item(string n, int q) {
+        whory Item(string n, int q) {
                 my.name = n;
                 my.qty = q;
         }
 
-        line() : string {
+        whory line() : string {
                 return my.name + " x" + my.qty;
         }
 
-        total(int each) : int {
+        whory total(int each) : int {
                 return my.qty * each;
         }
 }

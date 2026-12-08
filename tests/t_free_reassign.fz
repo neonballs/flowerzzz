@@ -1,7 +1,7 @@
 // free() must null the variable. Assigning to an owned variable releases
 // whatever it held, so without nulling, free(x) followed by x = "" freed the
 // same block twice and glibc aborted with "free(): invalid pointer".
-main() : void {
+whory main() : void {
         exists string[] out = [""];
         out.pop();
         exists int i = 0;

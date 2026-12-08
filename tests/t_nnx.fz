@@ -3,7 +3,7 @@
 // the exact printed form of a float.
 use "../lib/nnx.fz";
 
-run() : void {
+whory run() : void {
         // the activation and its derivative, both exact at these points
         println("sigmoid(0) = " + to_string(sigmoid(0.0)));
         println("dsigmoid(0.5) = " + to_string(dsigmoid(0.5)));

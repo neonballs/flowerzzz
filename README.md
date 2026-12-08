@@ -147,7 +147,7 @@ See `editor/README.md` for the full key map.
 | concept | flowerzzz |
 |---|---|
 | class | `skeleton` |
-| private | `hermetic` *(default on fields)* |
+| private | `hermetic` |
 | public | `whory` |
 | `this` | `my` |
 | declare a variable | `exists` |
@@ -162,27 +162,33 @@ See `editor/README.md` for the full key map.
 | tagged union | `choice Name { Variant(...); }` |
 | inspect a union | `match (x) { Variant(a) => ... }` |
 
-A field with neither word is **hermetic** — Java's default, sealed unless you
-open it. Procedures default to **whory**, because otherwise nothing could call
-them. Say `hermetic` on a procedure to keep it inside its skeleton.
+Every declaration says which it is. A field is `hermetic` (sealed, reachable
+only from the skeleton's own procedures) or `whory` (open). A procedure is
+`whory` (callable from outside) or `hermetic` (callable only from other
+procedures of the same skeleton). A skeleton is `whory` (nameable by any file
+that uses this one) or `hermetic` (nameable only inside its own file).
+
+**There is no default.** Leaving the word off is a compile error. A silent
+default is a thing every reader has to remember; an explicit word is a thing
+every reader can see.
 
 ## A whole program
 
 ```java
-skeleton Dog {
+whory skeleton Dog {
     hermetic int age;          // sealed
     whory string name;         // open
 
-    Dog(string n) {            // constructors take no return type
+    whory Dog(string n) {      // constructors take no return type
         my.name = n;
         my.age = 0;
     }
 
-    birthday() : void {
+    whory birthday() : void {
         my.age = my.age + 1;
     }
 
-    describe() : string {
+    whory describe() : string {
         return my.name + " is " + my.age;
     }
 }
@@ -198,7 +204,7 @@ free(d);
 ## Procedures
 
 ```java
-add(int a, int b) : int {
+whory add(int a, int b) : int {
     return a + b;
 }
 ```
@@ -236,11 +242,11 @@ string or a float. For a skeleton they dispatch to the skeleton's own
 in Java:
 
 ```fz
-skeleton Dog {
-    string name;
-    int age;
-    Dog(string n, int a) { my.name = n; my.age = a; }
-    to_string(): string {
+whory skeleton Dog {
+    hermetic string name;
+    hermetic int age;
+    whory Dog(string n, int a) { my.name = n; my.age = a; }
+    whory to_string(): string {
         return my.name + " the dog, age " + to_string(my.age);
     }
 }
@@ -252,8 +258,10 @@ free(s);
 free(d);
 ```
 
-`to_string` must take no arguments and return a string. It is the one member
-exempt from `hermetic` — an object you cannot print from outside is useless,
+`to_string` must take no arguments, return a string, and be `whory` — every
+caller of `print`, `println` or `to_string(x)` sits outside the skeleton, so a
+`hermetic to_string` could never be reached and the compiler rejects it. An
+object you cannot print from outside is useless,
 and the body decides what it exposes. A skeleton without `to_string` is a
 compile error that names the skeleton rather than a silent garbage print.
 `println` frees the string it printed; `to_string(x)` hands ownership to you.
@@ -402,10 +410,12 @@ crash at run time. Same rule for `push`, `insert`, `set`, a field, and a plain
 a field is owned. So a getter cannot lend you what it does not own:
 
 ```java
-skeleton Bag {
+whory skeleton Bag {
     hermetic Item slot;
-    get_slot() : Item { return my.slot; }   // returns a deep copy of slot
-    set_slot(Item it) : void { my.slot = it; }  // takes it over - do not free it
+    whory get_slot() : Item { return my.slot; }  // returns a deep copy of slot
+    whory set_slot(Item it) : void {             // takes it over - do not free it
+        my.slot = it;
+    }
 }
 ```
 
@@ -519,7 +529,7 @@ you have to say it. Everything you do not mark with it runs exactly as it did
 before: on one thread, in order.
 
 ```
-work(int n) : void { println("finished " + n); }
+whory work(int n) : void { println("finished " + n); }
 
 println("before");
 horseback work(1);
@@ -543,7 +553,7 @@ away, and an owned return value is freed by the job. Keep the handle and you can
 collect the result:
 
 ```
-square(int n) : int { return n * n; }
+whory square(int n) : int { return n * n; }
 
 exists task t = horseback square(7);
 println(to_string(wait(t)));     // 49
@@ -565,7 +575,7 @@ is rejected; wrap it in a one-line procedure.
 ## Cleanup: defer
 
 ```
-open_report(string name) : string {
+whory open_report(string name) : string {
     exists string path = name + ".txt";
     defer { println("closing " + path); }
     if (path == "") { return ""; }
@@ -580,7 +590,7 @@ deferred block at each exit path, so `--emit-c` shows you exactly where it runs.
 ## Contracts
 
 ```
-safe_div(int a, int b) : int {
+whory safe_div(int a, int b) : int {
     require b != 0;
     ensure result >= 0;
     return a / b;
@@ -623,7 +633,7 @@ trait Speaker {
     volume() : int;
 }
 
-announce(Speaker s) : string {
+whory announce(Speaker s) : string {
     return "[" + to_string(s.volume()) + "] " + s.speak();
 }
 ```
@@ -642,7 +652,7 @@ choice Shape {
     Point;
 }
 
-area(Shape s) : float {
+whory area(Shape s) : float {
     match (s) {
         Circle(r) => { return 3.14159 * r * r; }
         Rect(w, h) => { return w * h; }

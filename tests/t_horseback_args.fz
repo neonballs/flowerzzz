@@ -1,14 +1,14 @@
 // a horseback argument is copied in, so the caller keeps its own value
-skeleton Pet {
+whory skeleton Pet {
         whory string name;
-        Pet(string n) { my.name = n; }
+        whory Pet(string n) { my.name = n; }
 }
 
-show(string s) : void {
+whory show(string s) : void {
         println("copy: " + s);
 }
 
-meet(Pet p) : void {
+whory meet(Pet p) : void {
         println("skel: " + p.name);
 }
 

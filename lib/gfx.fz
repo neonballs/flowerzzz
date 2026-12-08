@@ -13,53 +13,53 @@
 // The canvas is an int handle, not a pointer: it cannot be double-freed and
 // it costs the checker nothing. end() is idempotent.
 
-skeleton Canvas {
+whory skeleton Canvas {
         hermetic int live;
         hermetic int w;
         hermetic int h;
 
-        Canvas(int width, int height, string title) {
+        whory Canvas(int width, int height, string title) {
                 my.w = width;
                 my.h = height;
                 my.live = gfx_begin(width, height, title);
         }
 
-        ok() : bool { return my.live == 1; }
+        whory ok() : bool { return my.live == 1; }
 
         // the live window size - changes if the user resizes
-        width() : int { return gfx_width(); }
-        height() : int { return gfx_height(); }
+        whory width() : int { return gfx_width(); }
+        whory height() : int { return gfx_height(); }
 
-        clear(int r, int g, int b) : void { gfx_clear(r, g, b, 255); }
-        clear_a(int r, int g, int b, int a) : void { gfx_clear(r, g, b, a); }
+        whory clear(int r, int g, int b) : void { gfx_clear(r, g, b, 255); }
+        whory clear_a(int r, int g, int b, int a) : void { gfx_clear(r, g, b, a); }
 
-        rect(int x, int y, int w, int h, int r, int g, int b) : void {
+        whory rect(int x, int y, int w, int h, int r, int g, int b) : void {
                 gfx_rect(x, y, w, h, r, g, b, 255);
         }
-        rect_a(int x, int y, int w, int h, int r, int g, int b, int a) : void {
+        whory rect_a(int x, int y, int w, int h, int r, int g, int b, int a) : void {
                 gfx_rect(x, y, w, h, r, g, b, a);
         }
-        pixel(int x, int y, int r, int g, int b) : void { gfx_pixel(x, y, r, g, b, 255); }
-        line(int x1, int y1, int x2, int y2, int r, int g, int b) : void {
+        whory pixel(int x, int y, int r, int g, int b) : void { gfx_pixel(x, y, r, g, b, 255); }
+        whory line(int x1, int y1, int x2, int y2, int r, int g, int b) : void {
                 gfx_line(x1, y1, x2, y2, r, g, b, 255);
         }
 
-        present() : void { gfx_present(); }
-        delay(int ms) : void { gfx_delay(ms); }
+        whory present() : void { gfx_present(); }
+        whory delay(int ms) : void { gfx_delay(ms); }
 
         // ms since the canvas opened - drive your own fixed-step loop with it
-        now() : int { return gfx_now(); }
+        whory now() : int { return gfx_now(); }
 
         // 0 = nothing, -1 = the user wants out (window closed or ESC),
         // otherwise an SDL keycode. Letters are their ASCII value.
-        key() : int { return gfx_key(); }
-        quit() : bool { return gfx_quit() == 1; }
+        whory key() : int { return gfx_key(); }
+        whory quit() : bool { return gfx_quit() == 1; }
 
-        end() : void {
+        whory end() : void {
                 if (my.live == 1) { gfx_end(); my.live = 0; }
         }
 
-        to_string() : string {
+        whory to_string() : string {
                 return "Canvas " + to_string(my.w) + "x" + to_string(my.h);
         }
 }

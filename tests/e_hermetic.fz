@@ -1,6 +1,6 @@
-skeleton Box {
+whory skeleton Box {
         hermetic int secret;
-        Box() { my.secret = 1; }
+        whory Box() { my.secret = 1; }
 }
 exists Box b = new Box();
 println(b.secret);

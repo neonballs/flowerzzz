@@ -1,5 +1,5 @@
 trait Speaker { speak() : string; }
-skeleton Rock { hermetic int n; }
-use_me(Speaker s) : string { return s.speak(); }
+whory skeleton Rock { hermetic int n; }
+whory use_me(Speaker s) : string { return s.speak(); }
 exists Rock r = new Rock();
 println(use_me(r));

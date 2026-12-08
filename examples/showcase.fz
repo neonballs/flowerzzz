@@ -19,14 +19,14 @@ choice Entry {
 }
 
 // ---- two skeletons that both satisfy Ledger ----
-skeleton Shop {
+whory skeleton Shop {
         whory int revenue;
-        Shop() { my.revenue = 0; }
+        whory Shop() { my.revenue = 0; }
 
-        total() : int { return my.revenue; }
-        name() : string { return "shop"; }
+        whory total() : int { return my.revenue; }
+        whory name() : string { return "shop"; }
 
-        apply(Entry e) : void {
+        whory apply(Entry e) : void {
                 match (e) {
                         Sale(amt, item) => {
                                 my.revenue = my.revenue + amt;
@@ -43,16 +43,16 @@ skeleton Shop {
         }
 }
 
-skeleton Warehouse {
+whory skeleton Warehouse {
         whory int units;
-        Warehouse() { my.units = 0; }
+        whory Warehouse() { my.units = 0; }
 
-        total() : int { return my.units; }
-        name() : string { return "warehouse"; }
+        whory total() : int { return my.units; }
+        whory name() : string { return "warehouse"; }
 }
 
 // ---- trait parameter: one static C fn per type, direct call ----
-report(Ledger l) : string {
+whory report(Ledger l) : string {
         require l.total() >= 0;
         exists string padded = pad_right(l.name(), 12, " ");
         exists string num = to_string(l.total());
@@ -63,7 +63,7 @@ report(Ledger l) : string {
 }
 
 // ---- contracts: checked on entry, and on every exit ----
-apply_all(Shop s, int[] amounts) : int {
+whory apply_all(Shop s, int[] amounts) : int {
         require amounts.len > 0;
         ensure result >= 0;
         exists int i = 0;
@@ -74,7 +74,7 @@ apply_all(Shop s, int[] amounts) : int {
         return s.total();
 }
 
-main() : void {
+whory main() : void {
         println("== ledger =====================================");
 
         exists Shop shop = new Shop();

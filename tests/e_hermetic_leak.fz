@@ -1,0 +1,4 @@
+use "vis_leak_lib.fz";
+whory main() {
+        println("ok");
+}

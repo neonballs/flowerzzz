@@ -284,6 +284,19 @@ class Parser:
 
     def parse_item(self):
         t = self.tok()
+        # a leading whory/hermetic is the declaration's own visibility: it goes
+        # before a skeleton or a top-level procedure, and nowhere else.
+        if t[0] == 'KW' and t[1] in ('whory', 'hermetic'):
+            vis, visline = t[1], t[2]
+            nxt = self.t[self.i + 1] if self.i + 1 < len(self.t) else ('EOF', '', 0)
+            if nxt[0] == 'KW' and nxt[1] == 'skeleton':
+                self.adv()
+                return self.parse_skeleton(vis)
+            if nxt[0] == 'ID' and self.at('(', 2):
+                self.adv()
+                return self.parse_function(vis)
+            self.err("'%s' goes before a skeleton or a procedure, not before '%s'"
+                     % (vis, nxt[1]))
         if t[0] == 'KW' and t[1] == 'use':
             line = t[2]; self.adv()
             if self.tok()[0] != 'STR':
@@ -344,16 +357,20 @@ class Parser:
         self.expect(')')
         return ps
 
-    def parse_function(self):
+    def parse_function(self, vis=None):
         line = self.line()
         name = self.adv()[1]
+        if vis is None:
+            raise FzError("procedure '%s' needs whory or hermetic before it - "
+                          "whory is callable from any file that uses this one, "
+                          "hermetic only from this file" % name, line)
         params = self.parse_params()
         ret = ('void',)
         if self.at(':'):
             self.adv(); ret = self.parse_type()
         body = self.parse_block()
         return {'t': 'Function', 'name': name, 'params': params, 'ret': ret,
-                'body': body, 'line': line, 'file': self.fname}
+                'body': body, 'vis': vis, 'line': line, 'file': self.fname}
 
     def parse_choice(self):
         line = self.expect('choice')[2]
@@ -398,17 +415,21 @@ class Parser:
         return {'t': 'Trait', 'name': name, 'methods': methods,
                 'line': line, 'file': self.fname}
 
-    def parse_skeleton(self):
+    def parse_skeleton(self, vis=None):
         line = self.expect('skeleton')[2]
         if self.tok()[0] != 'ID': self.err('expected a skeleton name')
         name = self.adv()[1]
+        if vis is None:
+            raise FzError("skeleton '%s' needs whory or hermetic before it - "
+                          "whory is visible to any file that uses this one, "
+                          "hermetic only inside this file" % name, line)
         self.expect('{')
         fields, methods, ctor = [], [], None
         while not self.at('}'):
             if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
-            vis = None
+            mvis = None
             if self.val() in ('whory', 'hermetic'):
-                vis = self.adv()[1]
+                mvis = self.adv()[1]
             # 'to_string' is a keyword, but it is also the one legal method
             # name we must accept here: a skeleton's printable face.
             if (self.tok()[0] == 'ID' or
@@ -422,12 +443,26 @@ class Parser:
                     self.adv(); ret = self.parse_type()
                 body = self.parse_block()
                 if mname == name and ret is None:
+                    if mvis is None:
+                        raise FzError("constructor of skeleton '%s' needs whory before "
+                                      "it - say 'whory %s(...)'" % (name, name), mline)
+                    if mvis == 'hermetic':
+                        raise FzError("constructor of skeleton '%s' cannot be hermetic - "
+                                      "nothing outside %s could ever call it (say whory)"
+                                      % (name, name), mline)
                     if ctor is not None: raise FzError("skeleton '%s' has two constructors" % name, mline)
                     ctor = {'params': params, 'body': body, 'line': mline}
                 else:
+                    if mvis is None:
+                        raise FzError("procedure '%s' of skeleton '%s' needs whory or "
+                                      "hermetic before it" % (mname, name), mline)
+                    if mname == 'to_string' and mvis == 'hermetic':
+                        raise FzError("'%s.to_string' cannot be hermetic - it is the "
+                                      "skeleton's printable face, and print() calls it "
+                                      "from outside (say whory)" % name, mline)
                     methods.append({'name': mname, 'params': params,
                                     'ret': ret or ('void',), 'body': body,
-                                    'vis': vis or 'whory', 'line': mline})
+                                    'vis': mvis, 'line': mline})
             else:
                 ftype = self.parse_type()
                 if self.tok()[0] != 'ID': self.err('expected a field name')
@@ -437,11 +472,15 @@ class Parser:
                 if self.at('='):
                     self.adv(); init = self.parse_expr()
                 self.expect(';')
-                fields.append({'name': fname, 'type': ftype, 'vis': vis or 'hermetic',
+                if mvis is None:
+                    raise FzError("field '%s' of skeleton '%s' needs whory or hermetic "
+                                  "before its type" % (fname, name), fline)
+                fields.append({'name': fname, 'type': ftype, 'vis': mvis,
                                'init': init, 'line': fline})
         self.expect('}')
         return {'t': 'Skeleton', 'name': name, 'fields': fields,
-                'methods': methods, 'ctor': ctor, 'line': line, 'file': self.fname}
+                'methods': methods, 'ctor': ctor, 'vis': vis,
+                'line': line, 'file': self.fname}
 
     def parse_block(self):
         line = self.line()
@@ -1348,6 +1387,7 @@ class Compiler:
                           "is no procedure called '%s' - wrap it in one" % nm,
                           node['line'])
         f = self.fn[nm]
+        self.vis_ok(f, 'procedure', node['line'])
         if len(call['args']) != len(f['params']):
             raise FzError("'%s' takes %d argument(s), you gave %d"
                           % (nm, len(f['params']), len(call['args'])), node['line'])
@@ -1751,6 +1791,7 @@ class Compiler:
         self.items = self.norm_types(self.items)
         for it in self.items:
             if it['t'] == 'Skeleton': it['fields'] = it['fields']
+        self.check_hermetic_leaks()
         self.analyze_consumes()
         body = []
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
@@ -1844,6 +1885,65 @@ class Compiler:
     # container) the callee now owns it, so the *caller* must stop freeing the
     # argument. Computing this before emission keeps it independent of the
     # order skeletons happen to be compiled in.
+    def _names_in_type(self, t):
+        """every skeleton/choice name mentioned anywhere inside a type"""
+        if not isinstance(t, tuple) or not t:
+            return
+        if len(t) == 2 and t[0] in ('class', 'choice') and isinstance(t[1], str):
+            yield t[1]
+        for x in t[1:]:
+            if isinstance(x, tuple):
+                for y in self._names_in_type(x):
+                    yield y
+            elif isinstance(x, list):
+                for e in x:
+                    for y in self._names_in_type(e):
+                        yield y
+
+    def check_hermetic_leaks(self):
+        """a whory declaration must not expose a hermetic skeleton.
+
+        A whory procedure is callable from any file that uses this one. If it
+        hands out a hermetic type, the caller gets a value it is forbidden to
+        name - the type is unspellable on the far side of the boundary. Refuse
+        it where the signature is written, not where the stranger calls it.
+        """
+        def sweep(owner, owner_vis, t, line, home, what):
+            if owner_vis != 'whory':
+                return
+            for nm in self._names_in_type(t):
+                s = self.sk.get(nm)
+                if s is not None and s.get('vis') == 'hermetic':
+                    raise FzError("%s '%s' is whory but exposes hermetic skeleton "
+                                  "'%s' - another file could call it and still not be "
+                                  "allowed to name the type" % (what, owner, nm),
+                                  line, 0, home)
+
+        for s in self.sk.values():
+            outer = s['vis']          # a member is only reachable if its skeleton is
+            for f in s['fields']:
+                sweep('%s.%s' % (s['name'], f['name']),
+                      outer if f['vis'] == 'whory' else 'hermetic',
+                      f['type'], f['line'], s['file'], 'field')
+            ctor = s.get('ctor')
+            if ctor:
+                for pt, pn, ln in ctor['params']:
+                    sweep(s['name'], outer, pt, ln, s['file'],
+                          "constructor parameter '%s' of" % pn)
+            for m in s['methods']:
+                eff = outer if m['vis'] == 'whory' else 'hermetic'
+                for pt, pn, ln in m['params']:
+                    sweep('%s.%s' % (s['name'], m['name']), eff, pt, ln, s['file'],
+                          "parameter '%s' of" % pn)
+                sweep('%s.%s' % (s['name'], m['name']), eff, m['ret'], m['line'],
+                      s['file'], 'procedure')
+        for fn in self.fn.values():
+            for pt, pn, ln in fn['params']:
+                sweep(fn['name'], fn['vis'], pt, ln, fn['file'],
+                      "parameter '%s' of" % pn)
+            sweep(fn['name'], fn['vis'], fn['ret'], fn['line'], fn['file'],
+                  'procedure')
+
     def analyze_consumes(self):
         def pnames(params):
             return [nm for _, nm, _ in params]
@@ -2532,6 +2632,15 @@ class Compiler:
         return tv
 
 
+    def vis_ok(self, item, what, line):
+        """hermetic declarations belong to one file and are invisible outside it."""
+        if item.get('vis') != 'hermetic':
+            return
+        home = item.get('file', self.fname)
+        if home != self.curfile:
+            raise FzError("%s '%s' is hermetic - only code in %s may use it"
+                          % (what, item['name'], os.path.basename(home)), line)
+
     def check_vis(self, member, skname, env, line):
         if member.get('vis', 'hermetic') == 'hermetic' and env.clsname() != skname:
             what = 'field' if 'type' in member else 'procedure'
@@ -2751,6 +2860,7 @@ class Compiler:
             s = self.sk.get(node['name'])
             if s is None:
                 raise FzError("there is no skeleton called '%s'" % node['name'], node['line'])
+            self.vis_ok(s, 'skeleton', node['line'])
             params = self.ctor_params(s)
             if len(node['args']) != len(params):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
@@ -3058,6 +3168,8 @@ class Compiler:
                 self.add_temp(tv, at)
                 return (tv, at, tv)
             f = self.fn.get(nm)
+            if f is not None:
+                self.vis_ok(f, 'procedure', node['line'])
             if f is None and (nm in STDLIB or nm in FSTDLIB):
                 if nm.startswith('gfx_'):
                     GFX_USED.append(nm)
@@ -3217,10 +3329,46 @@ class Auditor:
                 for m in it['methods']:
                     self.walk_block(m['body'], params=[p[1] for p in m['params']])
                 self.scopes = saved
+                self.dead_hermetic(it)
             elif it['t'] == 'Stmt':
                 self.walk_stmt(it['node'])
         self.close_scope(0)
         return self.notes
+
+    def dead_hermetic(self, sk):
+        """a hermetic procedure no other member calls can never run."""
+        herm = [m for m in sk['methods'] if m.get('vis') == 'hermetic']
+        if not herm:
+            return
+
+        def calls_in(body):
+            found = set()
+
+            def walk(x):
+                if isinstance(x, dict):
+                    if x.get('t') == 'MethodCall':
+                        found.add(x['name'])
+                    for v in x.values():
+                        walk(v)
+                elif isinstance(x, list):
+                    for v in x:
+                        walk(v)
+            walk(body)
+            return found
+
+        bodies = [(m['name'], calls_in(m['body'])) for m in sk['methods']]
+        if sk.get('ctor'):
+            bodies.append(('<init>', calls_in(sk['ctor']['body'])))
+        for m in herm:
+            reachable = set()
+            for owner, names in bodies:
+                if owner != m['name']:
+                    reachable |= names
+            if m['name'] not in reachable:
+                self.note('warn', m['line'], m.get('col', 0),
+                          "'%s.%s' is hermetic and nothing else in '%s' calls it - "
+                          "only its own body could, so it can never run"
+                          % (sk['name'], m['name'], sk['name']))
 
     def close_scope(self, line=0):
         if not self.scopes:
@@ -3374,7 +3522,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.2.0'
+VERSION = '3.3.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

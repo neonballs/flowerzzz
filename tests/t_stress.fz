@@ -1,25 +1,25 @@
-fact(int n) : int {
+whory fact(int n) : int {
         if (n <= 1) { return 1; }
         return n * fact(n - 1);
 }
 
-skeleton Engine {
+whory skeleton Engine {
         hermetic int hp;
-        Engine(int h) { my.hp = h; }
-        spin() : int { return my.hp * 2; }
-        secret() : int { return my.hp; }
+        whory Engine(int h) { my.hp = h; }
+        whory spin() : int { return my.hp * 2; }
+        whory secret() : int { return my.hp; }
 }
 
-skeleton Car {
+whory skeleton Car {
         whory string model;
         hermetic Engine eng;
 
-        Car(string m, int hp) {
+        whory Car(string m, int hp) {
                 my.model = m;
                 my.eng = new Engine(hp);
         }
-        describe() : string { return my.model + " -> " + my.eng.spin(); }
-        peek() : int { return my.eng.secret(); }
+        whory describe() : string { return my.model + " -> " + my.eng.spin(); }
+        whory peek() : int { return my.eng.secret(); }
 }
 
 println(fact(5));

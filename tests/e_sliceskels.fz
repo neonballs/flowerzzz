@@ -1,6 +1,6 @@
-skeleton Dog {
+whory skeleton Dog {
         whory int age;
-        Dog(int a) {
+        whory Dog(int a) {
                 my.age = a;
         }
 }

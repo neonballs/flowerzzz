@@ -141,6 +141,16 @@ checkex() {
   fi
 }
 
+checkaudit() {
+  local name="$1" needle="$2" out
+  out=$(python3 flowerzzz.py "tests/$name.fz" --audit --check 2>&1)
+  if echo "$out" | grep -q "$needle"; then
+    echo "  PASS  $name (audit notes: $needle)"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name (no audit note matching '$needle')"; echo "$out" | head -4
+    fail=$((fail+1))
+  fi
+}
 checkerr() {
   local name="$1" needle="$2" out rc
   out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
@@ -176,6 +186,18 @@ checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
 checkclean t_mathlib2 $'1\n0\n9\n100\n0'
 
 checkerr e_hermetic   "hermetic"
+# visibility is mandatory and it says what it means
+checkerr e_vis_missing_skel  "skeleton 'Dog' needs whory or hermetic"
+checkerr e_vis_missing_field "field 'age' of skeleton 'Dog' needs whory or hermetic"
+checkerr e_vis_missing_proc  "procedure 'birthday' of skeleton 'Dog' needs whory or hermetic"
+checkerr e_vis_missing_fn    "procedure 'add' needs whory or hermetic"
+checkerr e_ctor_hermetic     "constructor of skeleton 'Dog' cannot be hermetic"
+checkerr e_tostring_hermetic "'Dog.to_string' cannot be hermetic"
+checkerr e_hermetic_skel     "skeleton 'Secret' is hermetic - only code in vis_lib.fz"
+checkerr e_hermetic_proc     "procedure 'hidden_thing' is hermetic - only code in vis_lib.fz"
+checkerr e_hermetic_leak     "exposes hermetic skeleton 'Secret'"
+checkaudit t_dead_hermetic "is hermetic and nothing else in 'Box' calls it"
+checkclean t_hermetic_ok $'2\n5\n8\ncount=2'
 checkerr e_type       "exists as int"
 checkerr e_undef      "there exists no 'nope'"
 checkerr e_index      "out of bounds"
