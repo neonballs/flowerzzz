@@ -1,5 +1,79 @@
 # Changelog
 
+## 3.5.0 — diagnostics that say what to write
+
+The compiler already had codes and carets. What it did not have was the part
+that actually saves time: **the fix**. Every diagnostic now carries `= help:`
+lines with the code to type instead, and `= note:` lines for why the rule exists.
+
+```
+error[FZ0002]: there exists no 'countt' here
+  --> demo.fz:3:1
+   |
+ 3 |   countt = 5;
+   |   ^^^^^^ not found in this scope
+   = help: did you mean 'count'?
+   = help: to create it here, write `exists <type> countt = ...;`
+   = note: a name is visible from the line that declares it onward, and only
+           inside the block that declares it
+fz: for more about this, try `fz --explain FZ0002`
+```
+
+**Suggestions.** Unknown names are matched against what is actually in scope —
+locals outward, then procedures, skeletons, choices, traits and the builtins —
+with `difflib` for typos and a prefix pass for half-typed names (`pri` finds
+`println`). Same for fields, skeleton procedures, skeletons themselves, and
+array/string/map methods. One candidate reads `did you mean 'name'?`, two read
+`'a' or 'b'`.
+
+**The headline case.** `int x = 5;` is the first mistake anyone makes in this
+language, and it used to say `unexpected 'int'`. It now says:
+
+```
+error[FZ0001]: a declaration needs `exists` before the type
+  --> demo.fz:2:3
+   |
+ 2 |   int x = 5;
+   |   ^^^ missing `exists`
+   = help: write `exists int x = ...;`
+```
+
+**Signatures, not counts.** An arity error prints the signature that did not
+match (`the signature is 'add(int a, int b): int'`) and underlines the callee.
+A skeleton that fails a trait lists every reason — missing procedure, wrong
+parameters, wrong return type, hermetic where it must be whory — instead of only
+the first one it tripped over.
+
+**Warnings run on every compile.** The audit pass is no longer `--audit`-only.
+It reports unused variables and parameters, statements after `return`/`break`/
+`continue`, names that shadow an outer one, owned results thrown away instead of
+freed, and hermetic procedures nothing in their own skeleton calls. Each carries
+the same `= help:` treatment. `-W`/`--no-warn` silences them; `--audit` adds a
+count.
+
+**`fz --explain CODE`** prints the long form of a code, in the shape
+`rustc --explain` uses, and accepts a bare number (`--explain 3` = `FZ0003`).
+
+Two real bugs surfaced while building this:
+
+- **The audit pass reset its scope stack per block**, so an `if` body could not
+  see — or be reported as shadowing — anything declared outside it, and a name
+  read only inside a `horseback` or `wait` expression looked unused. It now
+  pushes a scope, and unknown expression/statement kinds are walked generically
+  rather than skipped.
+- **Two `exists` of one name in one block emitted C that would not compile.**
+  `exists string s = "a"; exists string s = "b";` produced two declarations of
+  `v_s`. That is now an error that names the first declaration's line, instead
+  of a C compiler error about redeclaration.
+
+Also fixed: carets are placed after tab expansion, so a tab-indented file
+underlines the right column; `if n {` now says conditions go in parentheses
+instead of suggesting `f x` should be `f(x)`; `--explain` and `-W` added to
+`man fz(1)`, and the DIAGNOSTICS section rewritten for the new format.
+
+Tests: 134, including 31 new diagnostics cases that assert on message text,
+caret labels, help lines and warning behaviour.
+
 ## 3.4.0 — the ownership section stops lying, and the byte/string gaps close
 
 The "Ownership rules these libraries assume" section of the README documented

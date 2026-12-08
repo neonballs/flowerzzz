@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.4.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.5.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -82,13 +82,15 @@ parse tree that does not match what you meant tells you exactly which precedence
 rule surprised you.
 .TP
 .B \-\-audit
-Run the audit pass and print its warnings, then continue. It reports statements
-that can never run (after
+Print the warnings and a count of them, then continue. Warnings run on every
+compile anyway; this flag only adds the tally. It reports statements that can
+never run (after
 .BR return ,
 .B break
 or
 .BR continue ),
-local variables declared and never used, owned results
+variables and parameters declared and never read, names that shadow one
+declared further out, owned results
 .RB ( split ,
 .BR join ,
 .BR replace ,
@@ -96,50 +98,22 @@ local variables declared and never used, owned results
 .BR pad_right ,
 .BR read_line )
 whose value is discarded without being freed, and hermetic procedures that no
-other member of their skeleton calls - only their own body could reach those,
-so they can never run. Warnings never fail a build.
+other member of their skeleton calls. Warnings never fail a build.
 .TP
-.B \-\-release
-Compile
-.B require
-and
-.B ensure
-contracts out of the generated program. Use this for shipping builds; the
-contracts cost nothing when they are absent because they were never runtime
-objects to begin with.
+.BR \-W ", " \-\-no\-warn
+Silence every warning.
 .TP
-.BI \-\-opt " LEVEL"
-Pass
-.IR LEVEL
-to gcc as its optimisation flag. Accepts
-.BR 0 ", " 1 ", " 2 ", " 3 " or " s .
-The default is
-.BR 2 .
-Use a low level for debuggable builds, and
-.B s
-when binary size matters more than throughput. The compiler frontend performs
-no optimisation of its own; this flag is the only speed/size knob.
-.TP
-.B \-\-asan
-Build with the address and undefined-behaviour sanitisers
-.RB ( \-fsanitize=address,undefined ).
-A heap overflow, a use-after-free or signed overflow is then reported at the
-point it happens, with a source line, instead of corrupting the allocation
-registry. Debug symbols are kept so the report is readable. Use it when a
-program misbehaves and the built-in leak report is not enough; it costs speed
-and is never for shipping.
-.TP
-.B \-\-gfx
-Link
-.B libSDL2
-and define
-.B FZ_GFX
-so the graphics builtins exist. This is the only flag that adds a third-party
-library to the link line; without it a program is still linked against libm
-and nothing else. A program that calls a
-.B gfx_
-builtin without this flag is rejected at build time rather than failing to
-link.
+.BI \-\-explain " CODE"
+Print the long form of a diagnostic code and exit, in the shape
+.BR rustc " \-\-explain"
+uses. A code may be given with or without the
+.B FZ
+prefix and leading zeros:
+.B \-\-explain 3
+is
+.BR FZ0003 .
+Every error ends by naming its code, so the explanation is one command away.
+.PP
 .SH GRAPHICS
 The graphics builtins are deliberately thin: open a canvas, set a colour, draw
 a rectangle, a line or a single pixel, present the frame, read the clock, poll
@@ -1133,33 +1107,84 @@ No report means no leaks. This is the entire memory model: there is no hidden
 ownership, no reference counting, and no question about whether a function took
 your pointer. If the report is empty, you were correct.
 .SH DIAGNOSTICS
-Errors are printed to standard error as
-.IP
-.IB file ":" line ": error: " message
-.PP
-and exit 1. Messages name the rule and, where the rule has an escape hatch, the
-word that opens it:
-.PP
-.RS 4
-.EX
-dog.fz:4: error: field 'age' of skeleton 'Dog' is hermetic - only Dog's own
-procedures may touch it (say whory if you want it open)
-.EE
-.RE
-.PP
+Every diagnostic carries a code, a location, a caret on the token at fault, and
+then the advice: lines prefixed
+.B = help:
+say what to write instead, and
+.B = note:
+lines explain why the rule exists.
 .PP
 .RS 4
 .EX
-dog.fz:2: error: 'x' exists as int, but you gave it string
+error[FZ0002]: there exists no 'countt' here
+  --> demo.fz:3:1
+   |
+ 3 |   countt = 5;
+   |   ^^^^^^ not found in this scope
+   = help: did you mean 'count'?
+   = help: to create it here, write `exists <type> countt = ...;`
+   = note: a name is visible from the line that declares it onward, and only
+           inside the block that declares it
+fz: for more about this, try `fz --explain FZ0002`
 .EE
 .RE
 .PP
+The caret is labelled, so the underlined token says what is wrong with it rather
+than only what is wrong with the file. Tabs are expanded before the caret is
+placed, so the column is correct in a tab-indented file.
+.PP
+The common mistakes are named rather than reported. A declaration that forgot
+.B exists
+says so:
 .PP
 .RS 4
 .EX
-a.fz:7: error: there exists no 'nope' here
+error[FZ0001]: a declaration needs `exists` before the type
+  --> demo.fz:2:3
+   |
+ 2 |   int x = 5;
+   |   ^^^ missing `exists`
+   = help: write `exists int x = ...;`
 .EE
 .RE
+.PP
+An unknown name is matched against what is actually in scope - locals first, then
+procedures, skeletons, choices, traits and the builtins - and the nearest is
+offered. The same is done for fields, procedures, skeletons, and array, string
+and map methods. A call with the wrong number of arguments prints the signature
+it did not match, and a skeleton that fails a trait lists every reason, not just
+the first.
+.SS Codes
+.TP
+.B FZ0001
+syntax: something is missing, doubled or out of order
+.TP
+.B FZ0002
+names: unknown, duplicated, or not a member of what it was used on
+.TP
+.B FZ0003
+types: wrong type for where the value is going
+.TP
+.B FZ0004
+conformance: a value cannot be used as the type it is declared as
+.TP
+.B FZ0005
+matching: a
+.B match
+does not cover every variant
+.TP
+.B FZ0006
+ownership: something was leaked or freed twice
+.TP
+.B FZ0007
+contracts: a
+.B require
+or
+.B ensure
+failed at run time
+.TP
+.B FZ0008
+warnings: legal code that probably is not what was meant
 .PP
 Runtime aborts print to standard error with a two-line form, because the line of
 the failing expression is usually not the line you would guess:

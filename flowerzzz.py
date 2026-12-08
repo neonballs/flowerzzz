@@ -4,7 +4,7 @@
 skeleton = class      hermetic = private (default)   whory = public
 my = this             exists   = declare            forall i in range(a,b) = loop
 """
-import sys, os, re, argparse, subprocess
+import sys, os, re, argparse, subprocess, difflib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -94,24 +94,142 @@ def _find_runtime():
 RUNTIME = _find_runtime()
 
 
+def _as_list(x):
+    """None -> [], 'text' -> ['text'], anything else -> a list of what it holds."""
+    if x is None:
+        return []
+    if isinstance(x, str):
+        return [x] if x else []
+    return [y for y in x if y]
+
+
 class FzError(Exception):
-    def __init__(self, msg, line=0, col=0, fname=None):
+    """A compile error, carrying the advice that belongs next to it.
+
+    `help` lines print as `= help:` after the source frame and `notes` as
+    `= note:`. `label` is drawn beside the caret so the underlined token can
+    say what is wrong with *it* rather than only with the file, and `width` is
+    how many columns to underline - one token, as a rule.
+    """
+
+    def __init__(self, msg, line=0, col=0, fname=None, help=None, notes=None,
+                 label=None, width=1):
         self.msg = msg
         self.line = line
         self.col = col
         self.fname = fname
+        self.help = _as_list(help)
+        self.notes = _as_list(notes)
+        self.label = label
+        self.width = max(1, width or 1)
         super().__init__(msg)
+
+    def advise(self, *lines):
+        """attach `= help:` lines; returns self, so it can wrap a raise"""
+        self.help.extend(l for l in lines if l)
+        return self
+
+    def with_notes(self, *lines):
+        self.notes.extend(l for l in lines if l)
+        return self
 
 
 ERROR_KINDS = [
-    ('FZ0001', ('expected', 'unexpected', 'unterminated', 'unknown escape', 'a trait holds')),
-    ('FZ0002', ('there exists no', 'there is no', 'has no', 'is defined twice', 'is both a')),
-    ('FZ0004', ('cannot be used as',)),
+    ('FZ0001', ('expected', 'unexpected', 'unterminated', 'unknown escape',
+                'a trait holds', 'is never closed', 'a declaration needs',
+                'missing `')),
+    ('FZ0002', ('there exists no', 'there is no', 'has no', 'is defined twice',
+                'is both a', 'already taken', 'already has', 'declared twice')),
+    ('FZ0008', ('never used', 'never run', 'can never run', 'thrown away',
+                'shadows', 'can never execute', 'declared again')),
+    ('FZ0004', ('cannot be used as', 'exists as ')),
     ('FZ0005', ('match on', 'does not handle')),
     ('FZ0003', ('is ', 'not ', 'cannot ', 'needs ', 'takes ')),
     ('FZ0006', ('leaked', 'free(')),
     ('FZ0007', ('require failed', 'ensure failed')),
 ]
+
+
+EXPLAIN = {
+    'FZ0001': (
+        'syntax',
+        'The file does not parse. Something is missing, doubled or out of '
+        'order: a `;`, a `)`, a `}`, a `,`, or a keyword in the wrong place.',
+        ['every statement ends with `;` - `exists`, assignment, a call, '
+         '`return`, `break`, `continue`',
+         'a block opens with `{` and closes with `}`',
+         'a declaration is `exists <type> <name> = <value>;`',
+         'an `if` condition goes in parentheses: `if (x > 0)`']),
+    'FZ0002': (
+        'names',
+        'A name does not exist, exists twice, or is not a member of what you '
+        'used it on. Names are visible from the line that declares them '
+        'onward, and only inside the block that declares them.',
+        ['a variable is created by `exists <type> <name> = ...;`',
+         'a field is read as `value.field` and written as `value.field = ...`',
+         'a procedure is called as `name(args)`, a method as `value.name(args)`',
+         'two `exists` of one name in one block would compile to the same C '
+         'variable, so the second is refused']),
+    'FZ0003': (
+        'types',
+        'A value has the wrong type for where it is being put. There is no '
+        'implicit conversion anywhere: an `int` is not a `float`, a number is '
+        'not a `bool`, and a variable keeps the type it was declared with.',
+        ['`to_string(n)` turns a number into a string',
+         '`to_int(s)` turns a string into a number',
+         '`to_float(n)` turns an int into a float',
+         'a condition must be a `bool` - there is no truthiness']),
+    'FZ0004': (
+        'conformance',
+        'A value cannot be used as the type it is declared as. The usual cause '
+        'is a trait: a skeleton becomes usable as a trait only when it has '
+        'every procedure the trait lists, `whory`, with the same parameters '
+        'and the same return type.',
+        ['the trait declares the shape; the skeleton has to match it exactly',
+         'parameter names do not matter, types and order do']),
+    'FZ0005': (
+        'matching',
+        'A `match` on a choice does not cover every variant. A match is total: '
+        'all the variants, or the file does not compile.',
+        ['list every variant of the choice',
+         'a variant that carries values binds them in the arm: `Red { ... }`']),
+    'FZ0006': (
+        'ownership',
+        'Something that owns memory was lost or freed twice. Strings, arrays, '
+        'maps and skeletons are owned; `int`, `float` and `bool` are not.',
+        ['`free(x)` releases a string, array, map or skeleton',
+         '`free(xs.pop())` pops and frees in one line',
+         '`free(a.pop())` on an `int[]` is an error: a number is not owned']),
+    'FZ0007': (
+        'contracts',
+        'A `require` or `ensure` failed while the program was running. '
+        'Contracts are checked in a normal build and stripped by `--release`.',
+        ['`require (cond)` runs on entry, `ensure (cond)` on exit',
+         '`old(x)` inside `ensure` is the value `x` had on entry']),
+    'FZ0008': (
+        'warning',
+        'A warning: the file compiles, and the code is legal, but something in '
+        'it probably is not what was meant. Warnings never change what is '
+        'emitted, and `-W` silences them all.',
+        ['unused variable or parameter',
+         'a statement after `return`, `break` or `continue` that can never run',
+         'a name that shadows one declared further out',
+         'an owned result that is thrown away instead of freed']),
+}
+
+
+def explain(code):
+    """the long form of a diagnostic code, in the shape rustc --explain uses"""
+    c = code.strip().upper()
+    if not c.startswith('FZ'):
+        c = 'FZ' + c.zfill(4)
+    if c not in EXPLAIN:
+        return 'fz: no such diagnostic code: %s (try FZ0001 to FZ0008)' % code
+    kind, body, hints = EXPLAIN[c]
+    out = ['%s: %s' % (c, kind), '', body, '']
+    for h in hints:
+        out.append('  - ' + h)
+    return '\n'.join(out)
 
 
 def error_code(msg):
@@ -122,27 +240,96 @@ def error_code(msg):
     return 'FZ0000'
 
 
-def format_error(e, fallback_file=None):
-    """a rustc-style frame: code, location, source line, caret"""
-    f = e.fname or fallback_file
-    head = 'error[%s]: %s' % (error_code(e.msg), e.msg)
-    if not e.line:
-        return head
-    out = [head, '  --> %s:%d:%d' % (f or '<input>', e.line, e.col or 1)]
+def _quote_list(xs):
+    xs = list(xs)
+    if not xs:
+        return ''
+    if len(xs) == 1:
+        return "'%s'" % xs[0]
+    if len(xs) == 2:
+        return "'%s' or '%s'" % (xs[0], xs[1])
+    return ', '.join("'%s'" % x for x in xs[:-1]) + " or '%s'" % xs[-1]
+
+
+def close_names(word, candidates, n=3, cutoff=0.62):
+    """The `n` most plausible corrections for `word` among `candidates`.
+
+    difflib catches transpositions and dropped letters. The prefix pass catches
+    what it misses: a name typed only part of the way (`pri` for `println`),
+    which scores badly on edit distance but is obviously what was meant.
+    """
+    if not word or not candidates:
+        return []
+    seen, pool = {}, []
+    for c in candidates:
+        if c and c.lower() not in seen:
+            seen[c.lower()] = c
+            pool.append(c.lower())
+    hits = [seen[h] for h in difflib.get_close_matches(word.lower(), pool,
+                                                       n=n, cutoff=cutoff)]
+    if len(hits) < n:
+        low = word.lower()
+        for p in sorted(pool, key=len):
+            if len(hits) >= n:
+                break
+            if p.startswith(low) and p != low and seen[p] not in hits:
+                hits.append(seen[p])
+    return hits
+
+
+def did_you_mean(word, candidates, n=3, cutoff=0.62):
+    """'did you mean ...?' for the nearest names, or None if nothing is near."""
+    hits = close_names(word, candidates, n=n, cutoff=cutoff)
+    if not hits:
+        return None
+    return 'did you mean %s?' % _quote_list(hits)
+
+
+def _frame(kind, code, msg, line, col, fname, fallback_file, label=None, width=1):
+    """the shared rustc-style frame: header, location, source line, caret"""
+    f = fname or fallback_file
+    head = '%s[%s]: %s' % (kind, code, msg)
+    if not line:
+        return [head]
+    out = [head, '  --> %s:%d:%d' % (f or '<input>', line, col or 1)]
     try:
-        lines = open(f, encoding='utf-8').read().splitlines()
-    except (OSError, TypeError):
-        return '\n'.join(out)
-    if 0 < e.line <= len(lines):
-        text = lines[e.line - 1]
-        num = str(e.line)
-        pad = ' ' * len(num)
-        out.append(' %s |' % pad)
-        out.append(' %s | %s' % (num, text.expandtabs(4)))
-        if e.col:
-            caret = ' ' * (e.col - 1)
-            width = 1
-            out.append(' %s | %s%s' % (pad, caret, '^' * width))
+        text = open(f, encoding='utf-8').read().splitlines()[line - 1]
+    except (OSError, TypeError, IndexError):
+        return out
+    num = str(line)
+    pad = ' ' * len(num)
+    out.append(' %s |' % pad)
+    out.append(' %s | %s' % (num, text.expandtabs(4)))
+    if col:
+        # expand the prefix before counting columns, or a tab-indented line
+        # puts the caret somewhere the token is not
+        caret_col = len(text[:col - 1].expandtabs(4)) + 1
+        marks = '^' * max(1, width)
+        tail = (' ' + label) if label else ''
+        out.append(' %s | %s%s%s' % (pad, ' ' * (caret_col - 1), marks, tail))
+    return out
+
+
+def format_error(e, fallback_file=None):
+    """a rustc-style error: code, location, source frame, then the advice"""
+    out = _frame('error', error_code(e.msg), e.msg, e.line, e.col, e.fname,
+                 fallback_file, getattr(e, 'label', None), getattr(e, 'width', 1))
+    for h in getattr(e, 'help', []):
+        out.append('   = help: ' + h)
+    for n in getattr(e, 'notes', []):
+        out.append('   = note: ' + n)
+    return '\n'.join(out)
+
+
+def format_warning(msg, line=0, col=0, fname=None, fallback_file=None,
+                   help=None, notes=None, label=None, width=1):
+    """the same frame, with `warning` in place of `error`"""
+    out = _frame('warning', error_code(msg), msg, line, col, fname,
+                 fallback_file, label, width)
+    for h in _as_list(help):
+        out.append('   = help: ' + h)
+    for n in _as_list(notes):
+        out.append('   = note: ' + n)
     return '\n'.join(out)
 
 
@@ -243,12 +430,52 @@ class Parser:
     def expect(self, v):
         if not self.at(v):
             t = self.tok()
-            raise FzError("expected '%s' but found '%s'" % (v, self.val()),
-                          t[2], t[3] if len(t) > 3 else 0, self.fname)
+            found = self.val()
+            e = FzError("expected '%s' but found '%s'" % (v, found),
+                        t[2], t[3] if len(t) > 3 else 0, self.fname,
+                        label='expected %s here' % v)
+            if v == ';':
+                e.advise('every statement ends with `;` - `exists`, assignment, '
+                         'call, `return`, `break`, `continue`',
+                         'if the `;` is on the line above, this line starts a '
+                         'new statement that never got its own')
+            elif v == ')':
+                e.advise('this `(` is never closed - count the parentheses on '
+                         'this line')
+            elif v == '(':
+                prev = self.val(-1) if self.i else ''
+                if prev in ('if', 'while', 'forall', 'match'):
+                    art = 'an' if prev in ('if', 'ensure') else 'a'
+                    e.advise('%s `%s` condition is written in parentheses: '
+                             '`%s (x > 0)`' % (art, prev, prev))
+                elif prev in ('require', 'ensure'):
+                    e.advise('a contract is a parenthesised condition: '
+                             '`%s (x > 0)`' % prev)
+                else:
+                    e.advise('a call writes its arguments in parentheses right '
+                             'after the name: `f(x)`, not `f x`')
+            elif v == '}':
+                e.advise('this block is never closed - find the `{` it belongs '
+                         'to and add the `}`')
+            elif v == '{':
+                e.advise('a block opens with `{` and closes with `}`')
+            elif v == ':':
+                e.advise('a procedure puts its return type after `:`, as in '
+                         '`whory add(int a): int {`')
+            elif v in ('whory', 'hermetic'):
+                e.advise('members are `whory` (public) or `hermetic` (private), '
+                         'and there is no default')
+            elif v == ']':
+                e.advise('this `[` is never closed')
+            if t[0] == 'EOF':
+                e.with_notes('the file ended here, so something above it is '
+                             'missing its closer')
+            raise e
         return self.adv()
-    def err(self, msg):
+    def err(self, msg, help=None, notes=None, label=None, width=1):
         t = self.tok()
-        raise FzError(msg, t[2], t[3] if len(t) > 3 else 0, self.fname)
+        raise FzError(msg, t[2], t[3] if len(t) > 3 else 0, self.fname,
+                      help=help, notes=notes, label=label, width=width)
 
     def tok_text(self, a, b):
         """reconstruct readable source for tokens [a, b)"""
@@ -296,7 +523,11 @@ class Parser:
                 self.adv()
                 return self.parse_function(vis)
             self.err("'%s' goes before a skeleton or a procedure, not before '%s'"
-                     % (vis, nxt[1]))
+                     % (vis, nxt[1]),
+                     help='visibility comes first: `%s skeleton Dog { ... }` or '
+                          '`%s add(int a): int { ... }`' % (vis, vis),
+                     notes=['`whory` means any file may use it, `hermetic` means '
+                            'only its own file may'])
         if t[0] == 'KW' and t[1] == 'use':
             line = t[2]; self.adv()
             if self.tok()[0] != 'STR':
@@ -329,7 +560,11 @@ class Parser:
             v = self.parse_type()
             self.expect(']')
             if k not in (('int',), ('string',)):
-                self.err('a map key must be int or string, not %s' % tname(k))
+                self.err('a map key must be int or string, not %s' % tname(k),
+                         help='keys are compared by value, so only `int` and '
+                              '`string` are allowed',
+                         notes=['`map[%s, V]` has no way to hash a %s'
+                                % (tname(k), tname(k))])
             if v[0] in ('array', 'map') or v == ('void',):
                 self.err('a map value cannot be %s' % tname(v))
             return ('map', k, v)
@@ -338,7 +573,11 @@ class Parser:
         elif t[0] == 'ID':
             self.adv(); ty = ('class', t[1])
         else:
-            self.err('expected a type, found %r' % t[1])
+            self.err('expected a type, found %r' % t[1],
+                     help=did_you_mean(str(t[1]), TYPENAMES + ['skeleton name',
+                                                               'trait name']),
+                     notes=['a type is `int`, `float`, `bool`, `string`, '
+                            '`T[]`, `map[K, V]`, a skeleton name or a trait name'])
         while self.at('['):
             self.adv(); self.expect(']'); ty = ('array', ty)
         return ty
@@ -363,7 +602,11 @@ class Parser:
         if vis is None:
             raise FzError("procedure '%s' needs whory or hermetic before it - "
                           "whory is callable from any file that uses this one, "
-                          "hermetic only from this file" % name, line)
+                          "hermetic only from this file" % name, line,
+                          help='write `whory %s(...): ... {` or `hermetic %s(...): ... {`'
+                               % (name, name),
+                          notes=['there is no default visibility - every member '
+                                 'says which it is'])
         params = self.parse_params()
         ret = ('void',)
         if self.at(':'):
@@ -422,7 +665,9 @@ class Parser:
         if vis is None:
             raise FzError("skeleton '%s' needs whory or hermetic before it - "
                           "whory is visible to any file that uses this one, "
-                          "hermetic only inside this file" % name, line)
+                          "hermetic only inside this file" % name, line,
+                          help='write `whory skeleton %s {` or `hermetic skeleton %s {`'
+                               % (name, name))
         self.expect('{')
         fields, methods, ctor = [], [], None
         while not self.at('}'):
@@ -455,7 +700,12 @@ class Parser:
                 else:
                     if mvis is None:
                         raise FzError("procedure '%s' of skeleton '%s' needs whory or "
-                                      "hermetic before it" % (mname, name), mline)
+                                      "hermetic before it" % (mname, name), mline,
+                                      help='write `whory %s(...): ... {` inside the '
+                                           'skeleton' % mname,
+                                      notes=['`whory` is callable through a value from '
+                                             'outside, `hermetic` only from the '
+                                             "skeleton's own bodies"])
                     if mname == 'to_string' and mvis == 'hermetic':
                         raise FzError("'%s.to_string' cannot be hermetic - it is the "
                                       "skeleton's printable face, and print() calls it "
@@ -474,7 +724,11 @@ class Parser:
                 self.expect(';')
                 if mvis is None:
                     raise FzError("field '%s' of skeleton '%s' needs whory or hermetic "
-                                  "before its type" % (fname, name), fline)
+                                  "before its type" % (fname, name), fline,
+                                  help='write `whory %s %s;` - the visibility comes '
+                                       'before the type' % (tname(ftype), fname),
+                                  notes=['fields are read as `d.%s` from outside only '
+                                         'when they are whory' % fname])
                 fields.append({'name': fname, 'type': ftype, 'vis': mvis,
                                'init': init, 'line': fline})
         self.expect('}')
@@ -544,12 +798,14 @@ class Parser:
             self.adv()
             ty = self.parse_type()
             if self.tok()[0] != 'ID': self.err('expected a name after the type')
+            _ncol = self.col()
             nm = self.adv()[1]
             init = None
             if self.at('='):
                 self.adv(); init = self.parse_expr()
             self.expect(';')
-            return {'t': 'Exists', 'type': ty, 'name': nm, 'init': init, 'line': line}
+            return {'t': 'Exists', 'type': ty, 'name': nm, 'init': init,
+                    'line': line, 'ncol': _ncol}
         if v == 'horseback':
             self.adv()
             e = self.parse_expr()
@@ -597,6 +853,22 @@ class Parser:
             return self._incdec(nm, op, line)
         if v == '{': return self.parse_block()
         if v == ';': self.adv(); return {'t': 'Block', 'body': [], 'line': line}
+        # `int x = 5;` - a declaration that forgot `exists`. It is the first
+        # mistake anyone makes in this language, so name the fix outright
+        # instead of reporting "unexpected 'int'".
+        if v in ('int', 'string', 'bool', 'float'):
+            nxt = self.tok(1)
+            if nxt[0] == 'ID':
+                self.err('a declaration needs `exists` before the type',
+                         help='write `exists %s %s = ...;`' % (v, nxt[1]),
+                         notes=['`exists` is what creates a variable - without it '
+                                'the compiler finds a type where a statement '
+                                'should begin'],
+                         label='missing `exists`', width=len(v))
+            self.err('`%s` is a type, not a statement' % v,
+                     help='a type belongs in a declaration: `exists %s x = ...;`' % v,
+                     notes=['to call a procedure, write its name and arguments: '
+                            '`f(x);`'])
         e = self.parse_expr()
         if self.at('++') or self.at('--'):
             op = self.adv()[1][0]; self.expect(';')
@@ -652,11 +924,15 @@ class Parser:
             if self.at('.'):
                 line = self.line(); self.adv()
                 if self.tok()[0] not in ('ID', 'KW'): self.err('expected a field or method name after .')
+                _nt = self.tok()
                 nm = self.adv()[1]
+                ncol = _nt[3] if len(_nt) > 3 else 0
                 if self.at('('):
-                    e = {'t': 'MethodCall', 'obj': e, 'name': nm, 'args': self.parse_args(), 'line': line}
+                    e = {'t': 'MethodCall', 'obj': e, 'name': nm,
+                         'args': self.parse_args(), 'line': line, 'col': ncol}
                 else:
-                    e = {'t': 'Field', 'obj': e, 'name': nm, 'line': line}
+                    e = {'t': 'Field', 'obj': e, 'name': nm, 'line': line,
+                         'col': ncol}
             elif self.at('['):
                 line = self.line(); self.adv()
                 idx = self.parse_expr(); self.expect(']')
@@ -699,12 +975,15 @@ class Parser:
         if t[0] == 'KW' and t[1] == 'my':
             self.adv(); return {'t': 'Var', 'name': 'my', 'line': line}
         if t[0] == 'KW' and t[1] in ('range', 'print', 'println', 'free', 'to_string'):
-            self.adv(); return {'t': 'Call', 'name': t[1], 'args': self.parse_args(), 'line': line}
+            self.adv()
+            return {'t': 'Call', 'name': t[1], 'args': self.parse_args(),
+                    'line': line, 'col': t[3] if len(t) > 3 else 0}
         if t[0] == 'KW' and t[1] == 'new':
             self.adv()
             if self.tok()[0] != 'ID': self.err('expected a skeleton name after new')
             nm = self.adv()[1]
-            return {'t': 'New', 'name': nm, 'args': self.parse_args(), 'line': line}
+            return {'t': 'New', 'name': nm, 'args': self.parse_args(),
+                    'line': line, 'col': t[3] if len(t) > 3 else 0}
         if t[0] == 'ID':
             self.adv()
             if self.at('('):
@@ -722,7 +1001,10 @@ class Parser:
                     break
             self.expect(']')
             return {'t': 'ArrayLit', 'elems': elems, 'line': line}
-        self.err('unexpected %r' % t[1])
+        self.err('unexpected %r' % t[1],
+                 help=did_you_mean(str(t[1]), sorted(KEYWORDS)),
+                 notes=['if this is a name you meant to use, check its spelling '
+                        'and that it was declared in this scope'])
 
 
 # ---------------------------------------------------------------- types
@@ -760,6 +1042,9 @@ def widen(code, src, dst):
     if src == dst:
         return code
     return coerce(code, src, dst)
+
+
+TYPENAMES = ['int', 'float', 'bool', 'string', 'void']
 
 
 def tname(t):
@@ -1135,9 +1420,28 @@ def cstr(s):
     return ''.join(out)
 
 
+# the method names each receiver answers to, kept as plain lists so an
+# unknown one can be answered with "did you mean ...?" instead of a wall
+STR_METHODS = [
+    'substr', 'index_of', 'last_index_of', 'contains', 'starts_with',
+    'ends_with', 'upper', 'lower', 'trim', 'repeat', 'copy', 'to_int', 'len',
+    'split', 'count', 'replace', 'replace_first', 'strip_prefix',
+    'strip_suffix', 'chars', 'lines', 'words', 'reverse', 'capitalize',
+    'is_empty', 'is_digit', 'is_alpha', 'is_space', 'byte_at', 'bytes',
+]
+MAP_METHODS = ['set', 'get', 'get_or', 'has', 'remove', 'clear', 'keys',
+               'values', 'len']
+ARR_METHODS = [
+    'push', 'pop', 'insert', 'remove_at', 'clear', 'len', 'first', 'last',
+    'slice', 'count', 'concat', 'copy', 'fill', 'unique', 'shuffle',
+    'binary_search', 'join', 'sum', 'avg', 'min', 'max', 'reverse', 'sort',
+]
+
+
 class Env:
     def __init__(self, parent=None, cls=None):
         self.vars, self.parent, self.cls = {}, parent, cls
+        self.decl = {}          # name -> line it was declared on, for errors
 
     def get(self, n):
         e = self
@@ -1196,6 +1500,67 @@ class Compiler:
     def add_temp(self, name, t):
         self.temps.append((name, t))
         return name
+
+    # ---- diagnostics: every "no such name" can name the right one instead
+    def names_in_scope(self, env):
+        """every name that would resolve at this point, innermost first"""
+        out, e = [], env
+        while e is not None:
+            out.extend(e.vars.keys())
+            e = e.parent
+        out.extend(self.fn.keys())
+        out.extend(self.sk.keys())
+        out.extend(self.ch.keys())
+        out.extend(self.tr.keys())
+        out.extend(STDLIB.keys())
+        return out
+
+    def no_name(self, name, line, env, declaring=False, col=0):
+        """`there exists no 'x' here`, plus the nearest name that does exist"""
+        e = FzError("there exists no '%s' here" % name, line, col,
+                    label='not found in this scope', width=len(name))
+        near = did_you_mean(name, self.names_in_scope(env))
+        if near:
+            e.advise(near)
+        if declaring:
+            e.advise('to create it here, write `exists <type> %s = ...;`' % name)
+            e.with_notes('a variable only exists from the line that declares it '
+                         'onward, and only inside the block that declares it')
+        else:
+            e.advise('a name is visible from the line that declares it onward, '
+                     'and only inside the block that declares it')
+        return e
+
+    def trait_gap(self, skname, trname):
+        """every reason `skname` does not satisfy `trname`, in words; [] if none"""
+        s, t = self.sk.get(skname), self.tr.get(trname)
+        if not s or not t:
+            return []
+        out, have = [], {m['name']: m for m in s['methods']}
+        for want in t['methods']:
+            got = have.get(want['name'])
+            if got is None:
+                out.append('`%s` has no procedure `%s`' % (skname, want['name']))
+                continue
+            if got.get('vis') == 'hermetic':
+                out.append('`%s.%s` is hermetic' % (skname, want['name']))
+                continue
+            gp = [tname(x[0]) for x in got['params']]
+            wp = [tname(x[0]) for x in want['params']]
+            if gp != wp:
+                out.append('`%s.%s` takes (%s), the trait wants (%s)'
+                           % (skname, want['name'], ', '.join(gp), ', '.join(wp)))
+            elif tname(got['ret']) != tname(want['ret']):
+                out.append('`%s.%s` returns %s, the trait wants %s'
+                           % (skname, want['name'], tname(got['ret']),
+                              tname(want['ret'])))
+        return out
+
+    def sig_of(self, f):
+        """the shape a call has to match: `add(int a, string b): int`"""
+        ps = ', '.join('%s %s' % (tname(x[0]), x[1]) for x in f.get('params', []))
+        return '%s(%s): %s' % (f.get('name', '?'), ps,
+                               tname(f.get('ret', ('void',))))
 
     def escape(self, name):
         self.temps = [(n, t) for (n, t) in self.temps if n != name]
@@ -1587,7 +1952,9 @@ class Compiler:
                       'last_index_of, contains, starts_with, ends_with, upper, lower, '
                       'trim, repeat, copy, to_int, len, split, count, replace, replace_first, '
                       'strip_prefix, strip_suffix, chars, lines, words, reverse, '
-                      'capitalize, is_empty, is_digit, is_alpha, is_space, byte_at, bytes' % nm, ln)
+                      'capitalize, is_empty, is_digit, is_alpha, is_space, byte_at, bytes' % nm, ln,
+                      help=did_you_mean(nm, STR_METHODS),
+                      notes=['`len` is a field, not a call: `s.len`, not `s.len()`'])
 
     def map_method(self, o, t, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -1644,7 +2011,9 @@ class Compiler:
             if args: raise FzError('values takes no arguments', ln)
             return self.hold('fz_map_vals_%s(%s)' % (vs, o), ('array', t[2]))
         raise FzError('a map has no procedure %r - it has set, get, get_or, has, remove, '
-                      'clear, keys, values, and the field len' % nm, ln)
+                      'clear, keys, values, and the field len' % nm, ln,
+                      help=did_you_mean(nm, MAP_METHODS),
+                      notes=['`len` is a field, not a call: `m.len`'])
 
     def need(self, c, node):
         if c is None:
@@ -1669,12 +2038,25 @@ class Compiler:
                     got = m
             if got is None:
                 raise FzError("skeleton '%s' cannot be used as %s - it has no procedure '%s'"
-                              % (skname, trname, want['name']), line, col)
+                              % (skname, trname, want['name']), line, col,
+                              label='missing `%s`' % want['name'],
+                              help='add it to the skeleton: `whory %s(%s): %s { ... }`'
+                                   % (want['name'],
+                                      ', '.join('%s %s' % (tname(x[0]), x[1])
+                                                for x in want['params']),
+                                      tname(want['ret'])),
+                              notes=['`%s` promises every procedure it lists, and a '
+                                     'skeleton has to keep that promise before it can '
+                                     'be used as one' % trname])
             if got['ret'] != want['ret']:
                 raise FzError("skeleton '%s' cannot be used as %s - '%s' returns %s, "
                               "the trait wants %s"
                               % (skname, trname, want['name'],
-                                 tname(got['ret']), tname(want['ret'])), line, col)
+                                 tname(got['ret']), tname(want['ret'])), line, col,
+                              label='returns %s' % tname(got['ret']),
+                              help='change the return type of `%s` to %s, or change '
+                                   'what `%s` promises' % (want['name'],
+                                                           tname(want['ret']), trname))
             gp = [x[0] for x in got['params']]
             wp = [x[0] for x in want['params']]
             if gp != wp:
@@ -1682,10 +2064,16 @@ class Compiler:
                               "the trait wants (%s)"
                               % (skname, trname, want['name'],
                                  ', '.join(tname(x) for x in gp),
-                                 ', '.join(tname(x) for x in wp)), line, col)
+                                 ', '.join(tname(x) for x in wp)), line, col,
+                              label='parameters differ',
+                              help='parameters are matched by position and type; the '
+                                   'names do not matter')
             if got.get('vis') == 'hermetic':
                 raise FzError("skeleton '%s' cannot be used as %s - '%s' is hermetic"
-                              % (skname, trname, want['name']), line)
+                              % (skname, trname, want['name']), line,
+                              label='hermetic',
+                              help='make `%s` whory: a trait is a promise made to '
+                                   'the outside world' % want['name'])
 
     def assignable_ctx(self, dst, src, line, col=0):
         if self.is_trait(dst):
@@ -2254,6 +2642,21 @@ class Compiler:
             self.ind -= 1; self.emit('}')
 
         elif k == 'Exists':
+            # two `exists` of the same name in one block both emit `v_name`,
+            # and C refuses the second - so refuse it here, with the line of
+            # the first one
+            if node['name'] in env.vars:
+                first = env.decl.get(node['name'])
+                raise FzError("'%s' is declared twice in this block"
+                              % node['name'], node['line'],
+                              col=node.get('ncol') or node.get('col', 0),
+                              label='redeclared', width=len(node['name']),
+                              help='give the second one a different name',
+                              notes=['the first one is on line %d' % first
+                                     if first else
+                                     'both are in the same block, so both would '
+                                     'compile to the same C variable'])
+            env.decl[node['name']] = node['line']
             t = node['type']
             if t[0] == 'task':
                 init = node['init']
@@ -2280,8 +2683,24 @@ class Compiler:
                 c, ct, tmp = self.expr(node['init'], env, t)
                 self.need(c, node['init'])
                 if not assignable(t, ct):
-                    raise FzError("'%s' exists as %s, but you gave it %s"
-                                  % (node['name'], tname(t), tname(ct)), node['line'])
+                    e = FzError("'%s' exists as %s, but you gave it %s"
+                                % (node['name'], tname(t), tname(ct)), node['line'],
+                                label='%s' % tname(ct),
+                                help='`%s` was declared %s, so it takes a %s'
+                                     % (node['name'], tname(t), tname(t)))
+                    gap = []
+                    if ct[0] == 'class' and t[0] == 'class':
+                        gap = self.trait_gap(ct[1], t[1])
+                    if gap:
+                        e.help = (['`%s` cannot be used as `%s` yet:' % (ct[1], t[1])]
+                                  + ['  - ' + g for g in gap])
+                        e.notes.append('a skeleton becomes usable as a trait once it '
+                                       'has every procedure the trait lists, whory, '
+                                       'with the same parameters and return type')
+                    elif t[0] in ('int', 'float', 'string', 'bool'):
+                        e.notes.append('convert it first: `to_string(n)` turns a '
+                                       'number into a string')
+                    raise e
                 c = widen(c, ct, t)
                 if is_owned(t) and tmp is None:
                     c = self.unborrow(c, t, node['init'], node['line'], 'another variable')
@@ -2310,11 +2729,18 @@ class Compiler:
             if tgt['t'] == 'Var':
                 slot = env.get(tgt['name'])
                 if slot is None:
-                    raise FzError("there exists no '%s' here" % tgt['name'], node['line'])
+                    raise self.no_name(tgt['name'], node['line'], env,
+                                       declaring=True, col=tgt.get('col', 0))
                 tt, cn = slot
                 if not assignable(tt, ct):
                     raise FzError("cannot put %s into %s '%s'"
-                                  % (tname(ct), tname(tt), tgt['name']), node['line'])
+                                  % (tname(ct), tname(tt), tgt['name']), node['line'],
+                                  label='%s' % tname(ct),
+                                  help='`%s` was declared %s, and a variable keeps '
+                                       'its type for its whole life'
+                                       % (tgt['name'], tname(tt)),
+                                  notes=['convert first: `to_string(n)` turns a number '
+                                         'into a string'])
                 if is_owned(tt) and not alias:
                     if self.is_elem(node['value']) and tmp is None:
                         c = self.unborrow(widen(c, ct, tt), tt, node['value'],
@@ -2400,7 +2826,8 @@ class Compiler:
             if tgt['t'] == 'Var':
                 slot = env.get(tgt['name'])
                 if slot is None:
-                    raise FzError("there exists no '%s' here" % tgt['name'], node['line'])
+                    raise self.no_name(tgt['name'], node['line'], env,
+                                       declaring=True, col=tgt.get('col', 0))
                 tt, lv = slot
             elif tgt['t'] == 'Field':
                 oc, ot, _ = self.expr(tgt['obj'], env)
@@ -2439,7 +2866,12 @@ class Compiler:
                 raise FzError('%s= only works on numbers and strings, not %s'
                               % (op, tname(tt)), node['line'])
             elif not assignable(tt, ct):
-                raise FzError('cannot put %s into %s' % (tname(ct), tname(tt)), node['line'])
+                raise FzError('cannot put %s into %s' % (tname(ct), tname(tt)),
+                              node['line'], label='%s' % tname(ct),
+                              help='the container holds %s, so only %s fits'
+                                   % (tname(tt), tname(tt)),
+                              notes=['an array is fixed to one element type for its '
+                                     'whole life'])
             elif tt == ('float',):
                 self.emit('%s = %s %s (double)(%s);' % (lv, lv, op, c))
             elif op == '+':
@@ -2467,7 +2899,12 @@ class Compiler:
             c, ct, _ = self.expr(node['cond'], env)
             self.need(c, node['cond'])
             if ct != ('bool',):
-                raise FzError("if needs a bool, got %s" % tname(ct), node['line'])
+                raise FzError("if needs a bool, got %s" % tname(ct), node['line'],
+                              label='%s, not bool' % tname(ct),
+                              help='compare it: `if (x == 0)`, `if (s == "")`, `if (!b)`',
+                              notes=['there is no truthiness here - a number is not a '
+                                     'condition, and neither is a string',
+                                     '`=` assigns, `==` compares'])
             tv = self.newtmp('c')
             self.emit('int %s = %s;' % (tv, c))
             self.flush()
@@ -2484,7 +2921,11 @@ class Compiler:
             c, ct, _ = self.expr(node['cond'], env)
             self.need(c, node['cond'])
             if ct != ('bool',):
-                raise FzError("while needs a bool, got %s" % tname(ct), node['line'])
+                raise FzError("while needs a bool, got %s" % tname(ct), node['line'],
+                              label='%s, not bool' % tname(ct),
+                              help='compare it: `while (x < 10)`, or loop with '
+                                   '`forall i in range(0, n)`',
+                              notes=['`=` assigns, `==` compares'])
             tv = self.newtmp('c')
             self.emit('int %s = %s;' % (tv, c))
             self.flush()
@@ -2629,7 +3070,18 @@ class Compiler:
             missing = [v['name'] for v in ch['variants'] if v['name'] not in seen]
             if missing:
                 raise FzError("match on '%s' does not handle: %s"
-                              % (ch['name'], ', '.join(missing)), node['line'])
+                              % (ch['name'], ', '.join(missing)), node['line'],
+                              label='missing %s' % ', '.join(missing),
+                              help='add %s to this match: %s'
+                                   % ('an arm' if len(missing) == 1 else 'arms',
+                                      ' '.join('%s { ... }'
+                                               % ('| ' + v if i == 0 else v)
+                                               for i, v in enumerate(missing))),
+                              notes=['a match on a choice has to cover every '
+                                     'variant - that is what makes it total',
+                                     '`%s` has: %s'
+                                     % (ch['name'],
+                                        ', '.join(v['name'] for v in ch['variants']))])
             self.ind -= 1
             self.emit('}')
 
@@ -2642,19 +3094,31 @@ class Compiler:
             raise FzError('unknown statement %r' % k, node.get('line', 0))
 
     # ---- lookups
-    def field_of(self, skname, fname, line):
+    def field_of(self, skname, fname, line, col=0):
         s = self.sk.get(skname)
-        if s is None: raise FzError("there is no skeleton called '%s'" % skname, line)
+        if s is None:
+            raise FzError("there is no skeleton called '%s'" % skname, line, col,
+                          help=did_you_mean(skname, list(self.sk)))
         for f in s['fields']:
             if f['name'] == fname: return f
-        raise FzError("skeleton '%s' has no field '%s'" % (skname, fname), line)
+        raise FzError("skeleton '%s' has no field '%s'" % (skname, fname), line, col,
+                      label='no such field', width=len(fname),
+                      help=did_you_mean(fname, [f['name'] for f in s['fields']]),
+                      notes=['`%s` has the fields %s'
+                             % (skname, ', '.join(f['name'] for f in s['fields']) or '(none)')])
 
-    def method_of(self, skname, mname, line):
+    def method_of(self, skname, mname, line, col=0):
         s = self.sk.get(skname)
-        if s is None: raise FzError("there is no skeleton called '%s'" % skname, line)
+        if s is None:
+            raise FzError("there is no skeleton called '%s'" % skname, line, col,
+                          help=did_you_mean(skname, list(self.sk)))
         for m in s['methods']:
             if m['name'] == mname: return m
-        raise FzError("skeleton '%s' has no procedure '%s'" % (skname, mname), line)
+        raise FzError("skeleton '%s' has no procedure '%s'" % (skname, mname), line, col,
+                      label='no such procedure', width=len(mname),
+                      help=did_you_mean(mname, [m['name'] for m in s['methods']]),
+                      notes=['`%s` has the procedures %s'
+                             % (skname, ', '.join(m['name'] for m in s['methods']) or '(none)')])
 
     def skel_to_string(self, t, c, node):
         """The printable face of a skeleton.
@@ -2720,7 +3184,8 @@ class Compiler:
                 return (self.result_slot[1], self.result_slot[0], None)
             slot = env.get(node['name'])
             if slot is None:
-                raise FzError("there exists no '%s' here" % node['name'], node['line'])
+                raise self.no_name(node['name'], node['line'], env,
+                                   col=node.get('col', 0))
             return (slot[1], slot[0], None)
 
         if k == 'Unary':
@@ -2793,7 +3258,14 @@ class Compiler:
                     m = numeric(lt, rt)
                     e = '(%s == %s)' % (coerce(lc, lt, m), coerce(rc, rt, m))
                 else:
-                    raise FzError('cannot compare %s with %s' % (tname(lt), tname(rt)), node['line'])
+                    raise FzError('cannot compare %s with %s'
+                                  % (tname(lt), tname(rt)), node['line'],
+                                  label='%s vs %s' % (tname(lt), tname(rt)),
+                                  help='both sides of a comparison have to be the '
+                                       'same kind of thing',
+                                  notes=['strings compare with == and !=, and order '
+                                         'with < and >',
+                                         'a number never compares equal to a string'])
                 if op == '!=': e = '(!%s)' % e
                 return (e, ('bool',), None)
 
@@ -2831,7 +3303,8 @@ class Compiler:
                 raise FzError('a map has no field %r - only len' % node['name'], node['line'])
             if ot[0] != 'class':
                 raise FzError('%s has no fields' % tname(ot), node['line'])
-            f = self.field_of(ot[1], node['name'], node['line'])
+            f = self.field_of(ot[1], node['name'], node['line'],
+                              node.get('col', 0))
             self.check_vis(f, ot[1], env, node['line'])
             o = self.materialize(oc, ot)
             return ('%s->f_%s' % (o, node['name']), f['type'], None)
@@ -2910,12 +3383,25 @@ class Compiler:
         if k == 'New':
             s = self.sk.get(node['name'])
             if s is None:
-                raise FzError("there is no skeleton called '%s'" % node['name'], node['line'])
+                raise FzError("there is no skeleton called '%s'" % node['name'],
+                              node['line'],
+                              help=did_you_mean(node['name'], list(self.sk)),
+                              notes=['a skeleton is declared with `whory skeleton '
+                                     'Name { ... }` or `hermetic skeleton Name { ... }`'])
             self.vis_ok(s, 'skeleton', node['line'])
             params = self.ctor_params(s)
             if len(node['args']) != len(params):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
-                              % (node['name'], len(params), len(node['args'])), node['line'])
+                              % (node['name'], len(params), len(node['args'])),
+                              node['line'], col=node.get('col', 0),
+                              label='%d given' % len(node['args']),
+                              width=len(node['name']),
+                              help='the constructor is `new %s(%s)`'
+                                   % (node['name'],
+                                      ', '.join('%s %s' % (tname(x[0]), x[1])
+                                                for x in params)),
+                              notes=['arguments are matched by position and every '
+                                     'one of them is required'])
             argv = []
             for a, (pt, pn, _) in zip(node['args'], params):
                 c, t, tmp = self.expr(a, env)
@@ -3073,14 +3559,20 @@ class Compiler:
                 raise FzError('an array has no procedure %r - it has push, pop, insert, '
                               'remove, clear, reverse, contains, index_of, sort, len, '
                               'first, last, slice, count, concat, copy, fill, unique, '
-                              'shuffle, binary_search, join, sum, avg, min, max' % nm, ln)
+                              'shuffle, binary_search, join, sum, avg, min, max' % nm, ln,
+                              help=did_you_mean(nm, ARR_METHODS),
+                              notes=['`len` is a field, not a call: `a.len`'])
             if ot[0] != 'class':
                 raise FzError('%s has no procedures' % tname(ot), node['line'])
-            m = self.method_of(ot[1], nm, node['line'])
+            m = self.method_of(ot[1], nm, node['line'], node.get('col', 0))
             self.check_vis(m, ot[1], env, node['line'])
             if len(node['args']) != len(m['params']):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
-                              % (nm, len(m['params']), len(node['args'])), node['line'])
+                              % (nm, len(m['params']), len(node['args'])), node['line'],
+                              label='%d given' % len(node['args']),
+                              help='the signature is `%s`' % self.sig_of(m),
+                              notes=['a procedure of `%s` is called on a value: '
+                                     '`d.%s(...)`' % (ot[1], nm)])
             argv = []
             for i, (a, (pt, pn, _)) in enumerate(zip(node['args'], m['params'])):
                 c, t, tmp = self.expr(a, env)
@@ -3230,7 +3722,14 @@ class Compiler:
                 spec = STDLIB.get(nm) or FSTDLIB[nm]
                 if len(node['args']) != len(spec['args']):
                     raise FzError("'%s' takes %d argument(s), you gave %d"
-                                  % (nm, len(spec['args']), len(node['args'])), node['line'])
+                                  % (nm, len(spec['args']), len(node['args'])),
+                                  node['line'],
+                                  label='%d given' % len(node['args']),
+                                  help='`%s(%s)`'
+                                       % (nm, ', '.join(tname(x) for x in spec['args'])),
+                                  notes=['`%s` is a builtin: it is always in scope, '
+                                         'and a procedure you write with the same name '
+                                         'shadows it' % nm])
                 sargv, stypes = [], []
                 for a, pt in zip(node['args'], spec['args']):
                     c, t, tmp = self.expr(a, env, pt)
@@ -3275,10 +3774,20 @@ class Compiler:
                     return (None, ('void',), None)
                 return self.hold(scall, spec['ret'])
             if f is None:
-                raise FzError("there is no procedure called '%s'" % nm, node['line'])
+                raise FzError("there is no procedure called '%s'" % nm, node['line'],
+                              help=did_you_mean(nm, list(self.fn) + list(STDLIB)
+                                                + list(FSTDLIB)),
+                              notes=['a procedure is declared with `whory name(int a): int { ... }`',
+                                     'the builtins are always in scope: abs, min, max, '
+                                     'clamp, sqrt, pow, random, seed, print, println, '
+                                     'to_string, free, range, args'])
             if len(node['args']) != len(f['params']):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
-                              % (nm, len(f['params']), len(node['args'])), node['line'])
+                              % (nm, len(f['params']), len(node['args'])), node['line'],
+                              col=node.get('col', 0),
+                              label='%d given' % len(node['args']),
+                              width=len(nm),
+                              help='the signature is `%s`' % self.sig_of(f))
             argv, mapping = [], {}
             for a, (pt, pn, _) in zip(node['args'], f['params']):
                 c, t, tmp = self.expr(a, env, None if self.is_trait(pt) else pt)
@@ -3361,12 +3870,41 @@ class Auditor:
 
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
-        self.notes = []          # (kind, line, col, msg)
+        self.notes = []          # (kind, line, col, msg, file, help, notes, label)
         self.scopes = []
+        self.params = set()      # parameters of the body being walked, still unread
+        self.owner = None
         self.curfile = fname
+        self._src = {}           # file -> lines, read once, for caret placement
 
-    def note(self, kind, line, col, msg):
-        self.notes.append((kind, line, col or 0, msg, self.curfile))
+    def lines_of(self, f):
+        if f not in self._src:
+            try:
+                self._src[f] = open(f, encoding='utf-8').read().splitlines()
+            except (OSError, TypeError):
+                self._src[f] = []
+        return self._src[f]
+
+    def col_of(self, line, name, fallback=0):
+        """the column the name actually sits at on that line.
+
+        A statement node records where the statement starts, which is `exists`
+        rather than the variable - pointing the caret at the name is worth the
+        one string search.
+        """
+        src = self.lines_of(self.curfile)
+        if 0 < line <= len(src):
+            # whole words only: `find('x')` would land inside `exists`
+            m = re.search(r'\b%s\b' % re.escape(name), src[line - 1])
+            if m:
+                return m.start() + 1
+        return fallback
+
+    def note(self, kind, line, col, msg, help=None, notes=None, label=None,
+             width=1):
+        """a warning is a message plus the thing to do about it"""
+        self.notes.append((kind, line, col or 0, msg, self.curfile,
+                           _as_list(help), _as_list(notes), label, width))
 
     def run(self):
         # Top-level statements share ONE scope for the whole file. Resetting it
@@ -3376,12 +3914,14 @@ class Auditor:
             self.curfile = it.get('file', self.fname)
             if it['t'] == 'Function':
                 saved = self.scopes
-                self.walk_block(it['body'], params=[p[1] for p in it['params']])
+                self.walk_block(it['body'], params=[p[1] for p in it['params']],
+                                owner=it['name'])
                 self.scopes = saved
             elif it['t'] == 'Skeleton':
                 saved = self.scopes
                 for m in it['methods']:
-                    self.walk_block(m['body'], params=[p[1] for p in m['params']])
+                    self.walk_block(m['body'], params=[p[1] for p in m['params']],
+                                    owner='%s.%s' % (it['name'], m['name']))
                 self.scopes = saved
                 self.dead_hermetic(it)
             elif it['t'] == 'Stmt':
@@ -3422,7 +3962,12 @@ class Auditor:
                 self.note('warn', m['line'], m.get('col', 0),
                           "'%s.%s' is hermetic and nothing else in '%s' calls it - "
                           "only its own body could, so it can never run"
-                          % (sk['name'], m['name'], sk['name']))
+                          % (sk['name'], m['name'], sk['name']),
+                          help="make it `whory` if outside code should call it, or "
+                               "call it from another procedure of '%s'" % sk['name'],
+                          notes=['`hermetic` is private to the skeleton: no other '
+                                 'skeleton and no free procedure may call it'],
+                          label='never called')
 
     def close_scope(self, line=0):
         if not self.scopes:
@@ -3430,28 +3975,66 @@ class Auditor:
         scope = self.scopes.pop()
         for name, (ln, used, col) in scope.items():
             if not used:
-                self.note('warn', ln, col, "'%s' is declared but never used" % name)
+                self.note('warn', ln, self.col_of(ln, name, col),
+                          "'%s' is declared but never used" % name,
+                          help='delete the declaration, or use the value',
+                          notes=['an `exists` with no reader still runs its '
+                                 'initializer and still owns whatever it holds'],
+                          label='never read', width=len(name))
 
-    def walk_block(self, blk, params=()):
-        self.scopes = [{}]
+    def walk_block(self, blk, params=(), owner=None):
+        # a procedure body opens a scope of its own; a nested block opens one on
+        # top of what is already there, so outer names stay visible and can be
+        # reported as shadowed
+        is_body = bool(params) or owner is not None
+        if is_body:
+            self.params = set(params)   # still never read
+            self.owner = owner
+        self.scopes.append({})
         for p in params:
-            self.scopes[0][p] = (blk['line'], 1, 0)
+            self.scopes[-1][p] = (blk['line'], 1, 0)
         dead = False
         for st in blk['body']:
             if dead:
                 self.note('warn', st.get('line', 0), st.get('col', 0),
-                          'this statement can never run - the block already ended')
+                          'this statement can never run - the block already ended',
+                          help='delete it, or move it above the `return`, `break` '
+                               'or `continue` that ends the block early',
+                          label='unreachable')
                 continue
             self.walk_stmt(st)
             if st['t'] in ('Return', 'Break', 'Continue'):
                 dead = True
+        for p in (sorted(self.params) if is_body else []):
+            self.note('warn', blk['line'], self.col_of(blk['line'], p, 0),
+                      "parameter '%s' is never used" % p,
+                      help="drop '%s' from the signature, or read it - every caller "
+                           "has to pass it either way" % p,
+                      notes=['it is part of the signature of `%s`'
+                             % (self.owner or 'this procedure')],
+                      label='never read', width=len(p))
+        if is_body:
+            self.params, self.owner = set(), None
         self.close_scope(blk['line'])
 
     def declare(self, name, line, col):
-        if self.scopes:
-            self.scopes[-1][name] = (line, 0, col)
+        if not self.scopes:
+            return
+        for outer in self.scopes[:-1]:
+            if name in outer:
+                self.note('warn', line, self.col_of(line, name, col),
+                          "'%s' shadows the '%s' declared on line %d"
+                          % (name, name, outer[name][0]),
+                          help='rename one of them - from this line on, the outer '
+                               "'%s' can no longer be reached" % name,
+                          notes=['shadowing is legal, and is almost never what was '
+                                 'meant inside one procedure'],
+                          label='shadows', width=len(name))
+                break
+        self.scopes[-1][name] = (line, 0, col)
 
     def use(self, name):
+        self.params.discard(name)
         for sc in reversed(self.scopes):
             if name in sc:
                 ln, _, col = sc[name]
@@ -3512,6 +4095,23 @@ class Auditor:
             self.walk_block(n)
         elif k == 'Free':
             self.walk_expr(n['e'])
+        else:
+            # a statement kind this pass does not model: still walk the blocks
+            # and expressions inside it, so nothing looks unused by accident
+            for v in n.values():
+                if isinstance(v, dict):
+                    if v.get('t') == 'Block':
+                        self.walk_block(v)
+                    elif 't' in v:
+                        self.walk_expr(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if not isinstance(x, dict):
+                            continue
+                        if x.get('t') == 'Block':
+                            self.walk_block(x)
+                        elif 't' in x:
+                            self.walk_expr(x)
 
     # free functions that hand back memory you have to free
     OWNS_CALL = {'split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line',
@@ -3532,11 +4132,20 @@ class Auditor:
         if k == 'Call' and e['name'] in self.OWNS_CALL:
             self.note('warn', e.get('line', 0), e.get('col', 0),
                       "the result of '%s' is thrown away - it is owned, so free it"
-                      % e['name'])
+                      % e['name'],
+                      help="either hold it: `exists string s = %s(...);` and free it "
+                           "later, or free it on the spot: `free(%s(...));`"
+                           % (e['name'], e['name']),
+                      notes=['this allocates, and nothing keeps the pointer - the '
+                             'block is gone for good'], label='leaked')
         elif k == 'MethodCall' and e['name'] in self.OWNS_METHOD:
             self.note('warn', e.get('line', 0), e.get('col', 0),
                       "the result of .%s() is thrown away - it is owned, so free it"
-                      % e['name'])
+                      % e['name'],
+                      help="free it on the spot: `free(x.%s(...));`, or keep it in a "
+                           "variable" % e['name'],
+                      notes=['`.%s()` builds a new string; the receiver is untouched'
+                             % e['name']], label='leaked')
 
     def walk_expr(self, e):
         if e is None:
@@ -3567,6 +4176,17 @@ class Auditor:
         elif k == 'ArrayLit':
             for x in e['elems']:
                 self.walk_expr(x)
+        else:
+            # an expression kind this pass does not model (`horseback`,
+            # `wait`, a cast): walk its children anyway, or a name read only
+            # inside it is reported as never read
+            for v in e.values():
+                if isinstance(v, dict):
+                    self.walk_expr(v)
+                elif isinstance(v, list):
+                    for x in v:
+                        if isinstance(x, dict):
+                            self.walk_expr(x)
 
 
 def compile_source(src, fname):
@@ -3576,7 +4196,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.4.0'
+VERSION = '3.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -3769,14 +4389,19 @@ def main():
         return fzfmt.main(argv[1:])
 
     ap = argparse.ArgumentParser(prog='fz', add_help=False)
-    ap.add_argument('file')
+    ap.add_argument('file', nargs='?')
     ap.add_argument('-o', '--output')
     ap.add_argument('--emit-c', action='store_true')
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--run', action='store_true')
     ap.add_argument('--tokens', action='store_true')
     ap.add_argument('--ast', action='store_true')
-    ap.add_argument('--audit', action='store_true', help='report unused locals and dead code')
+    ap.add_argument('--audit', action='store_true',
+                    help='print the warnings and a count of them (warnings are on by default)')
+    ap.add_argument('-W', '--no-warn', action='store_true',
+                    help='silence every warning')
+    ap.add_argument('--explain', metavar='CODE',
+                    help='explain a diagnostic code, e.g. --explain FZ0002')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
     ap.add_argument('--threads', type=int, default=0,
                     help='cap the horseback worker pool (default: one per core)')
@@ -3799,6 +4424,12 @@ def main():
     if a.threads:
         os.environ['FZ_THREADS'] = str(a.threads)
 
+    if a.explain:
+        sys.stdout.write(explain(a.explain) + '\n')
+        return 0
+    if not a.file:
+        ap.error('no input file (fz FILE, or --explain CODE)')
+
     try:
         src = open(a.file).read()
     except FileNotFoundError:
@@ -3812,17 +4443,27 @@ def main():
     try:
         toks = lex(src, a.file)
         items = Parser(toks, a.file).parse_program()
-        if a.audit:
-            audited = expand_uses(items, a.file)
-            notes = Auditor(audited, a.file).run()
-            for kind, ln, col, msg, fn in notes:
-                frame = format_error(FzError(msg, ln, col, fn), fn)
-                frame = re.sub(r'^error\[FZ\d+\]', 'warning', frame)
-                sys.stderr.write(frame + '\n')
-            if notes:
-                sys.stderr.write('%d note(s) from the audit pass\n' % len(notes))
+        # ---- warnings: the audit pass runs on every compile now, not only
+        #      under --audit. It never changes what is emitted, so a warning
+        #      can never be the reason a build fails.
+        if not a.no_warn or a.audit:
+            try:
+                notes = Auditor(expand_uses(items, a.file), a.file).run()
+            except Exception:
+                notes = []      # a warning must never take a build down with it
+            notes.sort(key=lambda n: (n[4] or '', n[1], n[2]))
+            for kind, ln, col, msg, fn, helps, extra, label, width in notes:
+                sys.stderr.write(format_warning(msg, ln, col, fn, a.file,
+                                                help=helps, notes=extra,
+                                                label=label, width=width) + '\n')
+            if a.audit and notes:
+                sys.stderr.write('%d warning(s) generated\n' % len(notes))
     except FzError as e:
         sys.stderr.write(format_error(e, a.file) + '\n')
+        code = error_code(e.msg)
+        if code != 'FZ0000':
+            sys.stderr.write('fz: for more about this, try `fz --explain %s`\n'
+                             % code)
         return 1
 
     if a.tokens:
@@ -3840,6 +4481,10 @@ def main():
         csrc = comp.generate()
     except FzError as e:
         sys.stderr.write(format_error(e, a.file) + '\n')
+        code = error_code(e.msg)
+        if code != 'FZ0000':
+            sys.stderr.write('fz: for more about this, try `fz --explain %s`\n'
+                             % code)
         return 1
 
     cpath = a.output or os.path.splitext(a.file)[0] + '.c'

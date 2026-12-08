@@ -3,7 +3,7 @@ cd "$(dirname "$0")/.."
 pass=0; fail=0
 check() {
   local name="$1" expect="$2" got
-  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  got=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null)
   if [ "$got" = "$expect" ]; then
     echo "  PASS  $name"; pass=$((pass+1))
   else
@@ -40,7 +40,7 @@ checkaudit() {
 # same as check, but stderr must be empty: no leak report, no warnings
 checkclean() {
   local name="$1" expect="$2" got err
-  err=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1 >/tmp/fz_clean_out)
+  err=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>&1 >/tmp/fz_clean_out)
   got=$(cat /tmp/fz_clean_out)
   if [ "$got" = "$expect" ] && [ -z "$err" ]; then
     echo "  PASS  $name (no leaks)"; pass=$((pass+1))
@@ -56,7 +56,7 @@ checkclean() {
 # lines as a set rather than as a sequence
 checkset() {
   local name="$1" expect="$2" got
-  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null | sort)
+  got=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null | sort)
   if [ "$got" = "$(printf '%s\n' "$expect" | sort)" ]; then
     echo "  PASS  $name"; pass=$((pass+1))
   else
@@ -69,7 +69,7 @@ checkset() {
 # ...and it must also be leak-free
 checksetclean() {
   local name="$1" expect="$2" got err
-  err=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1 >/tmp/fz_set_out)
+  err=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>&1 >/tmp/fz_set_out)
   got=$(sort /tmp/fz_set_out)
   if [ "$got" = "$(printf '%s\n' "$expect" | sort)" ] && [ -z "$err" ]; then
     echo "  PASS  $name (no leaks)"; pass=$((pass+1))
@@ -86,7 +86,7 @@ checksetclean() {
 # runs the program and checks the exit status as well as stdout
 checkexit() {
   local name="$1" want_rc="$2" expect="$3" got rc
-  got=$(python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  got=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null)
   rc=$?
   if [ "$got" = "$expect" ] && [ "$rc" = "$want_rc" ]; then
     echo "  PASS  $name (exit $rc)"; pass=$((pass+1))
@@ -102,7 +102,7 @@ checkexit() {
 # no display. Real code path, no monitor.
 checkgfx() {
   local name="$1" expect="$2" got err
-  err=$(SDL_VIDEODRIVER=offscreen python3 flowerzzz.py "tests/$name.fz" --gfx --run 2>&1 >/tmp/fz_gfx_out)
+  err=$(SDL_VIDEODRIVER=offscreen python3 flowerzzz.py --no-warn "tests/$name.fz" --gfx --run 2>&1 >/tmp/fz_gfx_out)
   got=$(cat /tmp/fz_gfx_out)
   if [ "$got" = "$expect" ] && [ -z "$err" ]; then
     echo "  PASS  $name (headless, no leaks)"; pass=$((pass+1))
@@ -116,7 +116,7 @@ checkgfx() {
 }
 checkin() {
   local name="$1" input="$2" expect="$3" got
-  got=$(printf "$input" | python3 flowerzzz.py "tests/$name.fz" --run 2>/dev/null)
+  got=$(printf "$input" | python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null)
   if [ "$got" = "$expect" ]; then
     echo "  PASS  $name"; pass=$((pass+1))
   else
@@ -128,7 +128,7 @@ checkin() {
 }
 checkex() {
   local name="$1" expect="$2" got err
-  err=$(python3 flowerzzz.py "examples/$name.fz" --run 2>&1 >/tmp/fz_ex_out)
+  err=$(python3 flowerzzz.py --no-warn "examples/$name.fz" --run 2>&1 >/tmp/fz_ex_out)
   got=$(cat /tmp/fz_ex_out)
   if [ "$got" = "$expect" ] && [ -z "$err" ]; then
     echo "  PASS  examples/$name (no leaks)"; pass=$((pass+1))
@@ -143,7 +143,7 @@ checkex() {
 
 checkaudit() {
   local name="$1" needle="$2" out
-  out=$(python3 flowerzzz.py "tests/$name.fz" --audit --check 2>&1)
+  out=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --audit --check 2>&1)
   if echo "$out" | grep -q "$needle"; then
     echo "  PASS  $name (audit notes: $needle)"; pass=$((pass+1))
   else
@@ -153,7 +153,7 @@ checkaudit() {
 }
 checkerr() {
   local name="$1" needle="$2" out rc
-  out=$(python3 flowerzzz.py "tests/$name.fz" --run 2>&1); rc=$?
+  out=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>&1); rc=$?
   if [ $rc -ne 0 ] && echo "$out" | grep -q "$needle"; then
     echo "  PASS  $name (rejected: $needle)"; pass=$((pass+1))
   else
@@ -381,6 +381,13 @@ fmtkeeps() {
   rm -f "$tmp"
 }
 fmtkeeps
+
+# the diagnostics suite: message text, carets, help lines, warnings
+echo
+_diag=$(bash tests/run_diag.sh 2>&1)
+printf '%s\n' "$_diag" | grep -v ' passed, ' | sed 's/^/ /'
+pass=$((pass + $(printf '%s' "$_diag" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
+fail=$((fail + $(printf '%s' "$_diag" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
 
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

@@ -495,34 +495,142 @@ free(parts);             // frees the array and all three strings
 
 See `examples/textstats.fz`.
 
-## Errors
+## Diagnostics
 
-Every diagnostic carries a code, a location and a caret:
+Every diagnostic has a code, a location, a caret on the token that is wrong, and
+then the part that matters: `= help:` lines that say what to write instead, and
+`= note:` lines that explain why the rule exists.
 
 ```
-error[FZ0004]: skeleton 'Rock' cannot be used as Speaker - it has no procedure 'speak'
-  --> demo.fz:5:7
+error[FZ0002]: there exists no 'countt' here
+  --> demo.fz:3:1
    |
- 5 | println(use_me(r));
-   |       ^
+ 3 |   countt = 5;
+   |   ^^^^^^ not found in this scope
+   = help: did you mean 'count'?
+   = help: to create it here, write `exists <type> countt = ...;`
+   = note: a name is visible from the line that declares it onward, and only
+           inside the block that declares it
 ```
 
-Codes: `FZ0001` syntax, `FZ0002` unknown or duplicate name, `FZ0003` type,
-`FZ0004` trait conformance, `FZ0005` match exhaustiveness, `FZ0006` memory,
-`FZ0007` contract.
+The caret is labelled, so the underlined token says what is wrong with *it* and
+not only with the file. Tabs are expanded before the caret is placed, so the
+column is right in a tab-indented file too.
 
-`--audit` adds warnings that never block a build:
+### It guesses what you meant
+
+The common mistakes get named rather than reported. A declaration without
+`exists` is the first thing anyone hits:
 
 ```
-warning: 'unused' is declared but never used
-  --> demo.fz:2:5
+error[FZ0001]: a declaration needs `exists` before the type
+  --> demo.fz:2:3
    |
- 2 |     exists int unused = 5;
-   |     ^
-warning: the result of 'split' is thrown away - it is owned, so free it
-warning: 'Dog.never_called' is hermetic and nothing else in 'Dog' calls it -
-         only its own body could, so it can never run
+ 2 |   int x = 5;
+   |   ^^^ missing `exists`
+   = help: write `exists int x = ...;`
+   = note: `exists` is what creates a variable - without it the compiler finds
+           a type where a statement should begin
 ```
+
+Misspelled names are matched against what is actually in scope - locals, then
+procedures, skeletons, choices, traits and the builtins:
+
+```
+error[FZ0002]: skeleton 'Dog' has no field 'nmae'
+  --> demo.fz:9:13
+   |
+ 9 |   println(d.nmae);
+   |             ^^^^ no such field
+   = help: did you mean 'name'?
+   = note: `Dog` has the fields name
+```
+
+The same happens for procedures (`did you mean 'speak'?`), skeletons
+(`did you mean 'Dog'?`), free procedures, and array, string and map methods. Two
+candidates read as `'a' or 'b'`, three as `'a', 'b' or 'c'`.
+
+A call with the wrong number of arguments shows the signature it did not match:
+
+```
+error[FZ0003]: 'add' takes 2 argument(s), you gave 1
+  --> demo.fz:4:11
+   |
+ 4 |   println(add(1));
+   |           ^^^ 1 given
+   = help: the signature is `add(int a, int b): int`
+```
+
+A skeleton that does not satisfy a trait lists every reason, not just the first:
+
+```
+error[FZ0004]: 't' exists as Talker, but you gave it Dog
+   = help: `Dog` cannot be used as `Talker` yet:
+   = help:   - `Dog` has no procedure `speak`
+   = note: a skeleton becomes usable as a trait once it has every procedure the
+           trait lists, whory, with the same parameters and return type
+```
+
+### Warnings
+
+Warnings never block a build and never change what is emitted. They run on every
+compile, not only under `--audit`:
+
+```
+warning[FZ0008]: parameter 'b' is never used
+  --> demo.fz:1:20
+   |
+ 1 | whory f(int a, int b): int { return a; }
+   |                    ^ never read
+   = help: drop 'b' from the signature, or read it - every caller has to pass
+           it either way
+   = note: it is part of the signature of `f`
+```
+
+What is reported:
+
+- a variable or parameter that is never read
+- a statement after `return`, `break` or `continue` that can never run
+- a name that shadows one declared further out
+- an owned result (`split`, `join`, `read_line`, `to_string`, ...) thrown away
+  instead of freed
+- a hermetic procedure nothing in its own skeleton calls, which can never run
+
+`-W` (or `--no-warn`) silences all of them; `--audit` prints them plus a count.
+The pass is deliberately conservative: it walks expression and statement kinds it
+does not model rather than pretending their names are unused, because a warning
+that lies is worse than a warning that is missing.
+
+### `fz --explain`
+
+```
+$ fz --explain FZ0003
+FZ0003: types
+
+A value has the wrong type for where it is being put. There is no implicit
+conversion anywhere: an `int` is not a `float`, a number is not a `bool`, and a
+variable keeps the type it was declared with.
+
+  - `to_string(n)` turns a number into a string
+  - `to_int(s)` turns a string into a number
+  - `to_float(n)` turns an int into a float
+  - a condition must be a `bool` - there is no truthiness
+```
+
+Every error ends with the code, so `fz --explain` is always one line away.
+
+### Codes
+
+| code | means |
+| --- | --- |
+| `FZ0001` | syntax - something is missing, doubled or out of order |
+| `FZ0002` | names - unknown, duplicated, or not a member of what you used it on |
+| `FZ0003` | types - wrong type for where the value is going |
+| `FZ0004` | conformance - a value cannot be used as the type it is declared as |
+| `FZ0005` | matching - a `match` does not cover every variant |
+| `FZ0006` | ownership - something was leaked or freed twice |
+| `FZ0007` | contracts - a `require` or `ensure` failed at run time |
+| `FZ0008` | warnings - legal code that probably is not what was meant |
 
 Runtime:
 ```
