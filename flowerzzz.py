@@ -3078,11 +3078,26 @@ class Compiler:
                     spec = FSTDLIB[nm]
                 elif nm in STDLIB and len(STDLIB[nm]['args']) == len(stypes):
                     spec = STDLIB[nm]
+                # to_int is polymorphic in the same spirit as to_string: a
+                # float truncates, a string parses. Without this the only way
+                # to turn a string into an int is the method s.to_int(), and
+                # the error below used to claim the free function existed for
+                # strings when it did not.
+                if nm == 'to_int' and len(stypes) == 1 and stypes[0] == ('string',):
+                    return self.hold('fz_str_to_int(%s, "%s", %d)'
+                                     % (sargv[0][0], self.srcname(), node['line']),
+                                     ('int',))
                 sargv2 = []
                 for (c, tmp), pt, t in zip(sargv, spec['args'], stypes):
                     if not assignable(pt, t):
-                        raise FzError("argument %d of '%s' must be %s, not %s"
-                                      % (len(sargv2) + 1, nm, tname(pt), tname(t)), node['line'])
+                        hint = ''
+                        if nm == 'to_int' and t == ('string',):
+                            hint = " - for a string write s.to_int()"
+                        elif nm == 'to_int' and t == ('int',):
+                            hint = ' - it is already an int'
+                        raise FzError("argument %d of '%s' must be %s, not %s%s"
+                                      % (len(sargv2) + 1, nm, tname(pt),
+                                         tname(t), hint), node['line'])
                     sargv2.append((widen(c, t, pt), tmp))
                 sargv = sargv2
                 scall = spec['tmpl'] % tuple(c for c, _ in sargv)
@@ -3359,7 +3374,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.1.0'
+VERSION = '3.2.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

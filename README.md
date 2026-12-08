@@ -329,7 +329,10 @@ println("ready: " + true);   // ready: true
 `s.len`, `s[i]` (one character, as a string), `s.substr(a, b)`,
 `s.index_of(sub)`, `s.last_index_of(sub)`, `s.contains(sub)`, `s.starts_with(sub)`,
 `s.ends_with(sub)`, `s.upper()`, `s.lower()`, `s.trim()`, `s.repeat(n)`,
-`s.to_int()`, and the free function `to_string(x)` for int, bool and string.
+`s.to_int()`. The free function `to_string(x)` takes an int, bool, float or
+string, and `to_int(x)` is its mirror: a float truncates, a string is parsed
+(leading and trailing blanks ignored), so `to_int("42")` is 42. A string that
+is not a whole number aborts rather than returning a guess.
 
 More, all as procedures on the string:
 
@@ -445,7 +448,7 @@ sum(arr)  avg(arr)  min_of(arr)  max_of(arr)
 read_line() -> string          read_int() -> int
 
 // conversions
-to_int(float) -> int           to_float(int) -> float       fmod(float,float)
+to_int(float|string) -> int    to_float(int) -> float       fmod(float,float)
 
 // rounding — six ways to land on an int, and one that stays a float
 round(x) -> int        // nearest, exact halves away from zero

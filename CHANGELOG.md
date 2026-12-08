@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.2.0 — `to_int` is the mirror of `to_string`
+
+`to_string(x)` has always taken an int, a bool, a float or a string. `to_int`
+only took a float, so turning a string into an int meant remembering that a
+*method* `s.to_int()` existed while the free function of the same name refused
+you. That asymmetry was the bug: same name, same job, one of them worked.
+
+`to_int` now accepts a float or a string.
+
+```fz
+to_int(3.9)      // 3
+to_int("42")     // 42
+to_int("  -12 ") // -12
+```
+
+A string that is not a whole number still aborts rather than guessing, and the
+compile error for any other type now says what to do instead of only what is
+wrong (`must be float or string, not bool - for a string write s.to_int()`).
+
+Also fixed in the runtime: `fz_str_to_int` rejected trailing whitespace.
+`strtol` skips leading blanks, so `"  12"` parsed and `"12  "` did not — the
+trailing check was `*end != 0` with no skip. Both ends are now ignored.
+
+New test `t_toint`. `make test` 91/91.
+
 ## 3.1.0 — indent is a choice, and the docs stop lying
 
 **`fz fmt` indent is now configurable.** One tab per level is still the default,

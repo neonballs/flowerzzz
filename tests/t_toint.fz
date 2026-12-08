@@ -1,0 +1,15 @@
+// to_int accepts a float (truncating) or a string (parsing)
+main() : void {
+	println(to_int(3.9));
+	println(to_int(-3.9));
+	exists string n = "42";
+	println(to_int(n) + 1);
+	exists string sp = "  -12  ";
+	println(to_int(sp));
+	exists int i = 7;
+	println(to_int(i));
+	println(to_int("7") > 6);
+	println(to_int("007") == 7);
+	free(n);
+	free(sp);
+}

@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.1.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.2.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -211,7 +211,7 @@ random	int random(int lo, int hi)	uniform in [lo, hi)
 seed	void seed(int)	set the generator seed
 fmod	float fmod(float, float)	remainder of two floats
 to_float	float to_float(int)	widen to float
-to_int	int to_int(float)	truncate toward zero
+to_int	int to_int(float|string)	truncate, or parse a string
 round	int round(float)	nearest int, halves away from zero
 floor	int floor(float)	nearest int at or below
 ceil	int ceil(float)	nearest int at or above
@@ -247,7 +247,9 @@ There is no
 .B round
 in the arithmetic of
 .BR int ;
-on floats there are six ways to land on one.
+on floats there are six ways to land on one.  \fBto_int\fR also takes a
+string and parses it, the way \fBto_string\fR takes anything; leading and
+trailing blanks are ignored, and a string that is not a whole number aborts.
 .B to_int
 and
 .B trunc

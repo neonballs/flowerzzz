@@ -396,6 +396,9 @@ static int fz_str_to_int(FzString *s, const char *file, int line) {
     b[s->len] = 0;
     char *end = b;
     long v = strtol(b, &end, 10);
+    /* strtol already skips leading blanks; trailing blanks are ours to skip,
+       so "  -12  " parses instead of being called a non-number */
+    while (*end && isspace((unsigned char)*end)) end++;
     if (end == b || *end != 0) {
         char m[192];
         snprintf(m, sizeof m, "'%s' is not an int", b);
