@@ -4,9 +4,22 @@ whory main() {
 	exists Json j = new Json();
 	exists int root = j.parse("{\"a\":1.5,\"b\":[-2,3],\"c\":\"hi\",\"d\":true,\"e\":null}");
 	if (!j.ok) { println("parse failed: " + j.err); free(j); return; }
+
+	// scalars come back as text, not as ""
 	exists string name = j.asString(j.get(root, "c"));
 	println(name);
 	free(name);
+	exists string num = j.asString(j.get(root, "a"));
+	println(num);
+	free(num);
+	exists string flag = j.asString(j.get(root, "d"));
+	println(flag);
+	free(flag);
+
+	// emit round-trips and frees clean
+	exists string whole = j.emit(root);
+	println(whole);
+	free(whole);
 	free(j);
 
 	exists string t = "-3.5e2".copy();

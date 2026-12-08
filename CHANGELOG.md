@@ -54,8 +54,17 @@ copies, so the temporary was never freed), the two lookahead substrings in
 constructor's `""` copies in `parse` without freeing them. `{"a":1}` leaked two
 allocations; now a parsed document frees clean. `tests/t_jsonx.fz` guards it.
 
-Still open: `Json.emit` leaks while concatenating its output, and `asString`
-returns an empty string for float nodes. Both predate this release.
+Two more pre-existing bugs in the same file, fixed here:
+
+- `Json.emit` leaked on every call. It returned `out + "]"` / `o + "}"`, and
+  `+` copies rather than consumes, so the accumulated buffer was never freed.
+  Both returns now build the result, free the buffer, and return the result.
+- `Json.asString` returned `""` for every node that was not a string. Floats,
+  booleans and null now render - `1.5`, `true`, `null` - via `num_text`, which
+  itself was leaking its fraction text and its sign-stripped buffer.
+
+`tests/t_jsonx.fz` now round-trips a mixed document through parse, asString
+and emit, and fails on any leak report.
 
 ## 3.2.0 — `to_int` is the mirror of `to_string`
 

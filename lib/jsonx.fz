@@ -312,10 +312,15 @@ whory skeleton Json {
         }
 
         whory asString(int v) : string {
-                if (my.kind[v] != 3) { return "".copy(); }
-                // a copy, because + consumes its string operands
-                exists int idx = my.ival[v];
-                return my.key[idx].copy();
+                exists int k = my.kind[v];
+                if (k == 3) { return my.key[my.ival[v]].copy(); }
+                if (k == 2) { return num_text(my.num[v]); }
+                if (k == 1) {
+                        if (my.ival[v] == 1) { return "true"; }
+                        return "false";
+                }
+                if (k == 0) { return "null"; }
+                return "".copy();
         }
 
         whory asNumber(int v) : float {
@@ -352,7 +357,9 @@ whory skeleton Json {
                                 firstOne = false;
                                 c = my.next[c];
                         }
-                        return out + "]";
+                        exists string closed_arr = out + "]";
+                        free(out);
+                        return closed_arr;
                 }
                 exists string o = "{";
                 exists int c2 = my.first[v];
@@ -363,7 +370,9 @@ whory skeleton Json {
                         f2 = false;
                         c2 = my.next[c2];
                 }
-                return o + "}";
+                exists string closed_obj = o + "}";
+                free(o);
+                return closed_obj;
         }
 }
 
@@ -439,9 +448,16 @@ whory num_text(float x) : string {
                         if (!zero) { break; }
                         end = end - 1;
                 }
-                out = out + "." + fs.substr(0, end);
+                exists string kept = fs.substr(0, end);
+                out = out + "." + kept;
+                free(kept);
+                free(fs);
         }
-        if (neg) { return "-" + out; }
+        if (neg) {
+                exists string signed_out = "-" + out;
+                free(out);
+                return signed_out;
+        }
         return out;
 }
 
@@ -459,7 +475,9 @@ whory quote(string s) : string {
                 free(c);
                 i = i + 1;
         }
-        return out + "\"";
+        exists string closed = out + "\"";
+        free(out);
+        return closed;
 }
 
 // code -> character for ASCII
