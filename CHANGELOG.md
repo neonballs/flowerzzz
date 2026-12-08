@@ -66,6 +66,10 @@ Two more pre-existing bugs in the same file, fixed here:
 `tests/t_jsonx.fz` now round-trips a mixed document through parse, asString
 and emit, and fails on any leak report.
 
+### And the README still said 3.0.0
+
+Its own version line was two releases stale. Corrected to 3.3.0.
+
 ## 3.2.0 — `to_int` is the mirror of `to_string`
 
 `to_string(x)` has always taken an int, a bool, a float or a string. `to_int`
