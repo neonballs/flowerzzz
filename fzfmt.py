@@ -2,7 +2,7 @@
 
 The style is the one Tamsin writes by hand, measured from her own files:
 
-    8 spaces per level, never tabs
+    one tab per level, never spaces
     main() : void {                 space on both sides of the return colon
     defer { free(x); }              short blocks stay on one line
     if (cond) { ... }               keyword then space then paren
@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-INDENT = 8
+INDENT = '\t'   # one tab per level: the house style, Tamsin's call
 
 # ------------------------------------------------------------------ tokens
 
@@ -283,10 +283,10 @@ def format_source(src):
         # ---- inside a /* */ block the author's alignment is the layout:
         #      indent the first line, then pass the body through untouched
         if was_in_block:
-            out.append(' ' * (INDENT * depth) + raw.rstrip())
+            out.append(INDENT * depth + raw.rstrip())
             continue
         if all(t.kind == 'bcomment' for t in toks):
-            out.append(' ' * (INDENT * depth) + collapse_spaces(render(toks)))
+            out.append(INDENT * depth + collapse_spaces(render(toks)))
             continue
 
         # ---- indent: closing brace pulls this line back one level
@@ -315,7 +315,7 @@ def format_source(src):
                 out.append('')
         blank_run = 0
 
-        out.append(' ' * (INDENT * level) + body)
+        out.append(INDENT * level + body)
 
         # ---- update depth / continuation state
         opens = closes = 0

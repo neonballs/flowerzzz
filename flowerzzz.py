@@ -3640,6 +3640,28 @@ def main():
         return 0
 
     binp = os.path.abspath(os.path.splitext(cpath)[0])
+
+    # A file with a double extension - notes.fz.bak, old.fz.old - has a stem
+    # that is itself a source file: splitext('notes.fz.bak') is ('notes.fz',
+    # '.bak'), so the binary would land exactly on notes.fz and destroy it.
+    # Refuse rather than eat someone's source.
+    # Refuse if that path already holds something that is not a previous build.
+    # An ELF is our own last binary and is safe to replace; anything else -
+    # notably a source file - is somebody's work.
+    if os.path.abspath(binp) != os.path.abspath(a.file) and os.path.exists(binp):
+        try:
+            with open(binp, 'rb') as fh:
+                magic = fh.read(4)
+        except OSError:
+            magic = b''
+        if magic != b'\x7fELF':
+            sys.stderr.write(
+                "fz: refusing to overwrite %s with the compiled binary\n"
+                "    its name collides with the output name derived from %s\n"
+                "    (a double extension makes the stems overlap).\n"
+                "    pass -o NAME to put the binary somewhere else.\n"
+                % (os.path.basename(binp), os.path.basename(a.file)))
+            return 1
     # -O<level>: 's' means size, digits mean speed. -lm is required because the
     # runtime's fz_fsqrt/fz_fpow call into libm; -O2 used to hide that by
     # dead-stripping them, so any program that actually used them failed to link.

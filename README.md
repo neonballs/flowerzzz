@@ -31,7 +31,7 @@ fz fmt --check src/      # exit 1 if anything would change — what CI runs
 fz fmt --diff app.fz     # show the diff, touch nothing
 ```
 
-8-space indent, K&R braces, spaced binary operators, tight member access. It is
+tab indent, K&R braces, spaced binary operators, tight member access. It is
 a *normaliser*: it fixes indentation, spacing and blank lines and leaves every
 statement on the line you put it on, because a formatter that re-wrapped your
 code and ate your `//` comments would not be worth running. Idempotent, and it

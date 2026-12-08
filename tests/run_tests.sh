@@ -267,7 +267,7 @@ fmtstyle() {
   cp tests/fmt_in.fz "$tmp"
   python3 fzfmt.py "$tmp" >/dev/null 2>&1
   if diff -q tests/fmt_want.fz "$tmp" >/dev/null 2>&1; then
-    echo "  PASS  fmt_style (8-space, K&R, operator spacing)"; pass=$((pass+1))
+    echo "  PASS  fmt_style (tab indent, K&R, operator spacing)"; pass=$((pass+1))
   else
     echo "  FAIL  fmt_style"; diff -u tests/fmt_want.fz "$tmp" | head -20
     fail=$((fail+1))
@@ -283,6 +283,31 @@ fmtstyle() {
   rm -f "$tmp" "$tmp.2"
 }
 fmtstyle
+# no line may be indented with spaces - tabs only
+fmtnospaces() {
+  if grep -qP '^ +\S' tests/fmt_want.fz; then
+    echo "  FAIL  fmt_uses_tabs (found space indentation)"; fail=$((fail+1))
+  else
+    echo "  PASS  fmt_uses_tabs"; pass=$((pass+1))
+  fi
+}
+fmtnospaces
+
+# the compiler must never write its binary over an existing source file
+guardcollide() {
+  local d rc
+  d=$(mktemp -d)
+  printf 'main() : void {\n\tprintln(1);\n}\n' > "$d/a.fz"
+  cp "$d/a.fz" "$d/a.fz.bak"
+  python3 flowerzzz.py "$d/a.fz.bak" >/dev/null 2>&1; rc=$?
+  if [ $rc -ne 0 ] && head -1 "$d/a.fz" | grep -q 'main()'; then
+    echo "  PASS  guard_no_source_overwrite"; pass=$((pass+1))
+  else
+    echo "  FAIL  guard_no_source_overwrite (rc=$rc)"; fail=$((fail+1))
+  fi
+  rm -rf "$d"
+}
+guardcollide
 # the formatter must never change what a program does
 fmtkeeps() {
   local before after tmp

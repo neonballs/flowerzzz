@@ -1,21 +1,21 @@
 // formatter fixture: every rule at once
 sums(int[] xs) : int {
-        exists int t = 0;
-        defer { free(xs); }
-        forall x in xs { t += x; }
-        if (t > 10) { return 10; }
-        return t;
+	exists int t = 0;
+	defer { free(xs); }
+	forall x in xs { t += x; }
+	if (t > 10) { return 10; }
+	return t;
 }
 
 main() : void {
-        exists int[] a = [1, 2, 3];
-        defer { free(a); }
-        println(sums(a));
-        exists string s = "x";
-        s = s + "y";
-        println(s);
-        free(s);
-        exists float p = to_float(3) / to_float(4) * 100;
-        println(p);
-        println("a  b   c");
+	exists int[] a = [1, 2, 3];
+	defer { free(a); }
+	println(sums(a));
+	exists string s = "x";
+	s = s + "y";
+	println(s);
+	free(s);
+	exists float p = to_float(3) / to_float(4) * 100;
+	println(p);
+	println("a  b   c");
 }

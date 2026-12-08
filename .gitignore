@@ -1,36 +1,23 @@
-# generated C — the compiler emits these next to every .fz
-*.c
+# ---- teaching material and scratch browsers: kept locally, not part of the language
+assignments/
+playground/
+playground2beta.html
 
-# compiled binaries — extensionless files next to test/example sources.
-# Every example compiles to a binary named after its source, so ignore them all
-# by extension: an ELF in examples/ is never source.
-tests/t_*
-tests/e_*
-tests/_*
-tests/fz_runtime.h
-!tests/_*.fz
-!tests/_*.sh
-!tests/*.fz
-!tests/*.sh
-examples/*
-!examples/*.fz
-
-# python
+# ---- build products
+*.o
+*.a
+dist/
 __pycache__/
 *.pyc
 
-# scratch: stray .c and its binary in the repo root
-/t0tmp
-/t0tmp.c
+# ---- examples: keep the sources, ignore everything the compiler drops beside them
+/examples/*
+!/examples/*.fz
 
-# release output
-dist/
-*.tar.gz
-
-# editor / os
-.vscode/
-.idea/
-*.swp
-.DS_Store
-man/*.gz
-
+# ---- tests: same. binaries and generated headers stay out of the repo
+/tests/*
+!/tests/*.fz
+!/tests/*.sh
+!/tests/*.txt
+!/tests/*.json
+!/tests/*/

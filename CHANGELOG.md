@@ -6,8 +6,8 @@ The first quality-of-life release, and the first thing here that is not a
 language change.
 
 **`fz fmt`** formats source to the style actually used in hand-written
-flowerzzz, measured from the author's own files rather than invented: 8-space
-indent, K&R braces, `name(args) : type {` with a space on both sides of the
+flowerzzz, measured from the author's own files rather than invented: one tab
+per level, K&R braces, `name(args) : type {` with a space on both sides of the
 colon, `if (cond) {` but `println(x);`, `defer { free(x); }` kept on one line,
 binary operators spaced and `.member` / `[i]` tight. `--check` exits 1 if
 anything would change; `--diff` shows the diff and writes nothing; a directory
@@ -30,6 +30,13 @@ your code by deleting your comments is not a trade worth making.
 3. `}` hugged a preceding `;`, turning `defer { free(x); }` into
    `defer { free(x);}`.
 
+**Also fixed — a destructive one.** A file with a double extension has a stem
+that is itself a source file: `splitext('notes.fz.bak')` is `('notes.fz',
+'.bak')`, so compiling the backup wrote the binary straight onto `notes.fz`
+and destroyed the source. The compiler now refuses when the derived output path
+already holds something that is not a previous ELF build, and tells you to pass
+`-o NAME`. Test: `guard_no_source_overwrite`.
+
 **Also fixed:** the man page claimed "No modules; one file in, one file out".
 `use` has worked for some time; the limitation is the absence of namespaces, not
 of modules. Documentation that understates the language is a bug too.
@@ -40,7 +47,7 @@ byte-identical to what she wrote by hand, which is the only test of a house
 style that means anything.
 
 The whole `examples/`, `lib/` and `tests/` tree was reformatted from 4-space to
-8-space indent. `make test` 85/85 (+3: `fmt_style`, `fmt_idempotent`,
+tab indent. `make test` 85/85 (+3: `fmt_style`, `fmt_idempotent`,
 `fmt_preserves_meaning`).
 
 ## 2.10.1 — empty arrays
