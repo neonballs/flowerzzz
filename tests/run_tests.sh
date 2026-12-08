@@ -169,6 +169,7 @@ checkclean t_clean $'xy\nab\ntag:k\nnew'
 # ---- stdlib ----
 check t_math   $'7\n3\n9\n10\n-1\n7\n1024\ntrue\ntrue'
 check t_round  $'2\n3\n-3\n-2\n2\n-3\n7\n3\n-2\n7\n2\n-2\n50\n-50\n1325\n3.14\n1235\n-1\n0.333\n6.4'
+check t_emptyarr $'0\n0\n0\n0\n0\ndone'
 check t_arrlib $'22\n5\n1\n9\n0\n0'
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
@@ -185,6 +186,7 @@ checkclean t_floatarr $'3\n1.5\n4\n11.5\n2.875\n1.5\n4.5\n4.5\n3'
 checkclean t_exec     $'hello\nworld\n\n0\n---\n3\n2\na\ntrue\nwritten by flowerzzz\n0'
 checkclean t_multidim $'21\n6\n2\n3\nbob\ncy\n8\n9\n3\n4\n3\n8\n7'
 checkerr e_floatmod   "use fmod"
+checkerr e_emptyarr   "cannot tell what type an empty"
 checkerr e_narrow     "exists as int, but you gave it float"
 
 checkclean t_defer $'body\nB\nA\nreturning\ncleanup\nfell through\ncleanup\n0\niter\niter\n2\niter'

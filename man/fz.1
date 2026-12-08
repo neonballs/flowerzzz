@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.10.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.10.1" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -840,6 +840,22 @@ and
 .B remove
 return an owned value when the array holds strings or skeletons: free it when
 you are done.
+.PP
+An empty array is written
+.B []
+and takes its element type from where it lands: the declared type of
+.BR exists ,
+the parameter it is passed to, or the return type of the procedure it is
+returned from. So
+.B exists string[] xs = [];
+is an empty
+.BR string[] ,
+and
+.B []
+is a compile error only when nothing in the surrounding code says what it
+holds. Before this,
+.B ["\&"].clear()
+was the only way to write one.
 .SS Strings
 .B +
 joins a string to a string, an int, or a bool, in either order. Joining two

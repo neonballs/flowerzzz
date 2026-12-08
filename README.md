@@ -165,7 +165,10 @@ return one, so it can't silently drift).
 `int` · `float` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · any `skeleton`.
 
 Arrays are always growable and may hold any type, including skeletons
-(`Dog[]`). `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
+(`Dog[]`). An empty array is `[]`, and it takes its element type from context —
+`exists string[] xs = [];`, an argument, or a return — so there is no need to
+make one and clear it. Bare `[]` where nothing says what it holds is a compile
+error. `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
 `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.contains(v)`,
 `arr.index_of(v)`, and `arr.sort()` on `int[]` and `float[]`. Bounds are
 checked at runtime and the program aborts with a file and line.

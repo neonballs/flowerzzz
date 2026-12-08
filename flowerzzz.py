@@ -2126,7 +2126,7 @@ class Compiler:
                     self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
                                                 '0.0' if t == ('float',) else '0'))
             else:
-                c, ct, tmp = self.expr(node['init'], env)
+                c, ct, tmp = self.expr(node['init'], env, t)
                 self.need(c, node['init'])
                 if not assignable(t, ct):
                     raise FzError("'%s' exists as %s, but you gave it %s"
@@ -2145,9 +2145,16 @@ class Compiler:
                 self.emit(ln)
 
         elif k == 'Assign':
-            c, ct, tmp = self.expr(node['value'], env)
-            self.need(c, node['value'])
+            # the target's type is known first, so an empty [] on the right of
+            # an assignment has a shape to take
             tgt = node['target']
+            want = None
+            if tgt['t'] == 'Var':
+                _slot = env.get(tgt['name'])
+                if _slot is not None:
+                    want = _slot[0]
+            c, ct, tmp = self.expr(node['value'], env, want)
+            self.need(c, node['value'])
             alias = node['value'] == tgt          # x = x, d.f = d.f, a[i] = a[i]
             if tgt['t'] == 'Var':
                 slot = env.get(tgt['name'])
@@ -2375,7 +2382,7 @@ class Compiler:
                 self.unwind_defers()
                 self.emit('return;')
             else:
-                c, ct, tmp = self.expr(node['e'], env)
+                c, ct, tmp = self.expr(node['e'], env, self.ret)
                 self.need(c, node['e'])
                 if ct != self.ret:
                     raise FzError("this procedure returns %s, not %s"
@@ -2533,7 +2540,14 @@ class Compiler:
                           % (what, member['name'], skname, skname), line)
 
     # ---- expressions -> (code, type, owned_temp)
-    def expr(self, node, env):
+    def expr(self, node, env, want=None):
+        """compile an expression.
+
+        `want` is the type the context has already committed to, when it knows
+        one - a declared variable, an argument, a return. It exists so that an
+        empty [] has something to be: without it there is no element to look at
+        and the literal cannot say what it holds.
+        """
         k = node['t']
 
         if k == 'Int': return (str(node['v']), ('int',), None)
@@ -2691,7 +2705,15 @@ class Compiler:
 
         if k == 'ArrayLit':
             if not node['elems']:
-                raise FzError('cannot tell what type an empty [] is - give it a value', node['line'])
+                if want is not None and want[0] == 'array':
+                    at = want
+                    tv = self.newtmp('a')
+                    self.emit(arr_new(at, tv))
+                    self.add_temp(tv, at)
+                    return (tv, at, tv)
+                raise FzError('cannot tell what type an empty [] is - '
+                              'give it a value, or declare the type it goes into',
+                              node['line'])
             first = self.expr(node['elems'][0], env)
             self.need(first[0], node['elems'][0])
             elem = first[1]
@@ -3044,8 +3066,8 @@ class Compiler:
                     raise FzError("'%s' takes %d argument(s), you gave %d"
                                   % (nm, len(spec['args']), len(node['args'])), node['line'])
                 sargv, stypes = [], []
-                for a in node['args']:
-                    c, t, tmp = self.expr(a, env)
+                for a, pt in zip(node['args'], spec['args']):
+                    c, t, tmp = self.expr(a, env, pt)
                     self.need(c, a)
                     sargv.append((c, tmp)); stypes.append(t)
                 # if any argument is a float and a float overload exists, take it
@@ -3078,7 +3100,7 @@ class Compiler:
                               % (nm, len(f['params']), len(node['args'])), node['line'])
             argv, mapping = [], {}
             for a, (pt, pn, _) in zip(node['args'], f['params']):
-                c, t, tmp = self.expr(a, env)
+                c, t, tmp = self.expr(a, env, None if self.is_trait(pt) else pt)
                 self.need(c, a)
                 if self.is_trait(pt):
                     # a trait parameter: the concrete skeleton picks the instance
@@ -3337,7 +3359,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.10.0'
+VERSION = '2.10.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

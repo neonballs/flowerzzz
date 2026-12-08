@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.10.1 — empty arrays
+
+`exists string[] xs = [];` now compiles. It used to be an error — *"cannot tell
+what type an empty [] is"* — because the literal had no element to read a type
+off, so the only way to get an empty array was `[""]` followed by `.clear()`.
+
+**Context supplies the type.** `expr()` grew an optional `want` argument, the
+type the surrounding code has already committed to, and an empty literal adopts
+it. Four places pass it: an `exists` declaration, an assignment to an existing
+variable, an argument at a known parameter, and a `return` at the declared
+return type. Everywhere else the old error stands, now worded to say so —
+*"give it a value, or declare the type it goes into"*.
+
+**No new syntax.** `[]` is unchanged; only the places that could not answer the
+question now can. The empty array is a normal allocation, freed like any other,
+and an argument temporary is released at statement end.
+
+Tests: `t_emptyarr` (declaration, `int[]`, reassignment, argument, return,
+iteration, no leaks) and `e_emptyarr` (bare `[]` still rejected).
+`make test` 82/82.
+
 ## 2.10.0 — rounding
 
 `to_int` truncates toward zero, which is one of four things people mean when
