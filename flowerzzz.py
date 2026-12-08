@@ -3290,19 +3290,40 @@ class Compiler:
             if ot[0] == 'string':
                 if node['name'] == 'len':
                     return ('%s->len' % self.materialize(oc, ot), ('int',), None)
-                raise FzError('a string has no field %r - only len' % node['name'], node['line'])
+                raise FzError('a string has no field %r - only len'
+                              % node['name'], node['line'],
+                              col=node.get('col', 0), width=len(node['name']),
+                              label='no such field',
+                              help=did_you_mean(node['name'], ['len'])
+                                   or '`len` is the only field a string has',
+                              notes=['`len` is a field, not a call: `s.len`'])
             if ot[0] == 'array':
                 if node['name'] == 'len':
                     o = self.materialize(oc, ot)
                     return ('%s->len' % o, ('int',), None)
-                raise FzError('an array has no field %r (did you mean len?)'
-                              % node['name'], node['line'])
+                raise FzError('an array has no field %r'
+                              % node['name'], node['line'],
+                              col=node.get('col', 0), width=len(node['name']),
+                              label='no such field',
+                              help=did_you_mean(node['name'], ['len'])
+                                   or '`len` is the only field an array has',
+                              notes=['`len` is a field, not a call: `a.len`'])
             if ot[0] == 'map':
                 if node['name'] == 'len':
                     return ('%s->len' % self.materialize(oc, ot), ('int',), None)
-                raise FzError('a map has no field %r - only len' % node['name'], node['line'])
+                raise FzError('a map has no field %r - only len'
+                              % node['name'], node['line'],
+                              col=node.get('col', 0), width=len(node['name']),
+                              label='no such field',
+                              help=did_you_mean(node['name'], ['len'])
+                                   or '`len` is the only field a map has',
+                              notes=['`len` is a field, not a call: `m.len`'])
             if ot[0] != 'class':
-                raise FzError('%s has no fields' % tname(ot), node['line'])
+                raise FzError('%s has no fields' % tname(ot), node['line'],
+                              col=node.get('col', 0), width=len(node['name']),
+                              label='no fields at all',
+                              notes=['only a skeleton has fields; this is a %s'
+                                     % tname(ot)])
             f = self.field_of(ot[1], node['name'], node['line'],
                               node.get('col', 0))
             self.check_vis(f, ot[1], env, node['line'])
