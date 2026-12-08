@@ -97,6 +97,7 @@ whory skeleton Json {
                 return my.src.substr(my.pos, my.pos + 1);
         }
 
+        // does the input at the cursor start with this literal? (no advance)
         hermetic peekIs(string lit) : bool {
                 if (my.pos + lit.len > my.src.len) { return false; }
                 exists string got = my.src.substr(my.pos, my.pos + lit.len);

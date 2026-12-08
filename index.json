@@ -2212,7 +2212,7 @@
    "name": "peekIs",
    "owner": "jsonx",
    "sig": "bool peekIs(string lit)",
-   "meaning": "",
+   "meaning": "does the input at the cursor start with this literal? (no advance)",
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "bool",
