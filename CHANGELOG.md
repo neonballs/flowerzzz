@@ -1,5 +1,45 @@
 # Changelog
 
+## 3.4.0 — the ownership section stops lying, and the byte/string gaps close
+
+The "Ownership rules these libraries assume" section of the README documented
+four traps. Checked against the actual compiler, **none of them reproduce** —
+they were fixed during 2.9 and the README never caught up. So the headline of
+this release is honesty: the docs now describe what the compiler really does.
+
+```fz
+// these were documented as footguns; all four are safe since 2.9
+free(s); s = other;      // free() nulls s, then s takes a copy -- no double free
+out.push(cur);           // push copies; later changes to cur don't touch the array
+string c = s[i];         // s[i] is an owned one-byte string -- free it
+return my.key[i];        // + copies its operands, so the buffer survives
+```
+
+The README ownership section and the `fzlib(7)` "Concatenation consumes its
+operands" rule are rewritten to state the real guarantees.
+
+Real additions this release, the gaps the docs had been papering over:
+
+- **Byte access.** `s.byte_at(i)` returns the raw byte at `i` as an `int`
+  0-255 with no allocation; `s.bytes()` returns the whole string as an `int[]`;
+  `char(n)` builds a one-byte string from a value 0-255. Base64, hashing and
+  binary formats are byte work, not character work, and now they can be written
+  without abusing `substr`.
+- **`string[]` sorting and search.** `arr.sort()` now accepts `string[]` as
+  well as `int[]`/`float[]`, and `arr.binary_search(key)` accepts a sorted
+  `string[]`. The runtime gained `fz_strarr_sort` and `fz_strarr_bsearch`,
+  insertion sort and binary search over `fz_str_compare`.
+- **`old(x)` in `ensure`.** A postcondition can now name a parameter's value on
+  entry, so a procedure can state the change it made:
+  `ensure result == old(balance) + amount;`. Restricted to parameters — a local
+  has no entry value.
+- **`--asan`.** Build with `-fsanitize=address,undefined`, frame pointers and
+  debug symbols, so a heap overflow, use-after-free or signed overflow is
+  reported at the point it happens with a source line, instead of quietly
+  corrupting the allocation registry.
+
+Tests: `t_bytes`, `t_strsort`, `t_old` added; the suite is 106 tests.
+
 ## 3.3.0 — visibility is mandatory, and hermetic skeletons are real
 
 Every skeleton and every top-level procedure now says whether it is `whory` or

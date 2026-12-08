@@ -1,0 +1,6 @@
+exists string[] w = ["pear", "apple", "fig"];
+w.sort();
+println(w[0] + "," + w[1] + "," + w[2]);
+println(w.binary_search("fig"));
+println(w.binary_search("zzz"));
+free(w);

@@ -1,5 +1,5 @@
 .\" fzlib(7) - the flowerzzz libraries
-.TH FZLIB 7 "December 2026" "flowerzzz 3.2.0" "Miscellaneous"
+.TH FZLIB 7 "December 2026" "flowerzzz 3.4.0" "Miscellaneous"
 .SH NAME
 fzlib \- the standard libraries shipped with flowerzzz
 .SH DESCRIPTION
@@ -53,7 +53,8 @@ or
 .I bool
 return values and nothing to free.
 .SH OWNERSHIP RULES
-Five behaviours govern all of these libraries. Only the last one is silent.
+Five behaviours govern all of these libraries. All five are now enforced by the
+compiler, so the obvious thing is also the safe thing.
 .TP
 .B Assignment releases the old value
 .B x = y
@@ -117,10 +118,12 @@ free(c);
 .fi
 .RE
 .TP
-.B Concatenation consumes its operands
-Returning an internal buffer for the caller to concatenate destroys it. Return
-.B buffer.copy()
-instead. This is the one rule the compiler cannot catch for you.
+.B Concatenation copies its operands
+.B a + b
+reads both operands, copies their bytes into a fresh owned string, and leaves
+them untouched. Handing it an internal buffer such as
+.B my.key[i]
+is safe; the caller gets a copy and the buffer survives.
 .SH THE LIBRARIES
 .SS strx
 Case conversion and text shaping:

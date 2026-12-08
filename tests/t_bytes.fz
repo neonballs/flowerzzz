@@ -1,0 +1,10 @@
+exists string s = "ABC";
+println(s.byte_at(0));
+println(s.byte_at(2));
+exists int[] bs = s.bytes();
+println(bs.len);
+println(bs[0] + "," + bs[1] + "," + bs[2]);
+free(bs);
+exists string c = char(65);
+println(c);
+free(c);

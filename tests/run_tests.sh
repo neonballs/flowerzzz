@@ -235,6 +235,9 @@ checkclean t_logic $'subst: A100001. 101 in 100001\nnaive: A101. 101 in 101\nder
 checkex proof $'1. P -> P\n   valid derivation, 5 steps\n   proved: (100 in 101 -> 100 in 101)\n\n2. symmetry of equality\n   valid derivation, 7 steps\n   axiom:    A0. A1. (0 = 1 -> 1 = 0)\n   instance: (300 = 301 -> 301 = 300)\n   round trip lands on the axiom: true\n\n3. a derivation that does not follow\n   step 4: the antecedent of step 3 is (100 in 101 -> (100 in 101 -> 100 in 101)) but step 2 proves ((100 in 101 -> ((100 in 101 -> 100 in 101) -> 100 in 101)) -> ((100 in 101 -> (100 in 101 -> 100 in 101)) -> (100 in 101 -> 100 in 101)))\n\nchecker behaves: two proofs accepted, one rejected'
 # to_int is polymorphic like to_string: float truncates, string parses
 check t_toint $'3\n-3\n43\n-12\n7\ntrue\ntrue'
+check t_bytes   $'65\n67\n3\n65,66,67\nA'
+check t_strsort $'apple,fig,pear\n1\n-4'
+check t_old     $'105'
 # the utility libraries
 check t_libs $'gcd(48,18)=6 lcm(4,6)=12\nprime(97)=true prime(91)=false\nprimes<20=2,3,5,7,11,13,17,19\nbinom(10,3)=120 modpow(2,100,1000)=376\n255 base16=ff\n1994 roman=MCMXCIV\nThe Quick Brown Fox\nhello_world_now\nhelloWorldNow\nhello-world-2026\nlevenshtein(kitten,sitting)=3\nabc...\n1,234,567\n$1,234,567.89\n3.142\n1.5 KB\n22nd\n1h 2m 5s\nemail=truefalse\nipv4=truefalse\nuuid=true\nluhn=truefalse\nurl=truefalse\nsorted=1,3,5,9\ntake2=5,3\nrot1=3,9,1,5\nmean=4.50\nstddev=3.416\nleap2024=true leap1900=false\nroundtrip=2026-12-07\nweekday=Monday\nplus30=2027-01-06\n/a/c/d\n/usr/bin\nc\naGVsbG8gd29ybGQ=\nhello world\nrand=89,30\ncsv rows=2 cell=x,y\na,b\n1,"x,y"\n+---+---+\n| k | v |\n+---+---+\n| a | 1 |\n+---+---+\njson ok=true\nname=alpha\nn=42\ntags=2\nemit={"name":"alpha","n":42,"tags":["a","b"]}\ndone'
 check t_output  $'load.. done\nx=42\nabc\n3.5\ntrue'

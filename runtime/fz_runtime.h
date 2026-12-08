@@ -326,6 +326,26 @@ static FzIntArr *fz_range(int lo, int hi) {
 static FzString *fz_str_of_bool(int v) { return fz_str_new(v ? "true" : "false", v ? 4 : 5); }
 static FzString *fz_str_copy(FzString *s) { return fz_str_new(s->data, s->len); }
 
+/* raw byte view: base64, hashing and binary formats work on bytes, not
+   characters, so these return the underlying unsigned char as an int. */
+static int fz_str_byte_at(FzString *s, int i, const char *file, int line) {
+    if (i < 0 || i >= s->len) {
+        char b[160];
+        snprintf(b, sizeof b, "byte index %d out of bounds for length %d", i, s->len);
+        fz_panic(b, file, line);
+    }
+    return (unsigned char)s->data[i];
+}
+static FzIntArr *fz_str_bytes(FzString *s) {
+    FzIntArr *a = fz_intarr_new();
+    for (int i = 0; i < s->len; i++) fz_intarr_push(a, (unsigned char)s->data[i]);
+    return a;
+}
+static FzString *fz_str_of_byte(int v) {
+    char c = (char)(v & 0xff);
+    return fz_str_new(&c, 1);
+}
+
 static FzString *fz_str_char(FzString *s, int i, const char *file, int line) {
     if (i < 0 || i >= s->len) {
         char b[160];
@@ -705,6 +725,24 @@ static int fz_str_compare(FzString *a, FzString *b) {
     int c = n ? memcmp(a->data, b->data, (size_t)n) : 0;
     if (c) return c;
     return a->len - b->len;
+}
+
+static void fz_strarr_sort(FzStrArr *a) {
+    for (int i = 1; i < a->len; i++) {
+        FzString *v = a->d[i]; int j = i - 1;
+        while (j >= 0 && fz_str_compare(a->d[j], v) > 0) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static int fz_strarr_bsearch(FzStrArr *a, FzString *key) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        int c = fz_str_compare(a->d[mid], key);
+        if (c == 0) return mid;
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
 }
 
 /* ---- array ---- */

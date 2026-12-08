@@ -858,6 +858,7 @@ DOC = {
     ('global', 'pad_left'): 'pad on the left to a width',
     ('global', 'pad_right'): 'pad on the right to a width',
     ('global', 'compare'): 'negative, zero or positive, like strcmp',
+    ('global', 'char'): 'a one-byte string from a value 0-255',
     ('global', 'sum'): 'total of an int array',
     ('global', 'avg'): 'mean, truncated; 0 for an empty array',
     ('global', 'min_of'): 'smallest element; aborts on an empty array',
@@ -912,6 +913,8 @@ DOC = {
     ('string', 'is_digit'): 'true when every character is 0-9',
     ('string', 'is_alpha'): 'true when every character is a letter',
     ('string', 'is_space'): 'true when every character is whitespace',
+    ('string', 'byte_at'): 'the raw byte at an index, as an int 0-255',
+    ('string', 'bytes'): 'the whole string as an int array of bytes',
 
     ('array', 'push'): 'append; a skeleton moves in, do not free it again',
     ('array', 'pop'): 'remove and return the last element',
@@ -921,7 +924,7 @@ DOC = {
     ('array', 'reverse'): 'reverse in place',
     ('array', 'contains'): 'true if the value is present',
     ('array', 'index_of'): 'position of the first match, or -1',
-    ('array', 'sort'): 'sort in place, ascending',
+    ('array', 'sort'): 'sort in place, ascending (int, float or string)',
     ('array', 'len'): 'number of elements',
     ('array', 'first'): 'the first element; aborts if empty',
     ('array', 'last'): 'the last element; aborts if empty',
@@ -1000,6 +1003,7 @@ STDLIB = {
     'pad_right':{'args': [('string',), ('int',), ('string',)], 'ret': ('string',),
                  'tmpl': 'fz_str_pad_right(%s, %s, %s)'},
     'compare':  {'args': [('string',), ('string',)], 'ret': ('int',), 'tmpl': 'fz_str_compare(%s, %s)'},
+    'char':     {'args': [('int',)], 'ret': ('string',), 'tmpl': 'fz_str_of_byte(%s)'},
 
     'sum':      {'args': [('array', ('int',))], 'ret': ('int',), 'tmpl': 'fz_intarr_sum(%s)'},
     'avg':      {'args': [('array', ('int',))], 'ret': ('int',), 'tmpl': 'fz_intarr_avg(%s)'},
@@ -1573,11 +1577,17 @@ class Compiler:
             fn = {'is_digit': 'fz_pred_digit', 'is_alpha': 'fz_pred_alpha',
                   'is_space': 'fz_pred_space'}[nm]
             return ('fz_str_all(%s, %s)' % (o, fn), ('bool',), None)
+        if nm == 'byte_at':
+            c = one(('int',), 'int index')
+            return ('fz_str_byte_at(%s, %s, "%s", %d)' % (o, c, fsrc, ln), ('int',), None)
+        if nm == 'bytes':
+            if args: raise FzError('bytes takes no arguments', ln)
+            return self.hold('fz_str_bytes(%s)' % o, ('array', ('int',)))
         raise FzError('a string has no procedure %r - it has substr, index_of, '
                       'last_index_of, contains, starts_with, ends_with, upper, lower, '
                       'trim, repeat, copy, to_int, len, split, count, replace, replace_first, '
                       'strip_prefix, strip_suffix, chars, lines, words, reverse, '
-                      'capitalize, is_empty, is_digit, is_alpha, is_space' % nm, ln)
+                      'capitalize, is_empty, is_digit, is_alpha, is_space, byte_at, bytes' % nm, ln)
 
     def map_method(self, o, t, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -2107,6 +2117,43 @@ class Compiler:
         ps = ', '.join('%s v_%s' % (ctype(t), nm) for t, nm, _ in f['params']) or 'void'
         return 'static %s %s(%s);' % (ctype(f['ret']), f.get('cname', 'fz_' + f['name']), ps)
 
+    def _rewrite_old(self, node, names):
+        """replace old(x) with a Var pointing at the entry snapshot __old_x"""
+        if isinstance(node, dict):
+            if node.get('t') == 'Call' and node.get('name') == 'old':
+                args = node.get('args') or []
+                if len(args) != 1 or args[0].get('t') != 'Var':
+                    raise FzError('old() takes one parameter name', node.get('line', 0))
+                names.add(args[0]['name'])
+                return {'t': 'Var', 'name': '__old_' + args[0]['name'],
+                        'line': node.get('line', 0)}
+            return {k: self._rewrite_old(v, names) for k, v in node.items()}
+        if isinstance(node, list):
+            return [self._rewrite_old(v, names) for v in node]
+        return node
+
+    def _prepare_old(self, body, env):
+        """snapshot every parameter named in an ensure's old() at entry"""
+        names = set()
+        def walk(node):
+            if isinstance(node, dict):
+                if node.get('t') == 'Ensure':
+                    node['cond'] = self._rewrite_old(node['cond'], names)
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+        walk(body)
+        for nm in sorted(names):
+            if nm not in self.param_types:
+                raise FzError("old(%s): only a parameter can be captured at entry" % nm, 0)
+            t = self.param_types[nm]
+            snap = '__old_' + nm
+            self.old_map[nm] = snap
+            self.emit('%s v_%s = v_%s;' % (ctype(t), snap, nm))
+            env.put(snap, t)
+
     def fn_body(self, f):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
         self.moved = {}
@@ -2118,6 +2165,9 @@ class Compiler:
         for t, nm, ln in f['params']:
             if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
             seen.add(nm); env.put(nm, t)
+        self.param_types = {nm: t for t, nm, _ in f['params']}
+        self.old_map = {}
+        self._prepare_old(f['body'], env)
         self.block(f['body'], env)
         if f['ret'] == ('void',):
             self.emit_ensures()
@@ -2132,6 +2182,7 @@ class Compiler:
     def main_body(self):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, None, 0
         self.moved = {}
+        self.old_map = {}
         env = Env()
         self.scopes = [[]]
         for st in self.main:
@@ -2946,8 +2997,8 @@ class Compiler:
                     return ('fz_%sarr_find(%s, %s)' % (kind, o, c), ('int',), None)
                 if nm == 'sort':
                     if args: raise FzError('sort takes no arguments', ln)
-                    if et not in (('int',), ('float',)):
-                        raise FzError('sort() needs an int[] or a float[], not %s'
+                    if et not in (('int',), ('float',), ('string',)):
+                        raise FzError('sort() needs an int[], a float[] or a string[], not %s'
                                       % tname(ot), ln)
                     self.emit('fz_%sarr_sort(%s);' % (arr_kind(ot), o))
                     return (None, ('void',), None)
@@ -3012,10 +3063,13 @@ class Compiler:
                     self.emit('fz_%sarr_shuffle(%s);' % (kind, o))
                     return (None, ('void',), None)
                 if nm == 'binary_search':
-                    if kind != 'int':
-                        raise FzError('binary_search() needs a sorted int[], not %s' % tname(ot), ln)
-                    c = want(0, ('int',), 'int')
-                    return ('fz_intarr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'int':
+                        c = want(0, ('int',), 'int')
+                        return ('fz_intarr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'str':
+                        c = want(0, ('string',), 'string')
+                        return ('fz_strarr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    raise FzError('binary_search() needs a sorted int[] or string[], not %s' % tname(ot), ln)
                 raise FzError('an array has no procedure %r - it has push, pop, insert, '
                               'remove, clear, reverse, contains, index_of, sort, len, '
                               'first, last, slice, count, concat, copy, fill, unique, '
@@ -3522,7 +3576,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.3.0'
+VERSION = '3.4.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -3541,6 +3595,7 @@ usage: fz FILE [options]
       --audit         report unused locals, dead code and dropped owners
       --release       compile require/ensure out (contracts vanish)
       --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
+      --asan          build with address/UB sanitisers (debugging)
   -h, --help          this text
   -v, --version       version
 
@@ -3727,6 +3782,8 @@ def main():
                     help='cap the horseback worker pool (default: one per core)')
     ap.add_argument('--gfx', action='store_true',
                     help='link SDL2 and enable the gfx builtins')
+    ap.add_argument('--asan', action='store_true',
+                    help='build with address/undefined sanitisers')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
                     help='gcc optimisation level (default: 2)')
     ap.add_argument('-h', '--help', action='store_true')
@@ -3842,11 +3899,16 @@ def main():
             % (a.file, ', '.join(sorted(set(GFX_USED))), a.file))
         return 1
     gfxflags = ['-DFZ_GFX', '-lSDL2'] if a.gfx else []
+    # --asan: address + undefined-behaviour sanitisers, so a heap overflow or a
+    # use-after-free is caught at the point it happens instead of corrupting the
+    # alloc registry. Debug symbols kept so the report names a line.
+    asanflags = (['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
+                 if a.asan else [])
     r = subprocess.run(['gcc', optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
                         '-Wno-unused-parameter', '-Wno-unused-variable',
                         '-Wno-unused-but-set-variable', '-Wno-unused-function',
                         '-I', os.path.dirname(RUNTIME),
-                        '-o', binp, cpath, '-lm'] + gfxflags, capture_output=True, text=True)
+                        '-o', binp, cpath, '-lm'] + gfxflags + asanflags, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
         return 1

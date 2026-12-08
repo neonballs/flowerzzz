@@ -4,12 +4,13 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.3.0**.
+Current version: **3.4.0**.
 
 ```bash
 fz examples/dog.fz --run      # compile + run
 fz examples/dog.fz --emit-c   # just write the C
 fz examples/dog.fz --check    # type-check only, no gcc
+fz examples/dog.fz --asan --run   # build with address/UB sanitisers
 fz examples/dog.fz --tokens   # dump the token stream
 fz examples/dog.fz --ast      # dump the parse tree
 fz examples/dog.fz            # compile, print the binary path
@@ -223,12 +224,12 @@ Arrays are always growable and may hold any type, including skeletons
 make one and clear it. Bare `[]` where nothing says what it holds is a compile
 error. `arr[i]`, `arr.len`, `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`,
 `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.contains(v)`,
-`arr.index_of(v)`, and `arr.sort()` on `int[]` and `float[]`. Bounds are
-checked at runtime and the program aborts with a file and line.
+`arr.index_of(v)`, and `arr.sort()` on `int[]`, `float[]` and `string[]`. Bounds
+are checked at runtime and the program aborts with a file and line.
 
 Also `arr.first()`, `arr.last()`, `arr.slice(a, b)`, `arr.count(v)`,
 `arr.concat(other)`, `arr.copy()`, `arr.fill(v)`, `arr.unique()`,
-`arr.shuffle()`, `arr.binary_search(v)` on a sorted `int[]`, and
+`arr.shuffle()`, `arr.binary_search(v)` on a sorted `int[]` or `string[]`, and
 `arr.sum()`/`arr.avg()`/`arr.min()`/`arr.max()` on `int[]` and `float[]`.
 `first`, `last`, `min` and `max` abort on an empty array. `slice`, `concat` and
 `copy` are refused on an array of skeletons — copying the pointers would give
@@ -355,11 +356,16 @@ More, all as procedures on the string:
 | `s.strip_prefix(p)` / `s.strip_suffix(p)` | the string without `p` if it is there |
 | `s.reverse()` / `s.capitalize()` | a new string |
 | `s.is_empty()`, `s.is_digit()`, `s.is_alpha()`, `s.is_space()` | `bool` |
+| `s.byte_at(i)` | the raw byte at `i` as an `int` 0-255, no allocation |
+| `s.bytes()` | `int[]` of every byte, for base64, hashing and binary formats |
 
 `split`, `join`, `replace`, `pad_left` and `pad_right` are also free functions;
 the method form is sugar, and `string[].join(sep)` joins. `is_digit`,
 `is_alpha` and `is_space` are true only when the string is non-empty and every
-character passes.
+character passes. `char(n)` is the inverse of `byte_at`: it builds a one-byte
+string from a value 0-255. Work in bytes (`byte_at`/`bytes`/`char`) when the
+format is bytes — base64, hashes, binary headers — and in strings when the data
+is text.
 
 ## Memory
 
@@ -600,12 +606,24 @@ whory safe_div(int a, int b) : int {
 ```
 
 `require` checks on entry. `ensure` checks at every exit, and `result` names the
-value being returned. Failures print the condition itself:
+value being returned. `old(x)` in an `ensure` is the value a parameter had on
+entry, so you can state the change a procedure made:
 
 ```
 flowerzzz: require failed: b != 0
   at t_contract.fz:3
 ```
+
+```java
+whory deposit(int balance, int amount) : int {
+    require amount >= 0;
+    ensure result == old(balance) + amount;   // balance went up by exactly amount
+    return balance + amount;
+}
+```
+
+`old(x)` captures a parameter's entry value. It is restricted to parameters;
+`old` on a local is a compile error, because a local has no entry value.
 
 `--release` compiles both away, so shipping builds pay nothing.
 
@@ -726,26 +744,30 @@ character's code point and has no bitwise operators, so base64 is done through
 a character table and arithmetic. Good for basic auth and text payloads, wrong
 for binary.
 
-### Ownership rules these libraries assume
+### Ownership guarantees these libraries rely on
 
-Writing them turned up four things about the language that are easy to get
-wrong, and they are worth knowing before you write your own:
+Four things about ownership are worth knowing before you write your own
+library. Each of these used to be a trap; since 2.9 they are handled by the
+compiler, so the safe thing and the obvious thing are now the same thing:
 
 ```java
-// 1. assignment frees the old value, so never free then reassign
+// 1. assignment copies and releases the old value for you, and free() nulls
+//    the variable it releases -- so freeing then reassigning is safe
 free(s);
-s = other;          // double free
+s = other;          // fine: free() set s to null, then s takes a copy of other
 
-// 2. push stores an alias; copy if the variable will be reassigned
-out.push(cur);      // cur later changes -> array corrupts
-out.push(cur.copy());
+// 2. push and array stores take a copy; the variable keeps its own value
+out.push(cur);      // cur is copied into the array; later changes do not touch it
+cur = "new";        // out[last] is unchanged
 
-// 3. an indexed character is a view, not an owned string
-string c = s[i];    // do not free(c); use s.substr(i, i+1) if you need one
+// 3. an indexed character is an owned one-byte string -- free it like any
+//    other string; use byte_at for a byte you do not want to allocate
+string c = s[i];    // owned; free(c) when done
+int b = s.byte_at(i);   // the raw byte as an int, no allocation
 
-// 4. + consumes its string operands, so never hand it an internal buffer
-return my.key[i];   // callers concat it -> the buffer is gone
-return my.key[i].copy();
+// 4. + copies both operands and returns a fresh owned string; it never
+//    consumes them, so handing it an internal buffer is safe
+return my.key[i];   // the caller gets a copy; my.key is untouched
 ```
 
 ## Proof checking

@@ -1,5 +1,5 @@
 {
- "version": "3.3.0",
+ "version": "3.4.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -441,7 +441,7 @@
    "name": "sort",
    "owner": "array",
    "sig": "",
-   "meaning": "sort in place, ascending",
+   "meaning": "sort in place, ascending (int, float or string)",
    "section": "",
    "file": "",
    "returns": "",
@@ -979,6 +979,19 @@
    "returns": "int",
    "args": [
     "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "char",
+   "owner": "global",
+   "sig": "string char(int)",
+   "meaning": "a one-byte string from a value 0-255",
+   "section": "Strings",
+   "file": "fz.1",
+   "returns": "string",
+   "args": [
+    "int"
    ]
   },
   {
@@ -3385,6 +3398,28 @@
   },
   {
    "kind": "method",
+   "name": "byte_at",
+   "owner": "string",
+   "sig": "",
+   "meaning": "the raw byte at an index, as an int 0-255",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "bytes",
+   "owner": "string",
+   "sig": "",
+   "meaning": "the whole string as an int array of bytes",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
    "name": "chars",
    "owner": "string",
    "sig": "string[] s.chars()",
@@ -4611,6 +4646,7 @@
     "pad_left",
     "pad_right",
     "compare",
+    "char",
     "sum",
     "avg",
     "min_of",
@@ -4673,7 +4709,9 @@
     "is_empty",
     "is_digit",
     "is_alpha",
-    "is_space"
+    "is_space",
+    "byte_at",
+    "bytes"
    ]
   },
   "array": {
@@ -4754,6 +4792,7 @@
     "pad_left",
     "pad_right",
     "compare",
+    "char",
     "sum",
     "avg",
     "min_of",

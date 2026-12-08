@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.3.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.4.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -119,6 +119,15 @@ Use a low level for debuggable builds, and
 .B s
 when binary size matters more than throughput. The compiler frontend performs
 no optimisation of its own; this flag is the only speed/size knob.
+.TP
+.B \-\-asan
+Build with the address and undefined-behaviour sanitisers
+.RB ( \-fsanitize=address,undefined ).
+A heap overflow, a use-after-free or signed overflow is then reported at the
+point it happens, with a source line, instead of corrupting the allocation
+registry. Debug symbols are kept so the report is readable. Use it when a
+program misbehaves and the built-in leak report is not enough; it costs speed
+and is never for shipping.
 .TP
 .B \-\-gfx
 Link
@@ -338,6 +347,7 @@ replace	string replace(string,string,string)	all occurrences
 pad_left	string pad_left(string,int,string)	pad to a width
 pad_right	string pad_right(string,int,string)	pad to a width
 compare	int compare(string, string)	\-1, 0 or 1
+char	string char(int)	one\-byte string from a value 0\-255
 .TE
 .PP
 Every string-returning procedure returns an owned allocation, exactly like
@@ -370,10 +380,10 @@ fill	void a.fill(T)	set every element
 unique	T[] a.unique()	first wins, order kept
 shuffle	void a.shuffle()	reorder in place
 reverse	void a.reverse()	reverse in place
-sort	void a.sort()	ascending, in place
+sort	void a.sort()	ascending, in place (int/float/string)
 contains	bool a.contains(T)	whether any element equals it
 index_of	int a.index_of(T)	first match, or \-1
-binary_search	int a.binary_search(T)	index or \-(insertion)\-1; sorted only
+binary_search	int a.binary_search(T)	index or \-(insertion)\-1; sorted int/string
 join	string a.join(string)	join with a separator
 sum	int sum(int[])	total; also a.sum()
 avg	int avg(int[])	mean, truncated; 0 for an empty array; also a.avg()
@@ -424,6 +434,8 @@ is_alpha	bool s.is_alpha()	every character a letter
 is_space	bool s.is_space()	every character whitespace
 to_int	int s.to_int()	parsed; aborts if not a number
 copy	string s.copy()	an independent duplicate
+byte_at	int s.byte_at(int i)	raw byte at i as 0\-255, no allocation
+bytes	int[] s.bytes()	every byte as an int array
 .TE
 .PP
 .B s.len
@@ -446,7 +458,7 @@ insert	void a.insert(int, T)	put at an index, shifting up
 remove	T a.remove(int)	remove at an index
 clear	void a.clear()	drop every entry
 reverse	void a.reverse()	reverse in place
-sort	void a.sort()	ascending, in place
+sort	void a.sort()	ascending, in place (int/float/string)
 contains	bool a.contains(T)	true if present
 index_of	int a.index_of(T)	first match, or \-1
 count	int a.count(T)	how many equal it
@@ -460,7 +472,7 @@ sum	int a.sum()	total of the elements
 avg	int a.avg()	mean, truncated
 min	T a.min()	smallest
 max	T a.max()	largest
-binary_search	int a.binary_search(int)	index, or \-(insertion)\-1
+binary_search	int a.binary_search(int|string)	index, or \-(insertion)\-1
 fill	void a.fill(T)	set every element
 unique	T[] a.unique()	first wins, order kept
 shuffle	void a.shuffle()	reorder in place
@@ -874,7 +886,7 @@ of the allocation.
 .EX
 xs.push(v);            xs.pop()            // add, remove last (returns it)
 xs.insert(i, v);       xs.remove(i)        // add at i, delete i (returns it)
-xs.clear();            xs.reverse();       xs.sort()   // sort is int[] only
+xs.clear();            xs.reverse();       xs.sort()   // int[], float[], string[]
 xs.contains(v);        xs.index_of(v)      // bool, int (-1 when absent)
 xs.len;                                    // a field, not a call
 .EE
@@ -982,7 +994,17 @@ Checked at every exit, including each
 Inside
 .IR ensure ,
 .B result
-names the value being returned.
+names the value being returned, and
+.BI old( x )
+is the value the parameter
+.I x
+held on entry, so a procedure can state the change it made:
+.EX
+ensure result == old(balance) + amount;
+.EE
+.B old
+works on parameters only; on a local it is a compile error, since a local
+has no entry value.
 .SH HORSEBACK: THREADS ON REQUEST
 .TP
 .BI "horseback " proc "( " args " );"
