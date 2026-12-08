@@ -56,6 +56,7 @@ install:
 	install -m 0644 man/fz.1              $(DESTDIR)$(MANDIR)/fz.1
 	install -d $(DESTDIR)$(MANDIR7)
 	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR7)/fzlib.7
+	gzip -f $(DESTDIR)$(MANDIR)/fz.1 $(DESTDIR)$(MANDIR7)/fzlib.7
 	install -d $(DESTDIR)$(DATADIR)/lib
 	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
 	@if [ -f editor/fzide ]; then install -m 0755 editor/fzide $(DESTDIR)$(BINDIR)/fzide; fi
