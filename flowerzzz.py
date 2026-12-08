@@ -3364,7 +3364,7 @@ VERSION = '3.1.0'
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
 usage: fz FILE [options]
-       fz fmt [--check|--diff] FILE...
+       fz fmt [--check|--diff] [--tabs|--spaces N] FILE...
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
       --threads N     cap the horseback worker pool (default: one per core)
@@ -3393,6 +3393,7 @@ examples:
   fz fmt app.fz                  # re-indent and re-space in place
   fz fmt --check src/            # exit 1 if anything would change (CI)
   fz fmt --diff app.fz           # show what it would do, change nothing
+  fz fmt --spaces=4 app.fz       # indent with 4 spaces (default is a tab)
 
 docs: man fz
 """ % VERSION
