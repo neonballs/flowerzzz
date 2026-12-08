@@ -943,6 +943,7 @@ static FzString *fz_exec(FzString *cmd) {
             size_t nc = cap * 2;
             char *nb = (char *)fz_alloc(nc, "string.body");
             memcpy(nb, buf, len);
+            fz_untrack(buf); free(buf);
             buf = nb; cap = nc;
         }
     }
