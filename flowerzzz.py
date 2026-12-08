@@ -4432,6 +4432,9 @@ def main():
                     help='build with address/undefined sanitisers')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
                     help='gcc optimisation level (default: 2)')
+    ap.add_argument('--cc', metavar='CC',
+                    help='C compiler to use (default: $FZ_CC, else gcc). '
+                         'tcc is supported and links far faster.')
     ap.add_argument('-h', '--help', action='store_true')
     ap.add_argument('-v', '--version', action='store_true')
     _raw = argv
@@ -4570,11 +4573,26 @@ def main():
     # alloc registry. Debug symbols kept so the report names a line.
     asanflags = (['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
                  if a.asan else [])
-    r = subprocess.run(['gcc', optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
-                        '-Wno-unused-parameter', '-Wno-unused-variable',
-                        '-Wno-unused-but-set-variable', '-Wno-unused-function',
-                        '-I', os.path.dirname(RUNTIME),
-                        '-o', binp, cpath, '-lm'] + gfxflags + asanflags, capture_output=True, text=True)
+    cc = a.cc or os.environ.get('FZ_CC') or 'gcc'
+    if os.path.basename(cc).startswith('tcc'):
+        # TinyCC: no warning flags to speak of, no optimiser, and it defaults to
+        # the glibc loader path (/lib/ld-linux.so.2). Point it at the musl loader
+        # that actually exists on this system, or the binary will not exec.
+        loader = []
+        for cand in ('/lib/ld-musl-i386.so.1', '/lib/ld-musl-x86_64.so.1',
+                     '/lib/ld-musl-x86.so.1'):
+            if os.path.exists(cand):
+                loader = ['-Wl,-dynamic-linker,' + cand]
+                break
+        ccargs = ([cc, '-std=c11', '-I', os.path.dirname(RUNTIME),
+                   '-o', binp, cpath, '-lm'] + loader + gfxflags)
+    else:
+        ccargs = ([cc, optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
+                   '-Wno-unused-parameter', '-Wno-unused-variable',
+                   '-Wno-unused-but-set-variable', '-Wno-unused-function',
+                   '-I', os.path.dirname(RUNTIME),
+                   '-o', binp, cpath, '-lm'] + gfxflags + asanflags)
+    r = subprocess.run(ccargs, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
         return 1

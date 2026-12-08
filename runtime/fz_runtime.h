@@ -5,6 +5,28 @@
 
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
+
+/* TinyCC has no __atomic builtins and no <stdatomic.h> memory-order constants.
+   Every use below is __ATOMIC_RELAXED on a counter that is already serialised
+   by the allocator's mutex, so plain read-modify-write is correct here. Only
+   compiled when __TINYC__ is defined, so gcc/clang paths are untouched. */
+#if defined(__TINYC__)
+#ifndef __ATOMIC_RELAXED
+#define __ATOMIC_RELAXED 0
+#endif
+#ifndef __ATOMIC_ACQUIRE
+#define __ATOMIC_ACQUIRE 2
+#endif
+#ifndef __ATOMIC_RELEASE
+#define __ATOMIC_RELEASE 3
+#endif
+#define __atomic_add_fetch(p, v, m) (*(p) += (v))
+#define __atomic_sub_fetch(p, v, m) (*(p) -= (v))
+#define __atomic_fetch_add(p, v, m) (*(p) += (v))
+#define __atomic_fetch_sub(p, v, m) (*(p) -= (v))
+#define __atomic_load_n(p, m)       (*(p))
+#define __atomic_store_n(p, v, m)   (*(p) = (v))
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
