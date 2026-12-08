@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 2.9.6" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 2.10.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -212,6 +212,12 @@ seed	void seed(int)	set the generator seed
 fmod	float fmod(float, float)	remainder of two floats
 to_float	float to_float(int)	widen to float
 to_int	int to_int(float)	truncate toward zero
+round	int round(float)	nearest int, halves away from zero
+floor	int floor(float)	nearest int at or below
+ceil	int ceil(float)	nearest int at or above
+trunc	int trunc(float)	toward zero; to_int under another name
+round_to	int round_to(float, int)	nearest multiple of a step
+round_at	float round_at(float, int)	round to n decimal places
 exit	void exit(int)	stop now with a status
 .TE
 .PP
@@ -236,6 +242,37 @@ for the remainder of two floats;
 .B %
 is refused on them because it means two different things in the two
 languages people are coming from.
+.PP
+There is no
+.B round
+in the arithmetic of
+.BR int ;
+on floats there are six ways to land on one.
+.B to_int
+and
+.B trunc
+drop the fraction toward zero,
+.B floor
+goes down,
+.B ceil
+goes up, and
+.B round
+picks the nearer integer with exact halves going away from zero, so
+.B round(2.5)
+is 3 and
+.B round(-2.5)
+is \-3.
+.B round_to(x, step)
+snaps to the nearest multiple of an int step,
+.B round_to(47.3, 10)
+being 50, and
+.B round_at(x, digits)
+rounds to a number of decimal places while staying a float.
+Every one of them except
+.B round_at
+returns an
+.BR int ,
+and every one of them aborts rather than silently overflowing.
 .SS Process and files
 .TS
 lb lb lb

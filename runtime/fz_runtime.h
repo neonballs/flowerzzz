@@ -830,6 +830,45 @@ static double fz_fclamp(double v, double lo, double hi) {
     return v;
 }
 
+/* ---- rounding ---- */
+/* to_int truncates toward zero; these pick the integer the other ways. */
+static int fz_round(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot round NaN\n", f, ln); exit(1); }
+    return fz_float_to_int(v < 0.0 ? -floor(-v + 0.5) : floor(v + 0.5), f, ln);
+}
+static int fz_floor(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot floor NaN\n", f, ln); exit(1); }
+    return fz_float_to_int(floor(v), f, ln);
+}
+static int fz_ceil(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot ceil NaN\n", f, ln); exit(1); }
+    return fz_float_to_int(ceil(v), f, ln);
+}
+static int fz_trunc(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot truncate NaN\n", f, ln); exit(1); }
+    return fz_float_to_int(trunc(v), f, ln);
+}
+/* nearest multiple of step; halves away from zero */
+static int fz_round_to(double x, int step, const char *f, int ln) {
+    if (step == 0) { fprintf(stderr, "fz: %s:%d: error: round_to needs a non-zero step\n", f, ln); exit(1); }
+    double s = (double)step;
+    double q = x / s;
+    double r = q < 0.0 ? -floor(-q + 0.5) : floor(q + 0.5);
+    return fz_float_to_int(r * s, f, ln);
+}
+/* round to n decimal places, still a float */
+static double fz_round_at(double x, int digits, const char *f, int ln) {
+    if (digits < 0 || digits > 15) {
+        fprintf(stderr, "fz: %s:%d: error: round_at takes 0 to 15 digits, not %d\n", f, ln, digits);
+        exit(1);
+    }
+    if (x != x) return x;
+    double p = pow(10.0, (double)digits);
+    double y = x * p;
+    double r = y < 0.0 ? -floor(-y + 0.5) : floor(y + 0.5);
+    return r / p;
+}
+
 typedef struct FzFloatArr { double *d; int len; int cap; } FzFloatArr;
 
 static FzFloatArr *fz_floatarr_new(void) {

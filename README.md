@@ -397,6 +397,14 @@ read_line() -> string          read_int() -> int
 // conversions
 to_int(float) -> int           to_float(int) -> float       fmod(float,float)
 
+// rounding — six ways to land on an int, and one that stays a float
+round(x) -> int        // nearest, exact halves away from zero
+floor(x) -> int        // down
+ceil(x)  -> int        // up
+trunc(x) -> int        // toward zero, same as to_int
+round_to(x, step) -> int      // nearest multiple of an int step
+round_at(x, digits) -> float  // round to n decimal places, still a float
+
 // process and files — exec is the one you will use every day
 exec(cmd) -> string            // runs through /bin/sh, stdout+stderr merged
 status() -> int                // exit code of the last exec

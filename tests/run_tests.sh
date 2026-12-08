@@ -168,6 +168,7 @@ checkclean t_clean $'xy\nab\ntag:k\nnew'
 
 # ---- stdlib ----
 check t_math   $'7\n3\n9\n10\n-1\n7\n1024\ntrue\ntrue'
+check t_round  $'2\n3\n-3\n-2\n2\n-3\n7\n3\n-2\n7\n2\n-2\n50\n-50\n1325\n3.14\n1235\n-1\n0.333\n6.4'
 check t_arrlib $'22\n5\n1\n9\n0\n0'
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'

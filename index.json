@@ -1,5 +1,5 @@
 {
- "version": "2.9.6",
+ "version": "2.10.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -970,6 +970,19 @@
   },
   {
    "kind": "procedure",
+   "name": "ceil",
+   "owner": "global",
+   "sig": "int ceil(float)",
+   "meaning": "nearest int at or above",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "clamp",
    "owner": "global",
    "sig": "int clamp(int, int, int)",
@@ -1034,6 +1047,19 @@
    "returns": "void",
    "args": [
     "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "floor",
+   "owner": "global",
+   "sig": "int floor(float)",
+   "meaning": "nearest int at or below",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "float"
    ]
   },
   {
@@ -1418,6 +1444,47 @@
   },
   {
    "kind": "procedure",
+   "name": "round",
+   "owner": "global",
+   "sig": "int round(float)",
+   "meaning": "nearest int, halves away from zero",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "round_at",
+   "owner": "global",
+   "sig": "float round_at(float, int)",
+   "meaning": "round to n decimal places, still a float",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "round_to",
+   "owner": "global",
+   "sig": "int round_to(float, int)",
+   "meaning": "nearest multiple of a step",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "float",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "seed",
    "owner": "global",
    "sig": "void seed(int)",
@@ -1551,6 +1618,19 @@
    "file": "fz.1",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "trunc",
+   "owner": "global",
+   "sig": "int trunc(float)",
+   "meaning": "drop the fraction, toward zero",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "float"
+   ]
   },
   {
    "kind": "procedure",
@@ -4529,7 +4609,13 @@
     "exit",
     "write_file",
     "to_int",
-    "to_float"
+    "to_float",
+    "round",
+    "floor",
+    "ceil",
+    "trunc",
+    "round_to",
+    "round_at"
    ]
   },
   "float": {
@@ -4537,7 +4623,13 @@
    "members": [
     "to_int",
     "to_float",
-    "fmod"
+    "fmod",
+    "round",
+    "floor",
+    "ceil",
+    "trunc",
+    "round_to",
+    "round_at"
    ]
   },
   "bool": {
@@ -4666,6 +4758,12 @@
     "to_int",
     "to_float",
     "fmod",
+    "round",
+    "floor",
+    "ceil",
+    "trunc",
+    "round_to",
+    "round_at",
     "args",
     "shuffle",
     "last_index_of",

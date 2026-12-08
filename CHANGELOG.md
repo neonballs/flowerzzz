@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.10.0 — rounding
+
+`to_int` truncates toward zero, which is one of four things people mean when
+they say "round". The other three are now builtins, and they abort on NaN and
+on anything that will not fit in an `int` rather than silently wrapping.
+
+**Six new names.** `round(x)` takes the nearer integer with exact halves going
+away from zero, so `round(2.5)` is 3 and `round(-2.5)` is -3 — the schoolbook
+rule, not the C `lrint` banker's rule. `floor(x)` and `ceil(x)` are the
+directional ones and behave on negatives, which is where a hand-rolled
+`to_int(x - 1) + 1` usually gets it wrong. `trunc(x)` is `to_int` under a name
+that says what it does.
+
+**Two that take a second argument.** `round_to(x, step)` snaps to the nearest
+multiple of an int step — grid sizes, frame counts, money in whole units — and
+aborts on a zero step. `round_at(x, digits)` rounds to a number of decimal
+places but *returns a float*, for when you want 3.14 and not 314. It takes 0 to
+15 digits and hands back NaN unchanged.
+
+**Halfway cases are exact by construction.** Each is `floor`-based on the
+magnitude, so `round(-2.5)` is -3 rather than -2 and no case falls through to
+the round-half-to-even default of the C library.
+
+Tests: `t_round`, twenty assertions covering signs, exact halves, whole numbers
+where floor and ceil must agree, a negative step snap, and `digits = 0`.
+`make test` is 80 passing. `index.json` regenerated; `fz search --audit` is
+clean at 55 builtins.
+
 ## 2.9.6 — graphics
 
 The language can open a window. SDL2, opt-in, and the link line is untouched

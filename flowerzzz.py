@@ -835,6 +835,12 @@ DOC = {
     ('global', 'fmod'): 'floating-point remainder; % is refused on floats',
     ('global', 'to_float'): 'widen to float',
     ('global', 'to_int'): 'truncate toward zero',
+    ('global', 'round'): 'nearest int, halves away from zero',
+    ('global', 'floor'): 'nearest int at or below',
+    ('global', 'ceil'): 'nearest int at or above',
+    ('global', 'trunc'): 'drop the fraction, toward zero',
+    ('global', 'round_to'): 'nearest multiple of a step',
+    ('global', 'round_at'): 'round to n decimal places, still a float',
     ('global', 'print'): 'write, no newline; frees the string it is given',
     ('global', 'println'): 'write with a newline; frees the string it is given',
     ('global', 'free'): 'release a value and everything it owns',
@@ -986,6 +992,21 @@ STDLIB = {
                  'tmpl': 'fz_float_to_int(%s, __FILE__, __LINE__)'},
     'to_float': {'args': [('int',)], 'ret': ('float',), 'tmpl': '((double)(%s))'},
     'fmod':     {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fmod(%s, %s)'},
+
+    # ---- rounding ----
+    # to_int truncates toward zero. These are the other ways to land on an int.
+    'round':    {'args': [('float',)], 'ret': ('int',),
+                 'tmpl': 'fz_round(%s, __FILE__, __LINE__)'},
+    'floor':    {'args': [('float',)], 'ret': ('int',),
+                 'tmpl': 'fz_floor(%s, __FILE__, __LINE__)'},
+    'ceil':     {'args': [('float',)], 'ret': ('int',),
+                 'tmpl': 'fz_ceil(%s, __FILE__, __LINE__)'},
+    'trunc':    {'args': [('float',)], 'ret': ('int',),
+                 'tmpl': 'fz_trunc(%s, __FILE__, __LINE__)'},
+    'round_to': {'args': [('float',), ('int',)], 'ret': ('int',),
+                 'tmpl': 'fz_round_to(%s, %s, __FILE__, __LINE__)'},
+    'round_at': {'args': [('float',), ('int',)], 'ret': ('float',),
+                 'tmpl': 'fz_round_at(%s, %s, __FILE__, __LINE__)'},
 }
 
 # float variants of the numeric builtins. Chosen automatically when any
@@ -3316,7 +3337,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '2.9.6'
+VERSION = '2.10.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
