@@ -1,5 +1,53 @@
 # Changelog
 
+## 3.6.0 — maps are no longer pointer-sized
+
+`FzMapSlot` stored floats in a `long`, and it worked everywhere the compiler
+had ever been built: x86_64 Linux, where `long` is eight bytes. On a 32-bit
+target it did not work. It did not even compile.
+
+```
+fz_runtime.h:1182:1: error: static assertion failed: "map stores floats in a long"
+ 1182 | _Static_assert(sizeof(double) == sizeof(long), "map stores floats in a long");
+```
+
+The static assertion was doing its job — that is what it was for. Behind it
+were three real defects, all of which would have produced wrong answers rather
+than errors if the assertion had not been there:
+
+- `fz_f2l()` and `fz_l2f()` `memcpy`'d `sizeof(long)` bytes. On i386 that is
+  four bytes of an eight-byte `double`, so every float put into a map was
+  silently truncated to its low half and read back as garbage.
+- `unsigned long hash` truncated the splitmix64 and FNV-1a constants, which is
+  where the second half of the diagnostic came from:
+
+  ```
+  warning: conversion from 'long long unsigned int' to 'long unsigned int'
+           changes value from '1469598103934665603' to '1939669891'
+  ```
+
+  A hash that has lost its top 32 bits still distributes, just badly, so this
+  degrades quietly into long probe chains instead of failing.
+- The generated accessors `fz_map_get_i_i`, `fz_map_get_s_i`, `fz_map_set_i_i`
+  and `fz_map_set_s_i` all spoke in `long`.
+
+The fix is to stop letting the map's storage depend on the width of a pointer.
+`long long` is eight bytes on both LP64 and ILP32, so the bit-cast of a
+`double` is now well defined on every target: `hash` and `ival` became
+`unsigned long long` and `long long`, the hash constants gained `ULL`, and the
+four accessors followed. Integer *keys* stay `long` — they were never the
+problem, and widening them would only bloat every slot.
+
+```fz
+exists map[string, float] m;
+m["pi"] = 3.14159;
+println(m["pi"]);          // 3.14159 — on i386 as well as x86_64
+```
+
+Verified on a real `i586-alpine-linux-musl` toolchain, not just reasoned about:
+`3.14159`, `2.71828`, `-0.5`, a missing key returning `0`, and `1.0 / 3.0`
+round-tripping to `0.333333333333333`.
+
 ## 3.5.0 — diagnostics that say what to write
 
 The compiler already had codes and carets. What it did not have was the part

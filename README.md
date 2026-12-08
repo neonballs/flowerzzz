@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.5.0**.
+Current version: **3.6.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run

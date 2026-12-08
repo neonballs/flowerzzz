@@ -1164,10 +1164,10 @@ static void fz_arrarr_free(FzArrArr *a) {
 #define FZ_MV_STR 3
 
 typedef struct FzMapSlot {
-    unsigned long hash;     /* 0 means the slot has never been occupied */
+    unsigned long long hash; /* 0 means the slot has never been occupied */
     long ikey;
     FzString *skey;
-    long ival;
+    long long ival;
     void *pval;
 } FzMapSlot;
 
@@ -1179,28 +1179,28 @@ typedef struct FzMap {
     int vkind;
 } FzMap;
 
-_Static_assert(sizeof(double) == sizeof(long), "map stores floats in a long");
+_Static_assert(sizeof(double) == sizeof(long long), "map stores floats in a long long");
 
-static long fz_f2l(double d) { long l; memcpy(&l, &d, sizeof l); return l; }
-static double fz_l2f(long l) { double d; memcpy(&d, &l, sizeof d); return d; }
+static long long fz_f2l(double d) { long long l; memcpy(&l, &d, sizeof l); return l; }
+static double fz_l2f(long long l) { double d; memcpy(&d, &l, sizeof d); return d; }
 
 /* splitmix64 finaliser - cheap and spreads well */
-static unsigned long fz_map_h_int(long v) {
-    unsigned long x = (unsigned long)v + 0x9e3779b97f4a7c15UL;
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9UL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebUL;
+static unsigned long long fz_map_h_int(long v) {
+    unsigned long long x = (unsigned long long)v + 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
     x ^= x >> 31;
-    return x | 1UL;
+    return x | 1ULL;
 }
 
 /* FNV-1a */
-static unsigned long fz_map_h_str(FzString *s) {
-    unsigned long h = 1469598103934665603UL;
+static unsigned long long fz_map_h_str(FzString *s) {
+    unsigned long long h = 1469598103934665603ULL;
     for (int i = 0; i < s->len; i++) {
         h ^= (unsigned char)s->data[i];
-        h *= 1099511628211UL;
+        h *= 1099511628211ULL;
     }
-    return h | 1UL;
+    return h | 1ULL;
 }
 
 static FzMap *fz_map_new(int kkind, int vkind) {
@@ -1214,9 +1214,9 @@ static FzMap *fz_map_new(int kkind, int vkind) {
 }
 
 /* first slot that is either empty or already holds this key */
-static int fz_map_probe(FzMap *m, unsigned long h, long ik, FzString *sk) {
+static int fz_map_probe(FzMap *m, unsigned long long h, long ik, FzString *sk) {
     int mask = m->cap - 1;
-    int i = (int)(h & (unsigned long)mask);
+    int i = (int)(h & (unsigned long long)mask);
     for (;;) {
         FzMapSlot *s = &m->slots[i];
         if (s->hash == 0) return i;
@@ -1254,7 +1254,7 @@ static void fz_map_grow(FzMap *m) {
 /* The one place a key meets a value; every set_* wrapper lands here.
    The map keeps its OWN copy of any string it is handed, so the string you
    passed in is still yours and still has to be freed by you. */
-static void fz_map_put(FzMap *m, unsigned long h, long ik, FzString *sk, long iv, void *pv) {
+static void fz_map_put(FzMap *m, unsigned long long h, long ik, FzString *sk, long long iv, void *pv) {
     if ((m->len + 1) * 10 >= m->cap * 7) fz_map_grow(m);
     int i = fz_map_probe(m, h, ik, sk);
     FzMapSlot *s = &m->slots[i];
@@ -1274,18 +1274,18 @@ static void fz_map_put(FzMap *m, unsigned long h, long ik, FzString *sk, long iv
 }
 
 static FzMapSlot *fz_map_slot_of(FzMap *m, long ik, FzString *sk, int *found) {
-    unsigned long h = m->kkind == FZ_MK_INT ? fz_map_h_int(ik) : fz_map_h_str(sk);
+    unsigned long long h = m->kkind == FZ_MK_INT ? fz_map_h_int(ik) : fz_map_h_str(sk);
     int i = fz_map_probe(m, h, ik, sk);
     *found = m->slots[i].hash != 0;
     return &m->slots[i];
 }
 
 /* ---- set: 2 key kinds x 4 value kinds ---- */
-static void fz_map_set_i_i(FzMap *m, long k, long v) { fz_map_put(m, fz_map_h_int(k), k, NULL, v, NULL); }
+static void fz_map_set_i_i(FzMap *m, long k, long long v) { fz_map_put(m, fz_map_h_int(k), k, NULL, v, NULL); }
 static void fz_map_set_i_b(FzMap *m, long k, int v)  { fz_map_put(m, fz_map_h_int(k), k, NULL, v ? 1 : 0, NULL); }
 static void fz_map_set_i_f(FzMap *m, long k, double v){ fz_map_put(m, fz_map_h_int(k), k, NULL, fz_f2l(v), NULL); }
 static void fz_map_set_i_s(FzMap *m, long k, FzString *v) { fz_map_put(m, fz_map_h_int(k), k, NULL, 0, v); }
-static void fz_map_set_s_i(FzMap *m, FzString *k, long v) { fz_map_put(m, fz_map_h_str(k), 0, k, v, NULL); }
+static void fz_map_set_s_i(FzMap *m, FzString *k, long long v) { fz_map_put(m, fz_map_h_str(k), 0, k, v, NULL); }
 static void fz_map_set_s_b(FzMap *m, FzString *k, int v)  { fz_map_put(m, fz_map_h_str(k), 0, k, v ? 1 : 0, NULL); }
 static void fz_map_set_s_f(FzMap *m, FzString *k, double v){ fz_map_put(m, fz_map_h_str(k), 0, k, fz_f2l(v), NULL); }
 static void fz_map_set_s_s(FzMap *m, FzString *k, FzString *v) { fz_map_put(m, fz_map_h_str(k), 0, k, 0, v); }
@@ -1294,11 +1294,11 @@ static void fz_map_set_s_s(FzMap *m, FzString *k, FzString *v) { fz_map_put(m, f
 static int fz_map_has_i(FzMap *m, long k) { int f; fz_map_slot_of(m, k, NULL, &f); return f; }
 static int fz_map_has_s(FzMap *m, FzString *k) { int f; fz_map_slot_of(m, 0, k, &f); return f; }
 
-static long fz_map_get_i_i(FzMap *m, long k) {
+static long long fz_map_get_i_i(FzMap *m, long k) {
     int f; FzMapSlot *s = fz_map_slot_of(m, k, NULL, &f);
     return f ? s->ival : 0;
 }
-static long fz_map_get_s_i(FzMap *m, FzString *k) {
+static long long fz_map_get_s_i(FzMap *m, FzString *k) {
     int f; FzMapSlot *s = fz_map_slot_of(m, 0, k, &f);
     return f ? s->ival : 0;
 }
