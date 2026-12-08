@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.0.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.1.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1162,7 +1162,7 @@ files.
 The style is measured from hand-written flowerzzz, not invented:
 .RS 4
 .EX
-one tab per level, never spaces
+one tab per level (default)
 name(args) : type {          space on both sides of the return colon
 if (cond) { ... }            keyword, space, paren
 println(x);                  a call hugs its paren
@@ -1171,6 +1171,28 @@ exists int[] a = [1, 2];     binary operators spaced, .member and [i] tight
 "a  b"                       string literals are never touched
 .EE
 .RE
+.PP
+The indent is the one thing that varies by taste, so it is configurable two
+ways. Per run, with
+.B --tabs
+or
+.BI --spaces " n"
+(1 to 16); an explicit flag always wins. Per project, with a
+.B .fzfmt
+file in the directory of the file being formatted or any directory above it:
+.RS 4
+.EX
+# .fzfmt
+spaces 4
+.EE
+.RE
+.I tab,
+.I tabs,
+.I spaces 4,
+.I spaces=4
+and a bare
+.I 4
+are all accepted; a line that is not understood is ignored rather than fatal.
 .PP
 It is a
 .I normaliser,

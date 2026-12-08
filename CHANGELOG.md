@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.1.0 — indent is a choice, and the docs stop lying
+
+**`fz fmt` indent is now configurable.** One tab per level is still the default,
+but taste differs and a formatter that can only express one taste is a formatter
+you stop running.
+
+* `fz fmt --tabs file.fz` — force tabs
+* `fz fmt --spaces=4 file.fz` — or `--spaces 4`; range 1 to 16
+* a `.fzfmt` file in the file's directory or any parent, holding `tab`, `tabs`,
+  `spaces 4`, `spaces=4` or a bare `4`
+
+An explicit flag always beats the config file. An unrecognised line in `.fzfmt`
+is ignored rather than fatal, because a typo in a style file should not stop you
+working. Tests: `fmt_spaces_flag`, `fmt_fzfmt_config`, `fmt_flag_beats_config`.
+
+**The editor is out of the repository.** `editor/` is now untracked and ignored,
+along with `assignments/` and `playground/`. They remain on the author's disk;
+git does not see them. This is not cosmetic — `make install` installed
+`editor/fzide` and `make test` ran `editor/fzide --selfcheck`, so on a fresh
+clone without that directory both targets failed. Both are now guarded and skip
+the editor cleanly when it is absent. Verified against an actual fresh clone.
+
+**README rewritten for accuracy.** Every falsifiable claim was checked against
+the compiler rather than carried forward:
+
+* the `fz search --audit` totals were stale (36/279/196) — actual is
+  **55 builtins, 295 library procedures, 227 documented names**
+* the test count said 44; it is 90
+* `lib/gfx.fz` and `lib/nnx.fz` existed but were not listed; the layout section
+  now lists all 18 libraries
+* the layout listed `playground/` and the editor as part of the repo — they are
+  not
+* the formatter section documented the tab default but not the new flags
+* every code block in the README was extracted and compiled; the only three that
+  fail are deliberate fragments that need a `main()` or a `use` line, and each
+  compiles once given the context the surrounding prose supplies
+
+`make test` 90/90.
+
 ## 3.0.0 — `fz fmt`
 
 The first quality-of-life release, and the first thing here that is not a

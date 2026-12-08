@@ -308,6 +308,36 @@ guardcollide() {
   rm -rf "$d"
 }
 guardcollide
+
+# indent is configurable: flag wins, then .fzfmt, then tab default
+fmtindent() {
+  local d out rc
+  d=$(mktemp -d)
+  printf 'a() : int {\n\treturn 1;\n}\n' > "$d/a.fz"
+  python3 fzfmt.py --spaces=4 "$d/a.fz" >/dev/null 2>&1
+  if grep -qP '^    return' "$d/a.fz"; then
+    echo "  PASS  fmt_spaces_flag"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_spaces_flag"; fail=$((fail+1))
+  fi
+  # .fzfmt in the directory decides when no flag is given
+  printf 'spaces 2\n' > "$d/.fzfmt"
+  python3 fzfmt.py "$d/a.fz" >/dev/null 2>&1
+  if grep -qP '^  return' "$d/a.fz"; then
+    echo "  PASS  fmt_fzfmt_config"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_fzfmt_config"; fail=$((fail+1))
+  fi
+  # an explicit flag beats the config file
+  python3 fzfmt.py --tabs "$d/a.fz" >/dev/null 2>&1
+  if grep -qP '^\treturn' "$d/a.fz"; then
+    echo "  PASS  fmt_flag_beats_config"; pass=$((pass+1))
+  else
+    echo "  FAIL  fmt_flag_beats_config"; fail=$((fail+1))
+  fi
+  rm -rf "$d"
+}
+fmtindent
 # the formatter must never change what a program does
 fmtkeeps() {
   local before after tmp

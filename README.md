@@ -4,6 +4,8 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
+Current version: **3.0.0**.
+
 ```bash
 fz examples/dog.fz --run      # compile + run
 fz examples/dog.fz --emit-c   # just write the C
@@ -11,6 +13,8 @@ fz examples/dog.fz --check    # type-check only, no gcc
 fz examples/dog.fz --tokens   # dump the token stream
 fz examples/dog.fz --ast      # dump the parse tree
 fz examples/dog.fz            # compile, print the binary path
+fz fmt examples/dog.fz        # format to the house style
+fz search split               # look up a builtin without opening the man page
 ```
 
 **Documentation:** `man fz` for the compiler, `man fzlib` for the libraries,
@@ -29,9 +33,28 @@ cp man/fz.1 ~/.local/share/man/man1/ && mandb -q
 fz fmt app.fz            # rewrite in place
 fz fmt --check src/      # exit 1 if anything would change — what CI runs
 fz fmt --diff app.fz     # show the diff, touch nothing
+fz fmt --spaces=4 app.fz # indent with 4 spaces instead of a tab
+fz fmt --tabs app.fz     # force tabs (the default)
 ```
 
-tab indent, K&R braces, spaced binary operators, tight member access. It is
+The house style is **one tab per level**, K&R braces, spaced binary operators,
+tight member access. That default is a choice, not a law, so it can be changed
+two ways:
+
+* **per run** — `--tabs` or `--spaces N` (1 to 16). The flag always wins.
+* **per project** — a `.fzfmt` file in the directory or any parent of it:
+
+```
+# .fzfmt
+spaces 4
+```
+
+`tab`, `tabs`, `spaces 4`, `spaces=4` and a bare `4` are all understood. It is
+found by walking up from the file being formatted, so you state your indent once
+at the top of a project. An unrecognised line is ignored rather than fatal — a
+typo in a style file should not stop you working.
+
+It is
 a *normaliser*: it fixes indentation, spacing and blank lines and leaves every
 statement on the line you put it on, because a formatter that re-wrapped your
 code and ate your `//` comments would not be worth running. Idempotent, and it
@@ -82,7 +105,7 @@ them against each other:
   audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
             checked against fz.1, fzlib.7
 
-  36 builtins, 279 library procedures, 196 names in the man pages
+  55 builtins, 295 library procedures, 227 names in the man pages
 
   clean — every builtin is documented, typed right, and every row is real
 ```
@@ -94,12 +117,18 @@ regenerates `index.json`, and `make test` includes the audit.
 
 ## Editor
 
-`fzide` ships with the compiler — a modal editor that knows the language.
+> **Not in this repository.** `fzide` is a local tool of the author's, kept out
+> of git on purpose. Everything below applies only if you have `editor/fzide`
+> in your checkout. The compiler, the runtime, the libraries, the man pages and
+> the formatter are all self-contained and need none of it — `make install` and
+> `make test` skip the editor cleanly when it is absent.
+
+`fzide` is a modal editor that knows the language.
 
 ```bash
-make install                  # puts fz and fzide on PATH
+make install                  # puts fz and fzide on PATH (fzide only if present)
 fzide examples/tour.fz
-./editor/fzide                # or straight from a checkout
+./editor/fzide                # if you have it
 ```
 
 **F5** builds and runs without leaving the editor, and the output pane turns red
@@ -763,7 +792,7 @@ It cannot prove the axioms are true, and by Gödel's second incompleteness
 theorem it cannot prove ZFC is consistent — no checker can. Anyone claiming
 otherwise is selling something.
 
-## What's not in v2
+## What's not in v3
 
 No inheritance (composition only). No generics — an array's element type and a
 map's key and value types are fixed at the declaration. Multidimensional arrays
@@ -787,31 +816,46 @@ dispatch anywhere: every call in the generated C is a direct call.
 
 ```
 flowerzzz.py          the compiler (lexer → parser → checker → C emitter)
-runtime/fz_runtime.h  the C runtime: strings, arrays, maps, alloc registry, aborts
-examples/             hello, loops, dog, strings, maps, tour
-lib/logic.fz          formulas, capture-avoiding substitution, a derivation checker
-lib/zfc.fz            ZFC's nine axioms plus the Separation/Replacement/Leibniz schemas
-lib/hilbert.fz        a first-order proof calculus: K, S, double negation, quantifiers
-lib/strx.fz           case conversion, slug, truncate, wrap, Levenshtein, padding
-lib/fmtx.fz           thousands, money, byte sizes, ordinals, fixed decimals, durations
-lib/validx.fz         email, IPv4, hex colour, date, UUID, Luhn, phone, URL shape checks
-lib/mathx.fz          gcd, primes, binom, mod_pow, base conversion, roman numerals
-lib/algox.fz          take/drop/chunk/rotate, set algebra, percentile, stddev, moving average
-lib/timex.fz          calendar arithmetic, civil-from-days, ISO weeks, weekdays
-lib/pathx.fz          join/dirname/basename/ext/stem, normalisation
-lib/b64x.fz           base64 encode/decode and basic-auth headers
-lib/randx.fz          a seeded 32-bit LCG: shuffle, sample, uuid
-lib/csvx.fz           CSV with quotes and embedded commas
-lib/tablex.fz         box tables from a grid of strings
-lib/jsonx.fz          JSON parser and serialiser over a flat arena
-lib/httpx.fz          HTTP client over curl: GET, POST, headers, status
-examples/proof.fz     the library in use: |- P -> P, then a rejected derivation
-tests/run_tests.sh    44 tests: 29 behavioural (16 with leak checks), 14 rejected
-man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
-docs/INTERNALS.md     how the compiler works, and where it is ugly
-playground/           index.html, one self-contained page with a JS interpreter
-playground/index-server.html  the same page backed by the real compiler
-playground/server.py  optional local server for index-server.html
-playground2beta.html  a virtual machine in one file: tty, drives, disk images
+fzfmt.py              the formatter behind `fz fmt`
 fz                    wrapper script, symlinked into ~/.local/bin
+runtime/fz_runtime.h  the C runtime: strings, arrays, maps, alloc registry, aborts
+examples/             hello, loops, dog, strings, maps, tour, and more
+tests/run_tests.sh    90 tests: behavioural runs (most with leak checks),
+                      compile-time rejections, and the formatter's own suite
+man/fz.1              the manual page (roff), also at ~/.local/share/man/man1
+man/fzlib.7           every library procedure, in one page
+docs/INTERNALS.md     how the compiler works, and where it is ugly
+docs/LIBS.md          how the standard libraries are organised
+tools/mkindex.py      builds index.json, which `fz search` reads
+tools/release.py      packaging
 ```
+
+The libraries in `lib/`, all found by `use` without a path:
+
+```
+logic.fz      formulas, capture-avoiding substitution, a derivation checker
+zfc.fz        ZFC's nine axioms plus the Separation/Replacement/Leibniz schemas
+hilbert.fz    a first-order proof calculus: K, S, double negation, quantifiers
+strx.fz       case conversion, slug, truncate, wrap, Levenshtein, padding
+fmtx.fz       thousands, money, byte sizes, ordinals, fixed decimals, durations
+validx.fz     email, IPv4, hex colour, date, UUID, Luhn, phone, URL shape checks
+mathx.fz      gcd, primes, binom, mod_pow, base conversion, roman numerals
+algox.fz      take/drop/chunk/rotate, set algebra, percentile, stddev, moving average
+timex.fz      calendar arithmetic, civil-from-days, ISO weeks, weekdays
+pathx.fz      join/dirname/basename/ext/stem, normalisation
+b64x.fz       base64 encode/decode and basic-auth headers
+randx.fz      a seeded 32-bit LCG: shuffle, sample, uuid
+csvx.fz       CSV with quotes and embedded commas
+tablex.fz     box tables from a grid of strings
+jsonx.fz      JSON parser and serialiser over a flat arena
+httpx.fz      HTTP client over curl: GET, POST, headers, status
+gfx.fz        a Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
+nnx.fz        a tiny neural network: neurons, layers, backprop
+```
+
+`examples/proof.fz` shows the proof libraries in use: `|- P -> P`, then a
+rejected derivation.
+
+Not in the repository, by choice: `assignments/` (teaching material),
+`playground/` (browser toys), and `editor/fzide`. They live on the author's
+disk and are ignored by git. The compiler does not need any of them.

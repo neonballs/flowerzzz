@@ -1,7 +1,9 @@
-# ---- teaching material and scratch browsers: kept locally, not part of the language
+# ---- local-only: teaching material, browser toys, and the author's editor.
+#      None of these are needed to build or use the compiler.
 assignments/
 playground/
 playground2beta.html
+editor/
 
 # ---- build products
 *.o

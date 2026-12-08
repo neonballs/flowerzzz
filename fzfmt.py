@@ -26,7 +26,9 @@ import os
 import re
 import sys
 
-INDENT = '\t'   # one tab per level: the house style, Tamsin's call
+# Default indent: one tab per level, the house style. Overridable per run with
+# --spaces N or --tabs, or per project with a .fzfmt file (see config_for).
+INDENT = '\t'
 
 # ------------------------------------------------------------------ tokens
 
@@ -257,7 +259,7 @@ def collapse_spaces(line):
 
 # ------------------------------------------------------------------ formatter
 
-def format_source(src):
+def format_source(src, indent=INDENT):
     lines = src.replace('\r\n', '\n').replace('\r', '\n').split('\n')
 
     depth = 0
@@ -283,10 +285,10 @@ def format_source(src):
         # ---- inside a /* */ block the author's alignment is the layout:
         #      indent the first line, then pass the body through untouched
         if was_in_block:
-            out.append(INDENT * depth + raw.rstrip())
+            out.append(indent * depth + raw.rstrip())
             continue
         if all(t.kind == 'bcomment' for t in toks):
-            out.append(INDENT * depth + collapse_spaces(render(toks)))
+            out.append(indent * depth + collapse_spaces(render(toks)))
             continue
 
         # ---- indent: closing brace pulls this line back one level
@@ -315,7 +317,7 @@ def format_source(src):
                 out.append('')
         blank_run = 0
 
-        out.append(INDENT * level + body)
+        out.append(indent * level + body)
 
         # ---- update depth / continuation state
         opens = closes = 0
@@ -343,12 +345,60 @@ def format_source(src):
     return '\n'.join(out) + '\n'
 
 
+# ------------------------------------------------------------------ config
+
+CONFIG_NAME = '.fzfmt'
+
+
+def config_for(path):
+    """Look for a .fzfmt file walking up from `path`.
+
+    A project states its indent once and every file under it follows:
+        tab             (or 'tabs')
+        spaces 4        (or 'spaces=4', or just '4')
+    Anything unrecognised is ignored rather than fatal: a typo in a style file
+    should not stop you formatting.
+    """
+    d = os.path.dirname(os.path.abspath(path)) or '.'
+    while True:
+        cand = os.path.join(d, CONFIG_NAME)
+        if os.path.isfile(cand):
+            try:
+                with open(cand) as f:
+                    for line in f:
+                        line = line.split('#', 1)[0].strip()
+                        if not line:
+                            continue
+                        parts = line.replace('=', ' ').split()
+                        head = parts[0].lower()
+                        if head in ('tab', 'tabs'):
+                            return '\t'
+                        if head in ('spaces', 'space') and len(parts) > 1:
+                            try:
+                                n = int(parts[1])
+                                if 0 < n <= 16:
+                                    return ' ' * n
+                            except ValueError:
+                                pass
+                        if head.isdigit():
+                            n = int(head)
+                            if 0 < n <= 16:
+                                return ' ' * n
+            except OSError:
+                pass
+            return None
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
 # ------------------------------------------------------------------ cli
 
-def format_file(path, check=False, diff=False):
+def format_file(path, check=False, diff=False, indent=INDENT):
     with open(path, 'r') as f:
         src = f.read()
-    new = format_source(src)
+    new = format_source(src, indent)
     if new == src:
         return 'ok'
     if check:
@@ -370,21 +420,66 @@ def format_file(path, check=False, diff=False):
 def main(argv):
     check = '--check' in argv
     diff = '--diff' in argv
-    files = [a for a in argv if not a.startswith('-')]
-    if not files:
-        print('usage: fz fmt [--check|--diff] file.fz ...')
+    indent = None                      # None means "decide per file"
+
+    rest = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--tabs':
+            indent = '\t'
+        elif a == '--spaces':
+            if i + 1 >= len(argv):
+                sys.stderr.write('fz fmt: --spaces needs a number\n')
+                return 2
+            try:
+                n = int(argv[i + 1])
+            except ValueError:
+                sys.stderr.write('fz fmt: --spaces wants a number, got %r\n'
+                                 % argv[i + 1])
+                return 2
+            if not 0 < n <= 16:
+                sys.stderr.write('fz fmt: --spaces must be 1..16\n')
+                return 2
+            indent = ' ' * n
+            i += 1
+        elif a.startswith('--spaces='):
+            try:
+                n = int(a.split('=', 1)[1])
+            except ValueError:
+                sys.stderr.write('fz fmt: bad --spaces value\n')
+                return 2
+            if not 0 < n <= 16:
+                sys.stderr.write('fz fmt: --spaces must be 1..16\n')
+                return 2
+            indent = ' ' * n
+        elif a in ('--check', '--diff'):
+            pass
+        elif a.startswith('-'):
+            sys.stderr.write('fz fmt: unknown option %s\n' % a)
+            return 2
+        else:
+            rest.append(a)
+        i += 1
+
+    if not rest:
+        print('usage: fz fmt [--check|--diff] [--tabs|--spaces N] file.fz ...')
         return 2
 
     bad = 0
-    for path in files:
+    for path in rest:
         if os.path.isdir(path):
-            for root, _, names in os.walk(path):
+            for root, dirs, names in os.walk(path):
+                dirs[:] = [d for d in dirs if not d.startswith('.')]
                 for nm in sorted(names):
                     if nm.endswith('.fz'):
-                        if format_file(os.path.join(root, nm), check, diff) == 'bad':
+                        f = os.path.join(root, nm)
+                        ind = indent if indent is not None else (config_for(f) or INDENT)
+                        if format_file(f, check, diff, ind) == 'bad':
                             bad += 1
             continue
-        if format_file(path, check, diff) == 'bad':
+        ind = indent if indent is not None else (config_for(path) or INDENT)
+        if format_file(path, check, diff, ind) == 'bad':
             bad += 1
     return 1 if bad else 0
 

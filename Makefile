@@ -27,11 +27,13 @@ help:
 
 test:
 	@sh tests/run_tests.sh
-	@$(PYTHON) editor/fzide --selfcheck
+	@if [ -f editor/fzide ]; then $(PYTHON) editor/fzide --selfcheck; \
+	 else echo "fzide: selfcheck skipped (editor is local-only, not in the repo)"; fi
 
 # the bundled editor; opens the current directory
 ide:
-	@$(PYTHON) editor/fzide $(wildcard *.fz)
+	@if [ -f editor/fzide ]; then $(PYTHON) editor/fzide $(wildcard *.fz); \
+	 else echo "no editor/fzide here - it is a local tool, not part of the repo"; fi
 
 # Install the compiler, its runtime, the wrapper and the man page.
 # The wrapper resolves its own path through readlink -f, so it can be
@@ -56,10 +58,10 @@ install:
 	install -m 0644 man/fzlib.7           $(DESTDIR)$(MANDIR7)/fzlib.7
 	install -d $(DESTDIR)$(DATADIR)/lib
 	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
-	install -m 0755 editor/fzide          $(DESTDIR)$(BINDIR)/fzide
+	@if [ -f editor/fzide ]; then install -m 0755 editor/fzide $(DESTDIR)$(BINDIR)/fzide; fi
 	@echo "done. 'fz --version' should print $(VERSION)"
 	@echo "libraries installed to $(DATADIR)/lib, found by 'use' automatically"
-	@echo "'fzide' installed to $(BINDIR) - a modal editor for .fz files"
+	@if [ -f editor/fzide ]; then echo "'fzide' installed to $(BINDIR) - a modal editor for .fz files"; fi
 	@echo "'fz search' indexes $(shell $(PYTHON) -c "import json;print(len(json.load(open('index.json'))['entries']))" 2>/dev/null || echo many) builtins and library procedures"
 
 uninstall:
