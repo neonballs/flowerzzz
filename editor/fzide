@@ -367,6 +367,7 @@ HELP = [
     '    Ctrl-D  Ctrl-U      x  delete char         Ctrl-B  file list',
     '    /  n  N             dd  yy  p  u  Ctrl-R   F4   output pane',
     '    V  (visual line)    :w  :q  :wq  :e FILE   F2   save',
+    '                        :fmt (fz fmt + reload)',
     '',
     '  COMPLETION',
     '    Ctrl-N / Ctrl-P     next / previous candidate (works mid-word)',
@@ -877,6 +878,64 @@ class App:
         self.say('wrote %s (%d lines)' % (buf.name, len(buf.lines)))
         return True
 
+    def format_buffer(self, arg=''):
+        buf = self.buf
+        target = buf.path
+        if arg:
+            target = os.path.abspath(arg)
+            if not os.path.exists(target):
+                self.say('no such file: %s' % arg, err=True)
+                return
+        if not target:
+            self.say('save the file first  (:w NAME)', err=True)
+            return
+        fz = self.fz()
+        if not fz:
+            self.say('cannot find fz (set $FZ)', err=True)
+            return
+        is_cur = (os.path.abspath(target) == os.path.abspath(buf.path or '/x'))
+        if is_cur and buf.modified:
+            if not self.save():
+                return
+        try:
+            p = subprocess.run([fz, 'fmt', target], capture_output=True,
+                               text=True, timeout=30,
+                               cwd=os.path.dirname(target) or '.')
+        except Exception as e:
+            self.say(str(e), err=True)
+            return
+        if p.returncode != 0:
+            body = (p.stdout + p.stderr).rstrip('\n').split('\n')
+            self.out = body if body != [''] else ['(no output)']
+            self.out_status = (p.returncode, False, False)
+            self.show_out = True
+            self.layout()
+            self.say('fmt failed - see output', err=True)
+            return
+        if not is_cur:
+            self.say('formatted %s' % os.path.basename(target))
+            return
+        try:
+            with open(target, 'r', errors='replace') as fh:
+                new_lines = fh.read().split('\n')
+        except OSError as e:
+            self.say(str(e), err=True)
+            return
+        if new_lines and new_lines[-1] == '':
+            new_lines.pop()
+        new_lines = new_lines or ['']
+        if new_lines != buf.lines:
+            buf.snap()
+            buf.lines = new_lines
+            buf.clamp()
+            buf.modified = False
+            self.layout()
+            self.say('formatted %s (%d lines)' % (buf.name, len(buf.lines)))
+        else:
+            buf.modified = False
+            self.say('already tidy - %s' % buf.name)
+
+
     # ---------------- ex commands
 
     def command(self, text):
@@ -927,6 +986,9 @@ class App:
         elif cmd == 'tree':
             self.show_tree = not self.show_tree
             self.layout()
+        elif cmd in ('fmt', 'format'):
+            self.format_buffer(arg)
+
         elif cmd == 'out':
             self.show_out = not self.show_out
             self.layout()

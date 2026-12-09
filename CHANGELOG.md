@@ -1,3 +1,23 @@
+## 3.9.5 — `:fmt` inside the editor
+
+Formatting a file used to mean leaving fzide: `:!fz fmt file.fz` ran the
+formatter, but `:!` only shows output in the panel — it never reloads the
+buffer, so the screen stopped matching the saved file, and there was no `:e!`
+to re-read it.
+
+- **`:fmt`** saves the buffer if dirty, runs `fz fmt` on the real file, then
+  re-reads it and replaces the buffer contents in place. The screen and disk
+  agree again, and the cursor stays on the same line (clamped if the file
+  shrank).
+- **Undoable.** Formatting pushes an undo snapshot, so `u` restores your
+  unformatted text.
+- **`:fmt other.fz`** formats a file without touching the current buffer;
+  `:format` is an alias.
+- Status line reports `formatted NAME (N lines)` or `already tidy - NAME`. A
+  real formatter failure opens the output panel with the error instead of
+  silently doing nothing.
+- Help screen and `:fmt` hint updated.
+
 ## 3.9.4 — completion you can actually see
 
 3.9.3 restored fzide and wired its completion to the compiler's vocabulary, but
