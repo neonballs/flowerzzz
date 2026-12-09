@@ -75,7 +75,7 @@ uninstall:
 	-rmdir -p $(DESTDIR)$(BINDIR) 2>/dev/null || true
 	@echo "removed from $(PREFIX)"
 
-slim: clean
+slim:
 	@# single self-contained executable: compiler + formatter + search, no
 	@# python needed on the target machine. See README-slim.md.
 	@command -v pyinstaller >/dev/null || { echo "slim: needs pyinstaller (pip install pyinstaller)"; exit 1; }
