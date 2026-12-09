@@ -1,3 +1,24 @@
+## 3.9.6 — real visual mode, arrows in normal mode, tab width
+
+Three things that made fzide feel broken:
+
+- **Arrow keys work in NORMAL and VISUAL mode.** They used to be swallowed
+  (only insert mode understood them), which read as "the cursor only moves in
+  insert mode". Up/Down/Left/Right/Home/End now map to k/j/h/l/0/$.
+- **VISUAL line mode is real.** `V` enters it (status bar says VISUAL),
+  motions extend the selection, `d`/`x` delete the range, `y` yanks it, `>`
+  and `<` indent/outdent the range, `Esc` leaves. It is a proper mode now,
+  not a hidden flag.
+- **Tabs render at a real width (4 columns)** instead of one space, so
+  tab-indented code stops looking like one space per level. Cursor position
+  tracks tab stops correctly.
+- **`:fmt` takes formatter flags.** `:fmt --spaces 2`, `:fmt --spaces 4`,
+  `:fmt --tabs` all work and still save + reload the buffer. A `.fzfmt` file
+  in the project (or any parent dir) sets it once — `spaces 2`, `spaces=4`,
+  or a bare `4`, or `tab`.
+
+156 tests pass, `fzide --selfcheck` ok (34 cases).
+
 ## 3.9.5 — `:fmt` inside the editor
 
 Formatting a file used to mean leaving fzide: `:!fz fmt file.fz` ran the

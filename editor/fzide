@@ -366,8 +366,9 @@ HELP = [
     '    0  ^  $             O  line above          F1   this help',
     '    Ctrl-D  Ctrl-U      x  delete char         Ctrl-B  file list',
     '    /  n  N             dd  yy  p  u  Ctrl-R   F4   output pane',
-    '    V  (visual line)    :w  :q  :wq  :e FILE   F2   save',
-    '                        :fmt (fz fmt + reload)',
+    '    V  visual line      :w  :q  :wq  :e FILE   F2   save',
+    '      (d/x del, y yank, :fmt [--spaces N]       format+reload',
+    '       > < indent, esc)  [--tabs] [FILE]',
     '',
     '  COMPLETION',
     '    Ctrl-N / Ctrl-P     next / previous candidate (works mid-word)',
@@ -403,6 +404,7 @@ class App:
         self.out_status = None
         self.visual = False
         self.vstart = 0
+        self.tabw = 4
         self.running = True
         self.yank = ''
         self.last_search = ''
@@ -880,11 +882,28 @@ class App:
 
     def format_buffer(self, arg=''):
         buf = self.buf
+        flags = []
+        filearg = None
+        toks = (arg or '').split()
+        i = 0
+        while i < len(toks):
+            tok = toks[i]
+            if tok.startswith('-'):
+                flags.append(tok)
+                # --spaces N / -s N consume the next token as a value
+                if tok in ('--spaces', '-s') and i + 1 < len(toks):
+                    i += 1
+                    flags.append(toks[i])
+            elif filearg is None:
+                filearg = tok
+            else:
+                flags.append(tok)
+            i += 1
         target = buf.path
-        if arg:
-            target = os.path.abspath(arg)
+        if filearg:
+            target = os.path.abspath(filearg)
             if not os.path.exists(target):
-                self.say('no such file: %s' % arg, err=True)
+                self.say('no such file: %s' % filearg, err=True)
                 return
         if not target:
             self.say('save the file first  (:w NAME)', err=True)
@@ -898,7 +917,7 @@ class App:
             if not self.save():
                 return
         try:
-            p = subprocess.run([fz, 'fmt', target], capture_output=True,
+            p = subprocess.run([fz, 'fmt'] + flags + [target], capture_output=True,
                                text=True, timeout=30,
                                cwd=os.path.dirname(target) or '.')
         except Exception as e:
@@ -1026,6 +1045,16 @@ class App:
 
     # ---------------- drawing
 
+    def _dcol(self, text, upto):
+        d = 0
+        tw = self.tabw
+        for ch in text[:upto]:
+            if ch == '\t':
+                d += tw - (d % tw)
+            else:
+                d += 1
+        return d
+
     def draw(self):
         self.layout()
         scr = self.scr
@@ -1040,7 +1069,9 @@ class App:
 
         if self.focus == 'edit' and self.mode != 'COMMAND':
             ry = self.buf.cy - self.buf.top
-            rx = self.tree_w + self.gutter + (self.buf.cx - self.buf.xoff)
+            _ln = self.buf.line()
+            rx = (self.tree_w + self.gutter
+                  + self._dcol(_ln, self.buf.cx) - self._dcol(_ln, self.buf.xoff))
             if 0 <= ry < self.edit_h:
                 if self.comp:
                     self.draw_completion(ry, max(0, rx))
@@ -1110,15 +1141,21 @@ class App:
                 b = min(e, buf.xoff + len(seg))
                 for k in range(a, b):
                     kinds[k - buf.xoff] = kind
+            tw = self.tabw
+            dcol = 0
             for k, ch in enumerate(seg):
-                if ch == '\t':
-                    ch = ' '
                 attr = self.col[kinds[k]] if kinds[k] else 0
                 if cur:
                     attr |= self.col['CUR']
                 if lo <= ln <= hi:
                     attr = self.col['HIT']
-                put(scr, yy, x + g + k, ch, attr, textw - k)
+                if ch == '\t':
+                    w = tw - (dcol % tw)
+                    put(scr, yy, x + g + dcol, ' ' * w, attr, max(1, textw - dcol))
+                    dcol += w
+                else:
+                    put(scr, yy, x + g + dcol, ch, attr, max(1, textw - dcol))
+                    dcol += 1
 
     def draw_out(self, y, x, hh, ww):
         scr = self.scr
@@ -1469,6 +1506,83 @@ class App:
         elif isinstance(ch, str) and ch.isprintable():
             self.insert_char(ch)
 
+    def yank_range(self, lo, hi):
+        self.yank = '\n'.join(self.buf.lines[lo:hi + 1])
+        n = hi - lo + 1
+        self.say('%d line%s yanked' % (n, '' if n == 1 else 's'))
+
+    def delete_range(self, lo, hi):
+        buf = self.buf
+        buf.snap()
+        del buf.lines[lo:hi + 1]
+        if not buf.lines:
+            buf.lines = ['']
+        buf.cy = min(lo, len(buf.lines) - 1)
+        buf.cx = 0
+        buf.modified = True
+        n = hi - lo + 1
+        self.say('%d line%s deleted' % (n, '' if n == 1 else 's'))
+
+    def handle_visual(self, ch):
+        buf = self.buf
+        lo, hi = sorted((self.vstart, buf.cy))
+        if ch == '\x1b' or ch == 'V':
+            self.mode = 'NORMAL'
+            self.visual = False
+            return
+        if ch in ('d', 'x'):
+            self.delete_range(lo, hi)
+            self.mode = 'NORMAL'
+            self.visual = False
+            return
+        if ch == 'y':
+            self.yank_range(lo, hi)
+            self.mode = 'NORMAL'
+            self.visual = False
+            return
+        if ch == '>':
+            self.indent_range(lo, hi, 1)
+            return
+        if ch == '<':
+            self.indent_range(lo, hi, -1)
+            return
+        arrows = {curses.KEY_LEFT: 'h', curses.KEY_RIGHT: 'l',
+                  curses.KEY_UP: 'k', curses.KEY_DOWN: 'j',
+                  curses.KEY_HOME: '0', curses.KEY_END: '$'}
+        if ch in arrows:
+            self.motion(arrows[ch])
+            return
+        if isinstance(ch, str) and ch.isdigit():
+            self.count += ch
+            return
+        if isinstance(ch, str) and ch in 'hjklwbe0^$G':
+            self.motion(ch)
+            return
+        if ch == 'g':
+            if self.pending == 'g':
+                self.pending = ''
+                buf.cy = 0
+                buf.cx = 0
+            else:
+                self.pending = 'g'
+            return
+
+    def indent_range(self, lo, hi, direction):
+        buf = self.buf
+        unit = '\t'
+        buf.snap()
+        for i in range(lo, hi + 1):
+            line = buf.lines[i]
+            if direction > 0:
+                if line.strip():
+                    buf.lines[i] = unit + line
+            else:
+                if line.startswith(unit):
+                    buf.lines[i] = line[len(unit):]
+                elif line.startswith(' '):
+                    buf.lines[i] = line[1:]
+        buf.modified = True
+
     def handle_normal(self, ch):
         # Ctrl-Space: start typing here and offer completions
         if ch == '\x00':
@@ -1527,6 +1641,18 @@ class App:
                 self.focus = 'edit'
             return
 
+        if self.mode == 'VISUAL':
+            self.handle_visual(ch)
+            return
+
+        # arrow keys move like h/j/k/l in normal mode
+        arrows = {curses.KEY_LEFT: 'h', curses.KEY_RIGHT: 'l',
+                  curses.KEY_UP: 'k', curses.KEY_DOWN: 'j',
+                  curses.KEY_HOME: '0', curses.KEY_END: '$'}
+        if ch in arrows:
+            self.motion(arrows[ch])
+            return
+
         if self.pending == 'g':
             self.pending = ''
             if ch == 'g':
@@ -1545,7 +1671,7 @@ class App:
                 self.say('1 line yanked')
             return
 
-        if ch.isdigit() and (self.count or ch != '0'):
+        if isinstance(ch, str) and ch.isdigit() and (self.count or ch != '0'):
             self.count += ch
             return
 
@@ -1555,7 +1681,7 @@ class App:
             self.pending = ''
             return
 
-        if ch in 'hjklwbe0^$G':
+        if isinstance(ch, str) and ch in 'hjklwbe0^$G':
             self.motion(ch)
             return
         if ch == 'g':
@@ -1621,7 +1747,8 @@ class App:
                 self.say('already at the oldest change', err=True)
             return
         if ch == 'V':
-            self.visual = not self.visual
+            self.mode = 'VISUAL'
+            self.visual = True
             self.vstart = buf.cy
             return
         if ch == ':':
