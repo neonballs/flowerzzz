@@ -364,11 +364,15 @@ HELP = [
     '    w  b  e             a  append              F6   next error',
     '    gg  G               o  line below          K    docs for word',
     '    0  ^  $             O  line above          F1   this help',
-    '    Ctrl-D  Ctrl-U      x  delete char         Ctrl-B  file list',
-    '    /  n  N             dd  yy  p  u  Ctrl-R   F4   output pane',
-    '    V  visual line      :w  :q  :wq  :e FILE   F2   save',
-    '      (d/x del, y yank, :fmt [--spaces N]       format+reload',
-    '       > < indent, esc)  [--tabs] [FILE]',
+    '    Ctrl-D  Ctrl-U      x  cut char            Ctrl-B  file list',
+    '    /  n  N             X  cut before          F4   output pane',
+    '                        p  paste after         F2   save',
+    '  VISUAL                P  paste before',
+    '    v  char  V  line    dd yy cc  operators',
+    '    d/x cut  y yank     d w  d $  c w  y y',
+    '    c change > < indent  u  undo  Ctrl-R  redo',
+    '    o  swap ends        :w :q :wq :e FILE',
+    '    Esc  leave          :fmt [--spaces N] [--tabs] [FILE]',
     '',
     '  COMPLETION',
     '    Ctrl-N / Ctrl-P     next / previous candidate (works mid-word)',
@@ -403,7 +407,9 @@ class App:
         self.out = []
         self.out_status = None
         self.visual = False
-        self.vstart = 0
+        self.vstart = (0, 0)
+        self.vmode = 'V'
+        self.yank_lines = False
         self.tabw = 4
         self.running = True
         self.yank = ''
@@ -1120,8 +1126,19 @@ class App:
             buf.xoff = buf.cx - textw + 1
 
         lo = hi = -1
+        vsel = {}
         if self.visual:
-            lo, hi = sorted((self.vstart, buf.cy))
+            if self.vmode == 'V':
+                lo, hi = sorted((self.vstart[0], buf.cy))
+            else:
+                sc, sx, tc, tx = self.visual_span()
+                for ln in range(sc, tc + 1):
+                    a = sx if ln == sc else 0
+                    if ln == tc:
+                        b = tx + 1
+                    else:
+                        b = len(buf.lines[ln]) if ln < len(buf.lines) else 0
+                    vsel[ln] = (a, b)
 
         for i in range(hh):
             ln = buf.top + i
@@ -1149,6 +1166,10 @@ class App:
                     attr |= self.col['CUR']
                 if lo <= ln <= hi:
                     attr = self.col['HIT']
+                elif ln in vsel:
+                    va, vb = vsel[ln]
+                    if va <= k + buf.xoff < vb:
+                        attr = self.col['HIT']
                 if ch == '\t':
                     w = tw - (dcol % tw)
                     put(scr, yy, x + g + dcol, ' ' * w, attr, max(1, textw - dcol))
@@ -1185,7 +1206,10 @@ class App:
         scr = self.scr
         buf = self.buf
         mod = ' +' if buf.modified else ''
-        left = ' %s  %s%s ' % (self.mode, buf.name, mod)
+        mname = self.mode
+        if self.mode == 'VISUAL':
+            mname = 'VISUAL LINE' if self.vmode == 'V' else 'VISUAL'
+        left = ' %s  %s%s ' % (mname, buf.name, mod)
         right = ' %d:%-3d %d%% ' % (buf.cy + 1, buf.cx + 1,
                                     int(100 * (buf.cy + 1) / max(1, len(buf.lines))))
         if self.mode == 'INSERT':
@@ -1253,6 +1277,7 @@ class App:
 
     def delete_line(self):
         buf = self.buf
+        self.yank_lines_range(buf.cy, buf.cy)
         buf.snap()
         if len(buf.lines) == 1:
             buf.lines = ['']
@@ -1262,16 +1287,115 @@ class App:
         buf.cx = 0
         buf.modified = True
 
+    def set_register(self, text, linewise):
+        self.yank = text
+        self.yank_lines = linewise
+
+    def sel_text(self, sc, sx, tc, tx, inclusive=True):
+        buf = self.buf
+        if (tc, tx) < (sc, sx):
+            sc, sx, tc, tx = tc, tx, sc, sx
+        if sc == tc:
+            return buf.lines[sc][sx:tx + (1 if inclusive else 0)]
+        parts = [buf.lines[sc][sx:]]
+        parts += buf.lines[sc + 1:tc]
+        parts.append(buf.lines[tc][:tx + (1 if inclusive else 0)])
+        return '\n'.join(parts)
+
+    def sel_delete(self, sc, sx, tc, tx, inclusive=True):
+        buf = self.buf
+        if (tc, tx) < (sc, sx):
+            sc, sx, tc, tx = tc, tx, sc, sx
+        buf.snap()
+        if sc == tc:
+            line = buf.lines[sc]
+            end = tx + (1 if inclusive else 0)
+            buf.lines[sc] = line[:sx] + line[end:]
+            buf.cx = sx
+        else:
+            head = buf.lines[sc][:sx]
+            tail = buf.lines[tc][tx + (1 if inclusive else 0):]
+            buf.lines[sc:tc + 1] = [head + tail]
+            buf.cy = sc
+            buf.cx = sx
+        buf.modified = True
+
     def paste(self, after=True):
         buf = self.buf
         if not self.yank:
+            self.say('register is empty', err=True)
             return
         buf.snap()
-        at = buf.cy + (1 if after else 0)
-        buf.lines.insert(at, self.yank)
-        buf.cy = at
+        if self.yank_lines:
+            at = buf.cy + (1 if after else 0)
+            for i, ln in enumerate(self.yank.split('\n')):
+                buf.lines.insert(at + i, ln)
+            buf.cy = at
+            ln = buf.lines[at]
+            buf.cx = len(ln) - len(ln.lstrip())
+        else:
+            line = buf.line()
+            col = min(len(line), buf.cx + (1 if after else 0))
+            if '\n' not in self.yank:
+                buf.lines[buf.cy] = line[:col] + self.yank + line[col:]
+                buf.cx = max(0, col + len(self.yank) - 1)
+            else:
+                parts = self.yank.split('\n')
+                newl = [line[:col] + parts[0]] + parts[1:-1] + \
+                       [parts[-1] + line[col:]]
+                buf.lines[buf.cy:buf.cy + 1] = newl
+                buf.cy = buf.cy + len(newl) - 1
+                buf.cx = max(0, len(parts[-1]) - 1)
+        buf.modified = True
+        n = self.yank.count('\n') + 1
+        self.say('%d line%s pasted' % (n, '' if n == 1 else 's'))
+
+    def cut_chars(self, n=1, backward=False):
+        buf = self.buf
+        line = buf.line()
+        if not line:
+            return
+        if backward:
+            a = max(0, buf.cx - n)
+            b = buf.cx
+        else:
+            a = buf.cx
+            b = min(len(line), buf.cx + n)
+        if a == b:
+            return
+        self.set_register(line[a:b], False)
+        buf.snap()
+        buf.lines[buf.cy] = line[:a] + line[b:]
+        buf.cx = min(a, len(buf.lines[buf.cy]))
+        buf.modified = True
+
+    def yank_lines_range(self, lo, hi):
+        lo, hi = sorted((lo, hi))
+        self.set_register('\n'.join(self.buf.lines[lo:hi + 1]), True)
+        n = hi - lo + 1
+        self.say('%d line%s yanked' % (n, '' if n == 1 else 's'))
+
+    def delete_lines_range(self, lo, hi):
+        buf = self.buf
+        lo, hi = sorted((lo, hi))
+        self.yank_lines_range(lo, hi)
+        buf.snap()
+        del buf.lines[lo:hi + 1]
+        if not buf.lines:
+            buf.lines = ['']
+        buf.cy = min(lo, len(buf.lines) - 1)
         buf.cx = 0
         buf.modified = True
+        n = hi - lo + 1
+        self.say('%d line%s deleted' % (n, '' if n == 1 else 's'))
+
+    def op_target(self, key):
+        buf = self.buf
+        sc, sx = buf.cy, buf.cx
+        self.motion(key)
+        tc, tx = buf.cy, buf.cx
+        buf.cy, buf.cx = sc, sx
+        return (sc, sx, tc, tx)
 
     def motion(self, key):
         buf = self.buf
@@ -1506,45 +1630,92 @@ class App:
         elif isinstance(ch, str) and ch.isprintable():
             self.insert_char(ch)
 
-    def yank_range(self, lo, hi):
-        self.yank = '\n'.join(self.buf.lines[lo:hi + 1])
-        n = hi - lo + 1
-        self.say('%d line%s yanked' % (n, '' if n == 1 else 's'))
-
-    def delete_range(self, lo, hi):
+    def visual_span(self):
+        """Normalised (sc,sx,tc,tx) for the current visual selection."""
         buf = self.buf
-        buf.snap()
-        del buf.lines[lo:hi + 1]
-        if not buf.lines:
-            buf.lines = ['']
-        buf.cy = min(lo, len(buf.lines) - 1)
-        buf.cx = 0
-        buf.modified = True
-        n = hi - lo + 1
-        self.say('%d line%s deleted' % (n, '' if n == 1 else 's'))
+        sc, sx = self.vstart
+        tc, tx = buf.cy, buf.cx
+        if (tc, tx) < (sc, sx):
+            sc, sx, tc, tx = tc, tx, sc, sx
+        return sc, sx, tc, tx
+
+    def visual_rows(self):
+        """Rows covered by the selection, for linewise ops."""
+        buf = self.buf
+        if self.vmode == 'V':
+            return sorted((self.vstart[0], buf.cy))
+        sc, sx, tc, tx = self.visual_span()
+        return sc, tc
+
+    def visual_yank(self):
+        buf = self.buf
+        if self.vmode == 'V':
+            lo, hi = self.visual_rows()
+            self.yank_lines_range(lo, hi)
+            buf.cy, buf.cx = lo, 0
+        else:
+            sc, sx, tc, tx = self.visual_span()
+            self.set_register(self.sel_text(sc, sx, tc, tx, True), False)
+            buf.cy, buf.cx = sc, sx
+            self.say('%d chars yanked' % len(self.yank))
+
+    def visual_delete(self, change=False):
+        if self.vmode == 'V':
+            lo, hi = self.visual_rows()
+            self.delete_lines_range(lo, hi)
+        else:
+            sc, sx, tc, tx = self.visual_span()
+            self.set_register(self.sel_text(sc, sx, tc, tx, True), False)
+            self.sel_delete(sc, sx, tc, tx, True)
+        self.mode = 'NORMAL'
+        self.visual = False
+        if change:
+            self.begin_insert()
+            self.mode = 'INSERT'
 
     def handle_visual(self, ch):
         buf = self.buf
-        lo, hi = sorted((self.vstart, buf.cy))
-        if ch == '\x1b' or ch == 'V':
+        if ch == '\x1b':
             self.mode = 'NORMAL'
             self.visual = False
+            return
+        if ch == 'v':
+            if self.vmode == 'v':
+                self.mode = 'NORMAL'
+                self.visual = False
+            else:
+                self.vmode = 'v'
+            return
+        if ch == 'V':
+            if self.vmode == 'V':
+                self.mode = 'NORMAL'
+                self.visual = False
+            else:
+                self.vmode = 'V'
             return
         if ch in ('d', 'x'):
-            self.delete_range(lo, hi)
-            self.mode = 'NORMAL'
-            self.visual = False
+            self.visual_delete()
+            return
+        if ch == 'c':
+            self.visual_delete(change=True)
             return
         if ch == 'y':
-            self.yank_range(lo, hi)
+            self.visual_yank()
             self.mode = 'NORMAL'
             self.visual = False
             return
-        if ch == '>':
-            self.indent_range(lo, hi, 1)
+        if ch == 'p':
+            self.visual_delete()
+            self.paste(True)
             return
-        if ch == '<':
-            self.indent_range(lo, hi, -1)
+        if ch in ('>', '<'):
+            lo, hi = self.visual_rows()
+            self.indent_range(lo, hi, 1 if ch == '>' else -1)
+            self.mode = 'NORMAL'
+            self.visual = False
+            return
+        if ch in ('o',):
+            buf.cy, buf.cx, self.vstart = self.vstart[0], self.vstart[1], (buf.cy, buf.cx)
             return
         arrows = {curses.KEY_LEFT: 'h', curses.KEY_RIGHT: 'l',
                   curses.KEY_UP: 'k', curses.KEY_DOWN: 'j',
@@ -1659,16 +1830,46 @@ class App:
                 buf.cy = 0
                 buf.cx = 0
             return
-        if self.pending == 'd':
+        if self.pending in ('d', 'y', 'c'):
+            op = self.pending
             self.pending = ''
-            if ch == 'd':
-                self.delete_line()
-            return
-        if self.pending == 'y':
-            self.pending = ''
-            if ch == 'y':
-                self.yank = buf.line()
-                self.say('1 line yanked')
+            n = int(self.count) if self.count else 1
+            self.count = ''
+            if ch == op:
+                lo, hi = buf.cy, min(len(buf.lines) - 1, buf.cy + n - 1)
+                if op == 'y':
+                    self.yank_lines_range(lo, hi)
+                else:
+                    self.delete_lines_range(lo, hi)
+                    if op == 'c':
+                        buf.lines.insert(buf.cy, '')
+                        buf.cx = 0
+                        self.begin_insert()
+                        self.mode = 'INSERT'
+                return
+            if isinstance(ch, str) and ch in 'hjklwbe0^$G':
+                self.count = str(n) if n > 1 else ''
+                sc, sx, tc, tx = self.op_target(ch)
+                self.count = ''
+                if op == 'y':
+                    if ch in 'jkG':
+                        self.yank_lines_range(sc, tc)
+                    else:
+                        self.set_register(self.sel_text(sc, sx, tc, tx,
+                                                        ch == '$'), False)
+                        self.say('%d chars yanked' % len(self.yank))
+                else:
+                    if ch in 'jkG':
+                        self.delete_lines_range(sc, tc)
+                    else:
+                        incl = (ch == '$')
+                        self.set_register(self.sel_text(sc, sx, tc, tx, incl), False)
+                        self.sel_delete(sc, sx, tc, tx, incl)
+                        self.say('deleted')
+                    if op == 'c':
+                        self.begin_insert()
+                        self.mode = 'INSERT'
+                return
             return
 
         if isinstance(ch, str) and ch.isdigit() and (self.count or ch != '0'):
@@ -1724,17 +1925,40 @@ class App:
             self.mode = 'INSERT'
             return
         if ch == 'x':
+            n = int(self.count) if self.count else 1
+            self.count = ''
+            self.cut_chars(n)
+            return
+        if ch == 'X':
+            n = int(self.count) if self.count else 1
+            self.count = ''
+            self.cut_chars(n, backward=True)
+            return
+        if ch == 'D':
             line = buf.line()
-            if buf.cx < len(line):
-                buf.snap()
-                buf.lines[buf.cy] = line[:buf.cx] + line[buf.cx + 1:]
-                buf.modified = True
+            self.set_register(line[buf.cx:], False)
+            buf.snap()
+            buf.lines[buf.cy] = line[:buf.cx]
+            buf.modified = True
+            self.say('deleted to end of line')
+            return
+        if ch == 'C':
+            line = buf.line()
+            self.set_register(line[buf.cx:], False)
+            buf.snap()
+            buf.lines[buf.cy] = line[:buf.cx]
+            buf.modified = True
+            self.begin_insert()
+            self.mode = 'INSERT'
             return
         if ch == 'd':
             self.pending = 'd'
             return
         if ch == 'y':
             self.pending = 'y'
+            return
+        if ch == 'c':
+            self.pending = 'c'
             return
         if ch == 'p':
             self.paste(True)
@@ -1746,10 +1970,17 @@ class App:
             if not buf.do_undo():
                 self.say('already at the oldest change', err=True)
             return
+        if ch == 'v':
+            self.mode = 'VISUAL'
+            self.vmode = 'v'
+            self.visual = True
+            self.vstart = (buf.cy, buf.cx)
+            return
         if ch == 'V':
             self.mode = 'VISUAL'
+            self.vmode = 'V'
             self.visual = True
-            self.vstart = buf.cy
+            self.vstart = (buf.cy, buf.cx)
             return
         if ch == ':':
             self.mode = 'COMMAND'
@@ -1774,12 +2005,44 @@ class App:
 
     # ---------------- loop
 
+    ARROWS = {'[A': 'k', 'OA': 'k', '[B': 'j', 'OB': 'j',
+              '[C': 'l', 'OC': 'l', '[D': 'h', 'OD': 'h',
+              '[H': '0', 'OH': '0', '[F': '$', 'OF': '$',
+              '[1~': '0', '[4~': '$', '[7~': '0', '[8~': '$'}
+
+    def read_seq(self):
+        """Read the rest of an escape sequence without blocking."""
+        self.scr.nodelay(True)
+        out = ''
+        try:
+            for _ in range(3):
+                try:
+                    c = self.scr.get_wch()
+                except curses.error:
+                    break
+                if not isinstance(c, str):
+                    break
+                out += c
+                if c.isalpha() or c == '~':
+                    break
+        finally:
+            self.scr.nodelay(False)
+        return out
+
     def run(self):
         while self.running:
             self.draw()
             try:
                 ch = self.scr.get_wch()
             except curses.error:
+                continue
+            if isinstance(ch, str) and ch == '\x1b':
+                seq = self.read_seq()
+                if seq in self.ARROWS:
+                    if self.mode in ('NORMAL', 'VISUAL'):
+                        self.motion(self.ARROWS[seq])
+                    continue
+                self.handle('\x1b')
                 continue
             if ch == curses.KEY_RESIZE:
                 self.layout()

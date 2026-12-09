@@ -1,3 +1,30 @@
+## 3.9.7 — a real register, and vim's visual keys
+
+Paste existed but was a lie: `p` inserted one line and ignored whether you had
+yanked characters or lines. The register now knows its shape, and the keys
+behave like vim's.
+
+- **`p` / `P`** paste *after* / *before*. Linewise yanks insert whole lines
+  below/above; charwise yanks insert into the line at the cursor. Multi-line
+  charwise yanks split the line properly.
+- **`x` cuts** into the register instead of deleting silently — so `xp` swaps
+  two characters, like it should. Takes a count (`3x`). **`X`** cuts backwards.
+- **`dd`, `yy`, `cc`** go through the register too, with counts (`2dd`). `D`
+  and `C` delete to end of line, `C` leaves you in insert mode.
+- **Operators take motions**: `dw`, `d$`, `dG`, `dj`, `yw`, `cw`, `cj` — the
+  range is computed from the motion, charwise for h/l/w/b/e/0/^/$, linewise
+  for j/k/G.
+- **`v` is charwise visual**, `V` is linewise visual, and the status bar says
+  which. `d`/`x` cut, `y` yanks, `c` changes, `p` replaces the selection,
+  `>`/`<` indent, `o` swaps the two ends, `Esc` leaves.
+- **Selection is drawn** character by character in charwise mode (previously
+  only whole lines highlighted).
+- Cursor lands at the start of the selection after a visual yank, as in vim.
+- Arrow keys now also work when a terminal sends raw `ESC [ A`-style
+  sequences, not just application-mode keypad codes.
+
+156 tests pass, `fzide --selfcheck` ok (34 cases).
+
 ## 3.9.6 — real visual mode, arrows in normal mode, tab width
 
 Three things that made fzide feel broken:
