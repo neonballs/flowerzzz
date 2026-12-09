@@ -65,10 +65,18 @@ def wrap(text, indent, w=None):
     return ('\n' + ' ' * indent).join(out)
 
 
+def _man_lines(path):
+    """Open a man page, plain or gzipped."""
+    if path.endswith('.gz'):
+        import gzip
+        return gzip.open(path, 'rt', encoding='utf-8', errors='replace')
+    return open(path, encoding='utf-8', errors='replace')
+
+
 def parse_tbl_rows(path):
     """Every `Name<TAB>Signature<TAB>Meaning` row in a roff file, with section."""
     rows, section, in_tbl = [], '', False
-    for line in open(path, encoding='utf-8', errors='replace'):
+    for line in _man_lines(path):
         line = line.rstrip('\n')
         if line.startswith('.SS '):
             section = clean(line[4:])
@@ -184,7 +192,7 @@ def parse_br_lists(path):
     `fz search strx` is a real query rather than a guess.
     """
     out, section, inside = [], '', False
-    for line in open(path, encoding='utf-8', errors='replace'):
+    for line in _man_lines(path):
         line = line.strip()
         if line.startswith('.SH '):
             # only the library listing is a list of procedures; `.BR` is also
@@ -345,6 +353,8 @@ def find_man(root):
             p = os.path.join(base, f)
             if os.path.exists(p):
                 out.append((f, p))
+            elif os.path.exists(p + '.gz'):
+                out.append((f, p + '.gz'))
     if out:
         return out
     for prefix in (os.path.expanduser('~/.local/share/man'),
@@ -354,6 +364,8 @@ def find_man(root):
             p = os.path.join(prefix, sub, f)
             if os.path.exists(p):
                 found.append((f, p))
+            elif os.path.exists(p + '.gz'):
+                found.append((f, p + '.gz'))
         if found:
             return found
     return []

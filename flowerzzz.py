@@ -4233,7 +4233,10 @@ usage: fz FILE [options]
                          inside main() with args(), which is a string[])
       --tokens        print the token stream and stop
       --ast           print the parse tree and stop
+      --gfx           link SDL2 and enable the gfx_* builtins
       --audit         report unused locals, dead code and dropped owners
+      --explain CODE  explain a diagnostic, e.g. --explain FZ0003
+  -W, --no-warn       silence every warning
       --release       compile require/ensure out (contracts vanish)
       --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
       --asan          build with address/UB sanitisers (debugging)

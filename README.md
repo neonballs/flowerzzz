@@ -26,7 +26,7 @@ compiler works (lexer, parser, checker, C emitter, runtime).
 
 If `man fz` says nothing, the page is not installed:
 ```bash
-cp man/fz.1 ~/.local/share/man/man1/ && mandb -q
+cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ && mandb -q
 ```
 
 ## Formatting: `fz fmt`
@@ -96,7 +96,7 @@ The index is built from two sources:
   audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
             checked against fz.1, fzlib.7
 
-  55 builtins, 295 library procedures, 227 names in the man pages
+  56 builtins, 296 library procedures, 229 names in the man pages
 
   clean — every builtin is documented, typed right, and every row is real
 ```
@@ -395,7 +395,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.5
+## What's not in v3.8
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

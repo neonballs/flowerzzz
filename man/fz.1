@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.7.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.8.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -129,6 +129,22 @@ other member of their skeleton calls. Warnings never fail a build.
 .TP
 .BR \-W ", " \-\-no\-warn
 Silence every warning.
+.TP
+.B \-\-release
+Compile
+.B require
+and
+.B ensure
+out entirely. The contracts vanish from the generated C, so a release build
+runs unchecked; use it for shipping, never for testing.
+.TP
+.B \-\-asan
+Build with AddressSanitizer and UndefinedBehaviorSanitizer. The binary is much
+slower and much larger, but out-of-bounds array writes, use-after-free and
+double-free name the line they happened on instead of silently corrupting
+memory. Pair with
+.B \-\-run
+when hunting a crash.
 .TP
 .BI \-\-explain " CODE"
 Print the long form of a diagnostic code and exit, in the shape
