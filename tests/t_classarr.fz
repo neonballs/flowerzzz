@@ -1,13 +1,13 @@
-whory skeleton Pet {
-        whory string name;
-        whory int age;
+overt skeleton Pet {
+        overt string name;
+        overt int age;
 
-        whory Pet(string n, int a) {
+        overt Pet(string n, int a) {
                 my.name = n;
                 my.age = a;
         }
 
-        whory hello() : string {
+        overt hello() : string {
                 return "hi " + my.name;
         }
 }

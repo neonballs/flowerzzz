@@ -1,5 +1,5 @@
 // formatter fixture: every rule at once
-whory sums(int[] xs) : int {
+overt sums(int[] xs) : int {
 	exists int t = 0;
 	defer { free(xs); }
 	forall x in xs { t += x; }
@@ -7,7 +7,7 @@ whory sums(int[] xs) : int {
 	return t;
 }
 
-whory main() : void {
+overt main() : void {
 	exists int[] a = [1, 2, 3];
 	defer { free(a); }
 	println(sums(a));

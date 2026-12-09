@@ -122,7 +122,7 @@ def parse_lib_procs(path):
     # one line so the single regex below still sees a complete declaration.
     # The tell is an unbalanced '(' with no statement terminator - a call like
     # `require(a.len == b.len);` closes its parens on the same line.
-    SIG_START = re.compile(r'^\s*(?:(?:whory|hermetic)\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(')
+    SIG_START = re.compile(r'^\s*(?:(?:overt|hermetic)\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(')
     folded, buf = [], None
     for line in raw_lines:
         if buf is None:
@@ -146,7 +146,7 @@ def parse_lib_procs(path):
         if not stripped:
             comment = ''
             continue
-        ms = re.match(r'^(?:(?:whory|hermetic)\s+)?skeleton\s+([A-Za-z_][A-Za-z0-9_]*)', raw)
+        ms = re.match(r'^(?:(?:overt|hermetic)\s+)?skeleton\s+([A-Za-z_][A-Za-z0-9_]*)', raw)
         if ms:
             skel = ms.group(1)
             comment = ''
@@ -156,7 +156,7 @@ def parse_lib_procs(path):
             comment = ''
             continue
         if skel:
-            mf = re.match(r'^\s*(?:whory|hermetic)\s+'
+            mf = re.match(r'^\s*(?:overt|hermetic)\s+'
                           r'([A-Za-z_][A-Za-z0-9_]*(?:\[\])?)\s+'
                           r'([A-Za-z_][A-Za-z0-9_]*)\s*;', raw)
             if mf:
@@ -166,7 +166,7 @@ def parse_lib_procs(path):
                 comment = ''
                 continue
         # top-level procedures and skeleton methods alike; methods are indented
-        m = re.match(r'^\s*(?:(?:whory|hermetic)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*:\s*'
+        m = re.match(r'^\s*(?:(?:overt|hermetic)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*:\s*'
                      r'([A-Za-z_][A-Za-z0-9_]*(?:\[\])?)', raw)
         if m:
             name, params, ret = m.group(1), m.group(2).strip(), m.group(3)

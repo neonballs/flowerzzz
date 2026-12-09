@@ -663,18 +663,18 @@ is not legal.
 .SS Skeletons
 .B skeleton
 is the object construct. Every skeleton says whether it is
-.B whory
+.B overt
 or
 .BR hermetic .
-A whory skeleton can be named by any file that uses the file it is declared in;
+A overt skeleton can be named by any file that uses the file it is declared in;
 a hermetic skeleton can be named only by code in that same file.
 .PP
 Every member says which it is as well. A field is
 .B hermetic
 (private: reachable only from the skeleton's own procedures) or
-.B whory
+.B overt
 (readable and writable from outside). A procedure is
-.B whory
+.B overt
 (callable from outside) or
 .B hermetic
 (callable only from other procedures of the same skeleton).
@@ -683,20 +683,20 @@ remember which way the silence fell.
 .PP
 .RS 4
 .EX
-whory skeleton Dog {
+overt skeleton Dog {
     hermetic int age;
-    whory string name;
+    overt string name;
 
-    whory Dog(string n) {
+    overt Dog(string n) {
         my.name = n;
         my.age = 0;
     }
 
-    whory birthday() : void {
+    overt birthday() : void {
         my.age = my.age + 1;
     }
 
-    whory describe() : string {
+    overt describe() : string {
         return my.name + " is " + my.age;
     }
 }
@@ -704,7 +704,7 @@ whory skeleton Dog {
 .RE
 .PP
 A constructor must be
-.BR whory .
+.BR overt .
 A hermetic constructor would be a type nobody could ever build: the only place
 its name may be written is the call to
 .BR new ,
@@ -731,10 +731,10 @@ returns, so a constructor does not have to touch it:
 .PP
 .RS 4
 .EX
-whory skeleton Bag {
-    whory map[string, int] counts;
-    whory int[] xs;
-    whory Bag() { }
+overt skeleton Bag {
+    overt map[string, int] counts;
+    overt int[] xs;
+    overt Bag() { }
 }
 exists Bag b = new Bag();
 b.counts.set("n", 1);      // the map is already there
@@ -757,11 +757,11 @@ works in Java. The format belongs to the class, not to the caller:
 .PP
 .RS 4
 .EX
-whory skeleton Dog {
+overt skeleton Dog {
     hermetic string name;
     hermetic int age;
-    whory Dog(string n, int a) { my.name = n; my.age = a; }
-    whory to_string() : string {
+    overt Dog(string n, int a) { my.name = n; my.age = a; }
+    overt to_string() : string {
         return my.name + " the dog, age " + to_string(my.age);
     }
 }
@@ -776,7 +776,7 @@ free(d);
 .PP
 .B to_string
 must be
-.BR whory .
+.BR overt .
 It is the skeleton's printable face, and every caller of
 .BR print ,
 .B println
@@ -799,16 +799,16 @@ cheap (strings, arrays) and moved otherwise (skeletons); freeing a variable
 after it was moved is a compile error rather than a double free.
 .SS Procedures
 Every procedure is
-.B whory
+.B overt
 or
 .BR hermetic ,
-and a top-level one carries the word too. A whory procedure may be called from
+and a top-level one carries the word too. A overt procedure may be called from
 any file that uses the one it is declared in; a hermetic procedure only from
 code in its own file. Leaving the word off is an error.
 .PP
 .RS 4
 .EX
-whory add(int a, int b) : int {
+overt add(int a, int b) : int {
     return a + b;
 }
 .EE
@@ -1282,7 +1282,7 @@ The style is measured from hand-written flowerzzz, not invented:
 .RS 4
 .EX
 one tab per level (default)
-whory name(args) : type {    space on both sides of the return colon
+overt name(args) : type {    space on both sides of the return colon
 if (cond) { ... }            keyword, space, paren
 println(x);                  a call hugs its paren
 defer { free(x); }           a one-line block stays on one line

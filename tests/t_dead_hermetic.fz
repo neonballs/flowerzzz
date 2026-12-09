@@ -1,10 +1,10 @@
-whory skeleton Box {
-        whory int n;
-        whory Box() { my.n = 0; }
+overt skeleton Box {
+        overt int n;
+        overt Box() { my.n = 0; }
         hermetic never_called() : int { return 1; }
-        whory to_string() : string { return "box"; }
+        overt to_string() : string { return "box"; }
 }
-whory main() {
+overt main() {
         exists Box b = new Box();
         free(b);
 }

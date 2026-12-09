@@ -187,10 +187,10 @@ checkclean t_mathlib2 $'1\n0\n9\n100\n0'
 
 checkerr e_hermetic   "hermetic"
 # visibility is mandatory and it says what it means
-checkerr e_vis_missing_skel  "skeleton 'Dog' needs whory or hermetic"
-checkerr e_vis_missing_field "field 'age' of skeleton 'Dog' needs whory or hermetic"
-checkerr e_vis_missing_proc  "procedure 'birthday' of skeleton 'Dog' needs whory or hermetic"
-checkerr e_vis_missing_fn    "procedure 'add' needs whory or hermetic"
+checkerr e_vis_missing_skel  "skeleton 'Dog' needs overt or hermetic"
+checkerr e_vis_missing_field "field 'age' of skeleton 'Dog' needs overt or hermetic"
+checkerr e_vis_missing_proc  "procedure 'birthday' of skeleton 'Dog' needs overt or hermetic"
+checkerr e_vis_missing_fn    "procedure 'add' needs overt or hermetic"
 checkerr e_ctor_hermetic     "constructor of skeleton 'Dog' cannot be hermetic"
 checkerr e_tostring_hermetic "'Dog.to_string' cannot be hermetic"
 checkerr e_hermetic_skel     "skeleton 'Secret' is hermetic - only code in vis_lib.fz"

@@ -1,24 +1,24 @@
 // a getter hands out a copy, not the field itself; a setter takes the value
 // it is given. Before 2.6.0 the caller freed the field through the getter and
 // freed the argument through the setter, so the second read was use-after-free.
-whory skeleton Item {
+overt skeleton Item {
         hermetic string name;
         hermetic int qty;
-        whory Item(string name, int qty) { my.name = name; my.qty = qty; }
-        whory to_string() : string { return my.name + " q" + my.qty; }
+        overt Item(string name, int qty) { my.name = name; my.qty = qty; }
+        overt to_string() : string { return my.name + " q" + my.qty; }
 }
 
-whory skeleton Bag {
+overt skeleton Bag {
         hermetic Item slot;
         hermetic int n;
-        whory Bag(Item first) { my.slot = first; my.n = 1; }
-        whory get_slot() : Item { return my.slot; }
-        whory set_slot(Item it) : void { my.slot = it; }
-        whory bump() : void { my.n = my.n + 1; }
-        whory count() : int { return my.n; }
+        overt Bag(Item first) { my.slot = first; my.n = 1; }
+        overt get_slot() : Item { return my.slot; }
+        overt set_slot(Item it) : void { my.slot = it; }
+        overt bump() : void { my.n = my.n + 1; }
+        overt count() : int { return my.n; }
 }
 
-whory main() : void {
+overt main() : void {
         exists Bag b = new Bag(new Item("air", 1));
         println(b.get_slot());
         b.set_slot(new Item("rarara", 2));

@@ -12,13 +12,13 @@
 // ---- activations -----------------------------------------------------
 
 // 1 / (1 + e^-z). There is no exp() in the stdlib, so e^-z is pow(2.718..., -z).
-whory sigmoid(float z) : float {
+overt sigmoid(float z) : float {
         return 1.0 / (1.0 + pow(2.718281828459045, 0.0 - z));
 }
 
 // The derivative of sigmoid, expressed in terms of its own OUTPUT.
 // If a = sigmoid(z) then sigma'(z) = a * (1 - a). You never need z again.
-whory dsigmoid(float a) : float {
+overt dsigmoid(float a) : float {
         return a * (1.0 - a);
 }
 
@@ -27,7 +27,7 @@ whory dsigmoid(float a) : float {
 // The literal [0.0] is a one-element seed that is then cleared, which is how
 // every array in this language starts life.
 // A fresh owned array of n zeroes.
-whory nn_zeros(int n) : float[] {
+overt nn_zeros(int n) : float[] {
         exists float[] out = [0.0];
         out.clear();
         exists int i = 0;
@@ -37,7 +37,7 @@ whory nn_zeros(int n) : float[] {
 
 // random() is integer-only, so the fraction comes from a large integer range.
 // A fresh owned array of n values uniform in [-scale, scale).
-whory nn_random(int n, float scale) : float[] {
+overt nn_random(int n, float scale) : float[] {
         exists float[] out = [0.0];
         out.clear();
         exists int i = 0;
@@ -52,7 +52,7 @@ whory nn_random(int n, float scale) : float[] {
 // ---- one neuron ------------------------------------------------------
 
 // z = sum(x_i * w_i). No bias, no activation - the raw weighted sum.
-whory nn_dot(float[] x, float[] w) : float {
+overt nn_dot(float[] x, float[] w) : float {
         require(x.len == w.len);
         exists float z = 0.0;
         forall i in range (0, x.len) {
@@ -62,7 +62,7 @@ whory nn_dot(float[] x, float[] w) : float {
 }
 
 // A single neuron: weighted sum plus bias, squashed.
-whory neuron(float[] x, float[] w, float b) : float {
+overt neuron(float[] x, float[] w, float b) : float {
         return sigmoid(nn_dot(x, w) + b);
 }
 
@@ -70,7 +70,7 @@ whory neuron(float[] x, float[] w, float b) : float {
 
 // W is flat and row-major: neuron j owns W[j*n_in .. j*n_in+n_in-1].
 // n_out neurons reading the same input vector, squashed.
-whory nn_layer(float[] x, float[] W, float[] b, int n_out) : float[] {
+overt nn_layer(float[] x, float[] W, float[] b, int n_out) : float[] {
         exists int n_in = x.len;
         require(W.len == n_out * n_in);
         require(b.len == n_out);
@@ -93,7 +93,7 @@ whory nn_layer(float[] x, float[] W, float[] b, int n_out) : float[] {
 // ---- a 2-layer network: n_in -> h -> 1 -------------------------------
 
 // Forward pass. Returns the single output activation.
-whory nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h) : float {
+overt nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h) : float {
         exists float[] hidden = nn_layer(x, W1, b1, h);
         exists float z = b2;
         forall j in range (0, h) { z = z + hidden[j] * W2[j]; }
@@ -111,7 +111,7 @@ whory nn_forward2(float[] x, float[] W1, float[] b1, float[] W2, float b2, int h
 // dL/dW1 = d1 * x dL/db1 = d1
 //
 // One SGD step: mutates the weights in place, returns the loss from before it.
-whory nn_train_step(float[] x, float target,
+overt nn_train_step(float[] x, float target,
         float[] W1, float[] b1, float[] W2, float b2,
         int h, float lr) : float {
         exists int n_in = x.len;
@@ -154,7 +154,7 @@ whory nn_train_step(float[] x, float target,
 // The four weights it learns are thrown away - use the primitives above if
 // you want to keep them.
 // Trains 2->h->1 on XOR and returns the final mean loss.
-whory nn_train_xor(int epochs, int h, float lr) : float {
+overt nn_train_xor(int epochs, int h, float lr) : float {
         exists float[] x00 = [0.0, 0.0];
         exists float[] x01 = [0.0, 1.0];
         exists float[] x10 = [1.0, 0.0];
@@ -187,7 +187,7 @@ whory nn_train_xor(int epochs, int h, float lr) : float {
 
 // The four XOR outputs, tab separated, as a string you own.
 // Useful for a one-line check that the network actually learned.
-whory nn_xor_table(float[] W1, float[] b1, float[] W2, float b2, int h) : string {
+overt nn_xor_table(float[] W1, float[] b1, float[] W2, float b2, int h) : string {
         exists float[] x00 = [0.0, 0.0];
         exists float[] x01 = [0.0, 1.0];
         exists float[] x10 = [1.0, 0.0];

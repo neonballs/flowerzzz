@@ -9,7 +9,7 @@
 
 // ---- repetition and padding ------------------------------------------
 
-whory repeat_n(string s, int n) : string {
+overt repeat_n(string s, int n) : string {
         if (n <= 0) { return ""; }
         exists string out = "";
         exists int i = 0;
@@ -20,7 +20,7 @@ whory repeat_n(string s, int n) : string {
         return out;
 }
 
-whory center(string s, int width, string pad) : string {
+overt center(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         exists int total = width - s.len;
         exists int left = total / 2;
@@ -29,21 +29,21 @@ whory center(string s, int width, string pad) : string {
 }
 
 // left-pad with a character to a minimum width
-whory pad_left(string s, int width, string pad) : string {
+overt pad_left(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         return repeat_n(pad, width - s.len) + s;
 }
 
-whory pad_right(string s, int width, string pad) : string {
+overt pad_right(string s, int width, string pad) : string {
         if (s.len >= width) { return s.copy(); }
         return s + repeat_n(pad, width - s.len);
 }
 
-whory zfill(string s, int width) : string {
+overt zfill(string s, int width) : string {
         return pad_left(s, width, "0");
 }
 
-whory indent(string s, int n) : string {
+overt indent(string s, int n) : string {
         exists string pad = repeat_n(" ", n);
         exists string[] ls = s.lines();
         exists string out = "";
@@ -60,7 +60,7 @@ whory indent(string s, int n) : string {
 
 // ---- case conversion -------------------------------------------------
 
-whory is_upper(string s) : bool {
+overt is_upper(string s) : bool {
         exists int i = 0;
         exists bool any = false;
         while (i < s.len) {
@@ -74,7 +74,7 @@ whory is_upper(string s) : bool {
         return any;
 }
 
-whory is_lower(string s) : bool {
+overt is_lower(string s) : bool {
         exists int i = 0;
         exists bool any = false;
         while (i < s.len) {
@@ -89,7 +89,7 @@ whory is_lower(string s) : bool {
 }
 
 // "hello world" -> "Hello World"
-whory title(string s) : string {
+overt title(string s) : string {
         exists string[] parts = s.words();
         exists string[] out = [""];
         out.clear();
@@ -103,7 +103,7 @@ whory title(string s) : string {
 }
 
 // "helloWorld" / "hello-world" / "hello_world" -> "hello_world"
-whory snake(string s) : string {
+overt snake(string s) : string {
         exists string[] parts = split_words(s);
         exists string joined = parts.join("_");
         exists string out = joined.lower();
@@ -113,7 +113,7 @@ whory snake(string s) : string {
 }
 
 // "hello_world" -> "helloWorld"
-whory camel(string s) : string {
+overt camel(string s) : string {
         exists string[] parts = split_words(s);
         exists string out = "";
         exists int i = 0;
@@ -132,7 +132,7 @@ whory camel(string s) : string {
 }
 
 // "helloWorld" -> "HelloWorld"
-whory pascal(string s) : string {
+overt pascal(string s) : string {
         exists string[] parts = split_words(s);
         exists string[] out = [""];
         out.clear();
@@ -144,7 +144,7 @@ whory pascal(string s) : string {
 }
 
 // "hello_world" -> "hello-world"
-whory kebab(string s) : string {
+overt kebab(string s) : string {
         exists string[] parts = split_words(s);
         exists string joined = parts.join("-");
         exists string out = joined.lower();
@@ -154,7 +154,7 @@ whory kebab(string s) : string {
 }
 
 // split on whitespace, underscores, hyphens and camel-case boundaries
-whory split_words(string s) : string[] {
+overt split_words(string s) : string[] {
         exists string[] out = [""];
         out.clear();
         exists string cur = "";
@@ -183,7 +183,7 @@ whory split_words(string s) : string[] {
 }
 
 // "Hello, World! 2026" -> "hello-world-2026"
-whory slug(string s) : string {
+overt slug(string s) : string {
         exists string out = "";
         exists string cur = "";
         exists int i = 0;
@@ -210,18 +210,18 @@ whory slug(string s) : string {
 // ---- inspection ------------------------------------------------------
 
 // how many non-overlapping occurrences of needle in haystack
-whory count_of(string hay, string needle) : int {
+overt count_of(string hay, string needle) : int {
         if (needle.len == 0) { return 0; }
         return hay.count(needle);
 }
 
 // does the string contain anything other than whitespace
-whory is_blank(string s) : bool {
+overt is_blank(string s) : bool {
         return s.trim().len == 0;
 }
 
 // cut to at most n characters, ending with ellipsis if anything was cut
-whory truncate(string s, int n, string ellipsis) : string {
+overt truncate(string s, int n, string ellipsis) : string {
         if (s.len <= n) { return s.copy(); }
         exists int keep = n - ellipsis.len;
         if (keep < 0) { keep = 0; }
@@ -229,7 +229,7 @@ whory truncate(string s, int n, string ellipsis) : string {
 }
 
 // remove a trailing newline (and a preceding carriage return)
-whory chomp(string s) : string {
+overt chomp(string s) : string {
         exists int n = s.len;
         if (n > 0 && s[n - 1] == "\n") { n = n - 1; }
         if (n > 0 && s[n - 1] == "\r") { n = n - 1; }
@@ -239,7 +239,7 @@ whory chomp(string s) : string {
 // ---- distance --------------------------------------------------------
 
 // Levenshtein edit distance, two rolling rows.
-whory levenshtein(string a, string b) : int {
+overt levenshtein(string a, string b) : int {
         exists int n = a.len;
         exists int m = b.len;
         if (n == 0) { return m; }
@@ -281,7 +281,7 @@ whory levenshtein(string a, string b) : int {
 }
 
 // 0.0 identical, 1.0 completely different
-whory similarity(string a, string b) : float {
+overt similarity(string a, string b) : float {
         exists int n = a.len;
         if (b.len > n) { n = b.len; }
         if (n == 0) { return 1.0; }
@@ -292,7 +292,7 @@ whory similarity(string a, string b) : float {
 // ---- wrapping --------------------------------------------------------
 
 // greedy word wrap at width columns
-whory wrap(string s, int width) : string {
+overt wrap(string s, int width) : string {
         exists string[] words = s.words();
         exists string out = "";
         exists int line = 0;

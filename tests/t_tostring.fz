@@ -2,21 +2,21 @@
 // print(obj), println(obj) and to_string(obj) all dispatch to the
 // skeleton's own to_string(): string.
 
-whory skeleton Dog {
+overt skeleton Dog {
         hermetic string name;
         hermetic int age;
-        whory Dog(string n, int a) { my.name = n; my.age = a; }
-        whory to_string() : string {
+        overt Dog(string n, int a) { my.name = n; my.age = a; }
+        overt to_string() : string {
                 return my.name + " the dog, age " + to_string(my.age);
         }
 }
 
 // a skeleton that formats another skeleton
-whory skeleton Kennel {
+overt skeleton Kennel {
         hermetic string town;
         hermetic Dog who;
-        whory Kennel(string t, Dog d) { my.town = t; my.who = d; }
-        whory to_string() : string {
+        overt Kennel(string t, Dog d) { my.town = t; my.who = d; }
+        overt to_string() : string {
                 return my.town + ": " + my.who.to_string();
         }
 }

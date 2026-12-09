@@ -13,21 +13,21 @@
 //
 // kind 0 null 1 bool 2 number 3 string 4 array 5 object
 
-whory skeleton Json {
-        whory string src;
-        whory int pos;
-        whory int[] kind;
-        whory int[] ival;
-        whory float[] num;
-        whory int[] first;
-        whory int[] next;
-        whory string[] key;
-        whory int[] keyi;
-        whory int n;
-        whory bool ok;
-        whory string err;
+overt skeleton Json {
+        overt string src;
+        overt int pos;
+        overt int[] kind;
+        overt int[] ival;
+        overt float[] num;
+        overt int[] first;
+        overt int[] next;
+        overt string[] key;
+        overt int[] keyi;
+        overt int n;
+        overt bool ok;
+        overt string err;
 
-        whory Json() {
+        overt Json() {
                 my.src = "";
                 my.pos = 0;
                 my.kind = [0];
@@ -51,7 +51,7 @@ whory skeleton Json {
 
         // ---- arena -------------------------------------------------------
 
-        whory newNode(int k) : int {
+        overt newNode(int k) : int {
                 my.kind.push(k);
                 my.ival.push(0);
                 my.num.push(0.0);
@@ -63,7 +63,7 @@ whory skeleton Json {
                 return my.n;
         }
 
-        whory addChild(int parent, int child) {
+        overt addChild(int parent, int child) {
                 if (my.first[parent] == 0) {
                         my.first[parent] = child;
                 } else {
@@ -75,14 +75,14 @@ whory skeleton Json {
 
         // ---- parsing -----------------------------------------------------
 
-        whory fail(string msg) {
+        overt fail(string msg) {
                 if (my.ok) {
                         my.ok = false;
                         my.err = msg + " at " + to_string(my.pos);
                 }
         }
 
-        whory skipWs() {
+        overt skipWs() {
                 while (my.pos < my.src.len) {
                         exists string c = my.src.substr(my.pos, my.pos + 1);
                         exists bool ws = c == " " || c == "\n" || c == "\r" || c == "\t";
@@ -92,7 +92,7 @@ whory skeleton Json {
                 }
         }
 
-        whory peek() : string {
+        overt peek() : string {
                 if (my.pos >= my.src.len) { return ""; }
                 return my.src.substr(my.pos, my.pos + 1);
         }
@@ -106,7 +106,7 @@ whory skeleton Json {
                 return same;
         }
 
-        whory expect(string lit) : bool {
+        overt expect(string lit) : bool {
                 if (my.pos + lit.len > my.src.len) { return false; }
                 exists string got = my.src.substr(my.pos, my.pos + lit.len);
                 exists bool same = got == lit;
@@ -115,7 +115,7 @@ whory skeleton Json {
                 return same;
         }
 
-        whory parseString() : string {
+        overt parseString() : string {
                 // the opening quote has already been consumed
                 exists string out = "";
                 while (my.pos < my.src.len) {
@@ -147,7 +147,7 @@ whory skeleton Json {
                 return out;
         }
 
-        whory hex4(string h) : int {
+        overt hex4(string h) : int {
                 exists int v = 0;
                 exists int i = 0;
                 while (i < h.len) {
@@ -161,7 +161,7 @@ whory skeleton Json {
                 return v;
         }
 
-        whory parseNumber() : float {
+        overt parseNumber() : float {
                 exists int start = my.pos;
                 while (my.pos < my.src.len) {
                         exists string c = my.src.substr(my.pos, my.pos + 1);
@@ -182,7 +182,7 @@ whory skeleton Json {
                 return v;
         }
 
-        whory parseValue() : int {
+        overt parseValue() : int {
                 my.skipWs();
                 if (my.pos >= my.src.len) {
                         my.fail("unexpected end of input");
@@ -261,15 +261,15 @@ whory skeleton Json {
         }
 
         // per-node key, kept in a parallel pool
-        whory setKey(int node, int ki) { my.keyi[node] = ki; }
+        overt setKey(int node, int ki) { my.keyi[node] = ki; }
 
-        whory keyOf(int node) : string {
+        overt keyOf(int node) : string {
                 exists int ki = my.keyi[node];
                 if (ki <= 0) { return "".copy(); }
                 return my.key[ki].copy();
         }
 
-        whory parse(string text) : int {
+        overt parse(string text) : int {
                 my.src = text.copy();
                 my.pos = 0;
                 my.ok = true;
@@ -282,7 +282,7 @@ whory skeleton Json {
 
         // ---- access ------------------------------------------------------
 
-        whory get(int obj, string k) : int {
+        overt get(int obj, string k) : int {
                 if (my.kind[obj] != 5) { return- 1; }
                 exists int c = my.first[obj];
                 while (c != 0) {
@@ -292,7 +292,7 @@ whory skeleton Json {
                 return- 1;
         }
 
-        whory at(int arr, int idx) : int {
+        overt at(int arr, int idx) : int {
                 if (my.kind[arr] != 4) { return- 1; }
                 exists int c = my.first[arr];
                 exists int i = 0;
@@ -304,14 +304,14 @@ whory skeleton Json {
                 return- 1;
         }
 
-        whory count(int arr) : int {
+        overt count(int arr) : int {
                 exists int c = my.first[arr];
                 exists int i = 0;
                 while (c != 0) { i = i + 1; c = my.next[c]; }
                 return i;
         }
 
-        whory asString(int v) : string {
+        overt asString(int v) : string {
                 exists int k = my.kind[v];
                 if (k == 3) { return my.key[my.ival[v]].copy(); }
                 if (k == 2) { return num_text(my.num[v]); }
@@ -323,22 +323,22 @@ whory skeleton Json {
                 return "".copy();
         }
 
-        whory asNumber(int v) : float {
+        overt asNumber(int v) : float {
                 if (my.kind[v] != 2) { return 0.0; }
                 return my.num[v];
         }
 
-        whory asInt(int v) : int {
+        overt asInt(int v) : int {
                 return to_int(my.asNumber(v));
         }
 
-        whory asBool(int v) : bool {
+        overt asBool(int v) : bool {
                 return my.ival[v] == 1;
         }
 
         // ---- emitting ----------------------------------------------------
 
-        whory emit(int v) : string {
+        overt emit(int v) : string {
                 exists int k = my.kind[v];
                 if (k == 0) { return "null"; }
                 if (k == 1) {
@@ -379,7 +379,7 @@ whory skeleton Json {
 // ---- helpers outside the arena ---------------------------------------
 
 // parse a decimal/exponent token without a float library
-whory parse_real(string tok) : float {
+overt parse_real(string tok) : float {
         // Ownership note: `exists string x = <string>` takes an owned copy and
         // `x = y` moves, so every owned local here is freed exactly once.
         exists string t = tok.copy();
@@ -428,7 +428,7 @@ whory parse_real(string tok) : float {
 }
 
 // trim trailing zeros: 1.500000 -> 1.5, 7.000000 -> 7
-whory num_text(float x) : string {
+overt num_text(float x) : string {
         exists bool neg = x < 0.0;
         exists float ax = x;
         if (neg) { ax = - ax; }
@@ -461,7 +461,7 @@ whory num_text(float x) : string {
         return out;
 }
 
-whory quote(string s) : string {
+overt quote(string s) : string {
         exists string out = "\"";
         exists int i = 0;
         while (i < s.len) {
@@ -481,7 +481,7 @@ whory quote(string s) : string {
 }
 
 // code -> character for ASCII
-whory chr(int code) : string {
+overt chr(int code) : string {
         exists string tbl = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
         if (code < 32 || code > 126) { return "?"; }
         return tbl.substr(code - 32, code - 31);

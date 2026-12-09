@@ -1,5 +1,5 @@
 // horseback hands a call to the pool and does not wait for it
-whory work() : void {
+overt work() : void {
         println("from the worker");
 }
 

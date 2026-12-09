@@ -16,7 +16,7 @@ use "../lib/csvx.fz";
 use "../lib/tablex.fz";
 use "../lib/jsonx.fz";
 
-whory main() {
+overt main() {
         exists string r = "";
 
         // ---- mathx ----

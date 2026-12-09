@@ -1,14 +1,14 @@
-whory skeleton Bag {
-        whory map[string, int] counts;
-        whory int[] xs;
-        whory string label;
-        whory Bag() { }
-        whory add(int v) : void {
+overt skeleton Bag {
+        overt map[string, int] counts;
+        overt int[] xs;
+        overt string label;
+        overt Bag() { }
+        overt add(int v) : void {
                 my.xs.push(v);
                 my.counts.set("n", my.counts.get("n") + 1);
         }
 }
-whory main() : void {
+overt main() : void {
         exists Bag b = new Bag();
         b.add(4);
         b.add(9);

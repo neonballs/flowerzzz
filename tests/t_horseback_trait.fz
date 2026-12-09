@@ -2,18 +2,18 @@ trait Named {
         label() : string;
 }
 
-whory skeleton Box {
+overt skeleton Box {
         hermetic int n;
-        whory Box(int v) { my.n = v; }
-        whory label() : string { return "box" + to_string(my.n); }
-        whory fire() : void {
+        overt Box(int v) { my.n = v; }
+        overt label() : string { return "box" + to_string(my.n); }
+        overt fire() : void {
                 horseback report(my.n);
         }
 }
 
-whory report(int n) : void { println("box " + to_string(n)); }
+overt report(int n) : void { println("box " + to_string(n)); }
 
-whory describe(Named s) : string { return s.label(); }
+overt describe(Named s) : string { return s.label(); }
 
 exists Box b = new Box(7);
 b.fire();

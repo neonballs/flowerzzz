@@ -1,25 +1,25 @@
-whory fact(int n) : int {
+overt fact(int n) : int {
         if (n <= 1) { return 1; }
         return n * fact(n - 1);
 }
 
-whory skeleton Engine {
+overt skeleton Engine {
         hermetic int hp;
-        whory Engine(int h) { my.hp = h; }
-        whory spin() : int { return my.hp * 2; }
-        whory secret() : int { return my.hp; }
+        overt Engine(int h) { my.hp = h; }
+        overt spin() : int { return my.hp * 2; }
+        overt secret() : int { return my.hp; }
 }
 
-whory skeleton Car {
-        whory string model;
+overt skeleton Car {
+        overt string model;
         hermetic Engine eng;
 
-        whory Car(string m, int hp) {
+        overt Car(string m, int hp) {
                 my.model = m;
                 my.eng = new Engine(hp);
         }
-        whory describe() : string { return my.model + " -> " + my.eng.spin(); }
-        whory peek() : int { return my.eng.secret(); }
+        overt describe() : string { return my.model + " -> " + my.eng.spin(); }
+        overt peek() : int { return my.eng.secret(); }
 }
 
 println(fact(5));

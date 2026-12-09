@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.8.0 — `whory` is now `overt`
+
+The public-visibility keyword is renamed. Nothing else about it changes: it
+still means "any file that uses this one may call it", it is still the
+opposite of `hermetic`, and it still goes before a procedure, a skeleton, a
+field, or a constructor.
+
+```diff
+-whory add(int a): int { ... }
++overt add(int a): int { ... }
+```
+
+Every diagnostic that names the keyword names the new one, and the help text
+now reads `overt` / `hermetic` in pairs. `fz search`'s builtin index was
+regenerated, so `fz search overt` finds the visibility rules and `fz search
+whory` finds nothing.
+
+This is a hard rename — there is no alias and no deprecation window. Existing
+`.fz` sources need the five characters changed; every example, test, library
+and assignment in this repository has been updated, and the test suite passes
+unchanged against the new spelling.
+
 ## 3.7.0 — pick your C compiler
 
 Building a program was always `gcc`. That is the right default: it optimises,
@@ -131,7 +153,7 @@ error[FZ0001]: a declaration needs `exists` before the type
 **Signatures, not counts.** An arity error prints the signature that did not
 match (`the signature is 'add(int a, int b): int'`) and underlines the callee.
 A skeleton that fails a trait lists every reason — missing procedure, wrong
-parameters, wrong return type, hermetic where it must be whory — instead of only
+parameters, wrong return type, hermetic where it must be overt — instead of only
 the first one it tripped over.
 
 **Warnings run on every compile.** The audit pass is no longer `--audit`-only.
@@ -206,23 +228,23 @@ Tests: `t_bytes`, `t_strsort`, `t_old` added; the suite is 106 tests.
 
 ## 3.3.0 — visibility is mandatory, and hermetic skeletons are real
 
-Every skeleton and every top-level procedure now says whether it is `whory` or
+Every skeleton and every top-level procedure now says whether it is `overt` or
 `hermetic`, and every member of a skeleton says so too. Leaving the word off is
 a compile error.
 
 ```fz
-whory skeleton Dog {
+overt skeleton Dog {
     hermetic int age;        // sealed: only Dog's own procedures
-    whory string name;       // open
-    whory Dog(string n) { my.name = n; my.age = 0; }
+    overt string name;       // open
+    overt Dog(string n) { my.name = n; my.age = 0; }
     hermetic bump() : void { my.age = my.age + 1; }
-    whory to_string() : string { return my.name; }
+    overt to_string() : string { return my.name; }
 }
-whory main() { ... }
+overt main() { ... }
 ```
 
 The old defaults were opposite each other — fields were hermetic unless marked,
-procedures whory unless marked — so the same silence meant two different things
+procedures overt unless marked — so the same silence meant two different things
 depending on where you were standing. Now silence is never legal, and the word
 is always there to read.
 
@@ -235,10 +257,10 @@ Three consequences the compiler now enforces:
 
 - **A constructor cannot be hermetic.** Its only call site is `new`, which is
   always outside the skeleton, so a hermetic constructor is a type nobody could
-  ever build. The error says to say `whory`.
+  ever build. The error says to say `overt`.
 - **`to_string` cannot be hermetic.** `print`, `println` and `to_string(x)` all
   call it from outside.
-- **A whory declaration cannot expose a hermetic skeleton** in its parameters,
+- **A overt declaration cannot expose a hermetic skeleton** in its parameters,
   return type or field type. Another file could call it and still not be
   allowed to name the type. Caught where the signature is written, not at the
   stranger's call site.
@@ -1247,7 +1269,7 @@ compile and misbehave now either work or are refused.
 
 ## 1.0.0 — 2026-12-04
 
-First release: `exists`, `skeleton` / `hermetic` / `whory` / `my`, procedures
+First release: `exists`, `skeleton` / `hermetic` / `overt` / `my`, procedures
 with static types, `if` / `while` / `forall`, `break` / `continue`, strings,
 growable arrays, a manual memory model with an allocation registry, and a leak
 report at exit.

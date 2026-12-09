@@ -1,4 +1,4 @@
-whory deposit(int balance, int amount) : int {
+overt deposit(int balance, int amount) : int {
   require amount >= 0;
   ensure result == old(balance) + amount;
   return balance + amount;

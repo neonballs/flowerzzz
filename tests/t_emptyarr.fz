@@ -1,12 +1,12 @@
-whory takes(string[] xs) : int {
+overt takes(string[] xs) : int {
         return xs.len;
 }
 
-whory makes() : string[] {
+overt makes() : string[] {
         return[];
 }
 
-whory main() : void {
+overt main() : void {
         exists string[] a = [];
         defer { free(a); }
         println(a.len);

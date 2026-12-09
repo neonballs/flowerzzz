@@ -1,4 +1,4 @@
-whory main() {
+overt main() {
         println(add(1, 2));
 }
 add(int a, int b) : int { return a + b; }

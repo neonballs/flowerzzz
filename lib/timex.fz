@@ -6,13 +6,13 @@
 // Hinnant's civil-from-days algorithm. No timezone handling: these are
 // calendar dates, not instants.
 
-whory is_leap(int y) : bool {
+overt is_leap(int y) : bool {
         if (y % 4 != 0) { return false; }
         if (y % 100 != 0) { return true; }
         return y % 400 == 0;
 }
 
-whory days_in_month(int y, int m) : int {
+overt days_in_month(int y, int m) : int {
         if (m == 2) {
                 if (is_leap(y)) { return 29; }
                 return 28;
@@ -23,7 +23,7 @@ whory days_in_month(int y, int m) : int {
 }
 
 // 1 January is day 1
-whory day_of_year(int y, int m, int d) : int {
+overt day_of_year(int y, int m, int d) : int {
         exists int total = d;
         exists int i = 1;
         while (i < m) {
@@ -34,7 +34,7 @@ whory day_of_year(int y, int m, int d) : int {
 }
 
 // days since 1970-01-01, the algorithm that needs no lookup table
-whory days_from_civil(int y, int m, int d) : int {
+overt days_from_civil(int y, int m, int d) : int {
         exists int yy = y;
         if (m <= 2) { yy = yy - 1; }
         exists int era = yy / 400;
@@ -48,7 +48,7 @@ whory days_from_civil(int y, int m, int d) : int {
 }
 
 // inverse: day number -> "YYYY-MM-DD"
-whory civil_from_days(int z) : string {
+overt civil_from_days(int z) : string {
         exists int zz = z + 719468;
         exists int era = zz / 146097;
         if (zz < 0 && zz % 146097 != 0) { era = era - 1; }
@@ -64,20 +64,20 @@ whory civil_from_days(int z) : string {
         return to_string(y) + "-" + pad2(m) + "-" + pad2(d);
 }
 
-whory pad2(int n) : string {
+overt pad2(int n) : string {
         if (n < 10) { return "0" + to_string(n); }
         return to_string(n);
 }
 
 // 0 = Sunday
-whory weekday(int y, int m, int d) : int {
+overt weekday(int y, int m, int d) : int {
         exists int z = days_from_civil(y, m, d);
         exists int w = (z + 4) % 7; // 1970-01-01 was a Thursday
         if (w < 0) { w = w + 7; }
         return w;
 }
 
-whory weekday_name(int y, int m, int d) : string {
+overt weekday_name(int y, int m, int d) : string {
         exists string[] names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
         exists int w = weekday(y, m, d);
         exists string r = names[w].copy();
@@ -86,17 +86,17 @@ whory weekday_name(int y, int m, int d) : string {
 }
 
 // days between two dates, signed
-whory days_between(int y1, int m1, int d1, int y2, int m2, int d2) : int {
+overt days_between(int y1, int m1, int d1, int y2, int m2, int d2) : int {
         return days_from_civil(y2, m2, d2) - days_from_civil(y1, m1, d1);
 }
 
 // add n days to a date, returning "YYYY-MM-DD"
-whory add_days(int y, int m, int d, int n) : string {
+overt add_days(int y, int m, int d, int n) : string {
         return civil_from_days(days_from_civil(y, m, d) + n);
 }
 
 // ISO week number, 1..53
-whory iso_week(int y, int m, int d) : int {
+overt iso_week(int y, int m, int d) : int {
         exists int doy = day_of_year(y, m, d);
         exists int wd = weekday(y, m, d);
         if (wd == 0) { wd = 7; } // ISO weeks run Monday..Sunday

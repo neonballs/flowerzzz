@@ -1,21 +1,21 @@
-whory skeleton Dog {
+overt skeleton Dog {
         hermetic int age;
-        whory string name;
+        overt string name;
 
-        whory Dog(string n) {
+        overt Dog(string n) {
                 my.name = n;
                 my.age = 0;
         }
 
-        whory birthday() : void {
+        overt birthday() : void {
                 my.age = my.age + 1;
         }
 
-        whory getAge() : int {
+        overt getAge() : int {
                 return my.age;
         }
 
-        whory describe() : string {
+        overt describe() : string {
                 return my.name + " is " + my.age;
         }
 }

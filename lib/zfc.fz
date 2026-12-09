@@ -28,45 +28,45 @@ use "logic.fz";
 // ======================================================================
 
 // extensionality: sets with the same elements are equal
-whory axExt(Form fm) : int {
+overt axExt(Form fm) : int {
         exists int w = fm.iff(fm.atom(1, 2, 0), fm.atom(1, 2, 1));
         return fm.all(0, fm.all(1, fm.impl(fm.all(2, w), fm.atom(2, 0, 1))));
 }
 
 // empty set: there is a set with no elements
-whory axEmpty(Form fm) : int {
+overt axEmpty(Form fm) : int {
         return fm.ex(0, fm.all(1, fm.neg(fm.atom(1, 1, 0))));
 }
 
 // pairing: any two sets have a set containing exactly them
-whory axPair(Form fm) : int {
+overt axPair(Form fm) : int {
         exists int w = fm.iff(fm.atom(1, 3, 2), fm.disj(fm.atom(2, 3, 0), fm.atom(2, 3, 1)));
         return fm.all(0, fm.all(1, fm.ex(2, fm.all(3, w))));
 }
 
 // union: every set has a union of its elements
-whory axUnion(Form fm) : int {
+overt axUnion(Form fm) : int {
         exists int w = fm.iff(fm.atom(1, 2, 1),
                 fm.ex(3, fm.conj(fm.atom(1, 3, 0), fm.atom(1, 2, 3))));
         return fm.all(0, fm.ex(1, fm.all(2, w)));
 }
 
 // power set: every set has a set of exactly its subsets
-whory axPower(Form fm) : int {
+overt axPower(Form fm) : int {
         exists int w = fm.iff(fm.atom(1, 2, 1),
                 fm.all(3, fm.impl(fm.atom(1, 3, 2), fm.atom(1, 3, 0))));
         return fm.all(0, fm.ex(1, fm.all(2, w)));
 }
 
 // foundation: every non-empty set has an element disjoint from it
-whory axFoundation(Form fm) : int {
+overt axFoundation(Form fm) : int {
         exists int inner = fm.conj(fm.atom(1, 1, 0),
                 fm.neg(fm.ex(2, fm.conj(fm.atom(1, 2, 1), fm.atom(1, 2, 0)))));
         return fm.all(0, fm.impl(fm.ex(1, fm.atom(1, 1, 0)), fm.ex(1, inner)));
 }
 
 // infinity: there is a set containing the empty set and closed under successor
-whory axInfinity(Form fm) : int {
+overt axInfinity(Form fm) : int {
         exists int empty = fm.ex(1, fm.all(2, fm.neg(fm.atom(1, 2, 1))));
         exists int succ = fm.all(3, fm.iff(fm.atom(1, 3, 2),
                 fm.disj(fm.atom(1, 3, 1), fm.atom(2, 3, 1))));
@@ -75,7 +75,7 @@ whory axInfinity(Form fm) : int {
 }
 
 // choice: a set of pairwise disjoint non-empty sets has a transversal
-whory axChoice(Form fm) : int {
+overt axChoice(Form fm) : int {
         // every element of x is non-empty
         exists int nonempty = fm.all(1, fm.impl(fm.atom(1, 1, 0), fm.ex(2, fm.atom(1, 2, 1))));
         // distinct elements of x are disjoint
@@ -89,13 +89,13 @@ whory axChoice(Form fm) : int {
 }
 
 // equality: reflexive, and substitutive via the Leibniz schema below
-whory axRefl(Form fm) : int { return fm.all(0, fm.atom(2, 0, 0)); }
+overt axRefl(Form fm) : int { return fm.all(0, fm.atom(2, 0, 0)); }
 
-whory axSymm(Form fm) : int {
+overt axSymm(Form fm) : int {
         return fm.all(0, fm.all(1, fm.impl(fm.atom(2, 0, 1), fm.atom(2, 1, 0))));
 }
 
-whory axTrans(Form fm) : int {
+overt axTrans(Form fm) : int {
         exists int body = fm.impl(fm.conj(fm.atom(2, 0, 1), fm.atom(2, 1, 2)), fm.atom(2, 0, 2));
         return fm.all(0, fm.all(1, fm.all(2, body)));
 }
@@ -106,7 +106,7 @@ whory axTrans(Form fm) : int {
 
 // Separation: for any phi and any set x there is a subset of x of exactly
 // the elements satisfying phi. phi may mention z freely; z is the binder.
-whory axSeparation(Form fm, int phi, int z) : int {
+overt axSeparation(Form fm, int phi, int z) : int {
         // binders come from the schema band so that rebuilding the instance
         // yields a structurally identical formula and can be re-cited
         exists int x = 900;
@@ -116,7 +116,7 @@ whory axSeparation(Form fm, int phi, int z) : int {
 }
 
 // Replacement: if phi is a functional relation on x, its range is a set.
-whory axReplacement(Form fm, int phi, int y, int z) : int {
+overt axReplacement(Form fm, int phi, int y, int z) : int {
         exists int x = 900;
         exists int u = 901;
         exists int v = 902;
@@ -135,7 +135,7 @@ whory axReplacement(Form fm, int phi, int y, int z) : int {
 
 // Leibniz: equal objects are indistinguishable by any formula.
 // phi is expected to have v free; x and y are the variables being equated.
-whory axLeibniz(Form fm, int phi, int v, int x, int y) : int {
+overt axLeibniz(Form fm, int phi, int v, int x, int y) : int {
         exists int px = fm.subst(phi, v, x);
         exists int py = fm.subst(phi, v, y);
         return fm.all(x, fm.all(y, fm.impl(fm.atom(2, x, y), fm.impl(px, py))));
@@ -145,21 +145,21 @@ whory axLeibniz(Form fm, int phi, int v, int x, int y) : int {
 // the checker
 // ======================================================================
 
-whory skeleton Proof {
+overt skeleton Proof {
         // Note: flowerzzz cannot hold a skeleton-typed field (it compiles to
         // nothing, silently), so the arena is passed in to every method instead.
-        whory int[] axioms;
-        whory int na;
-        whory int[] op;
-        whory int[] p1;
-        whory int[] p2;
-        whory int[] p3;
-        whory int[] concl;
-        whory int n;
-        whory int badStep;
-        whory string badMsg;
+        overt int[] axioms;
+        overt int na;
+        overt int[] op;
+        overt int[] p1;
+        overt int[] p2;
+        overt int[] p3;
+        overt int[] concl;
+        overt int n;
+        overt int badStep;
+        overt string badMsg;
 
-        whory Proof() {
+        overt Proof() {
                 my.axioms = [0];
                 my.na = 0;
                 my.op = [0];
@@ -174,12 +174,12 @@ whory skeleton Proof {
 
         // ---- installing axioms -------------------------------------------
 
-        whory install(int f) {
+        overt install(int f) {
                 my.axioms.push(f);
                 my.na = my.na + 1;
         }
 
-        whory installCore(Form fm) {
+        overt installCore(Form fm) {
                 my.install(axExt(fm));
                 my.install(axEmpty(fm));
                 my.install(axPair(fm));
@@ -194,11 +194,11 @@ whory skeleton Proof {
         }
 
         // register a schema instance so it may be cited with ax
-        whory installSeparation(Form fm, int phi, int z) : int { exists int a = axSeparation(fm, phi, z); my.install(a); return a; }
-        whory installReplacement(Form fm, int phi, int y, int z) : int { exists int a = axReplacement(fm, phi, y, z); my.install(a); return a; }
-        whory installLeibniz(Form fm, int phi, int v, int x, int y) : int { exists int a = axLeibniz(fm, phi, v, x, y); my.install(a); return a; }
+        overt installSeparation(Form fm, int phi, int z) : int { exists int a = axSeparation(fm, phi, z); my.install(a); return a; }
+        overt installReplacement(Form fm, int phi, int y, int z) : int { exists int a = axReplacement(fm, phi, y, z); my.install(a); return a; }
+        overt installLeibniz(Form fm, int phi, int v, int x, int y) : int { exists int a = axLeibniz(fm, phi, v, x, y); my.install(a); return a; }
 
-        whory isAxiom(Form fm, int f) : bool {
+        overt isAxiom(Form fm, int f) : bool {
                 exists int i = 1;
                 while (i <= my.na) {
                         if (fm.same(f, my.axioms[i])) { return true; }
@@ -209,7 +209,7 @@ whory skeleton Proof {
 
         // ---- steps --------------------------------------------------------
 
-        whory step(int o, int a, int b, int c, int cf) : int {
+        overt step(int o, int a, int b, int c, int cf) : int {
                 my.op.push(o);
                 my.p1.push(a);
                 my.p2.push(b);
@@ -219,35 +219,35 @@ whory skeleton Proof {
                 return my.n;
         }
 
-        whory hyp(int f) : int { return my.step(1, 0, 0, 0, f); }
-        whory ax(int f) : int { return my.step(2, 0, 0, 0, f); }
+        overt hyp(int f) : int { return my.step(1, 0, 0, 0, f); }
+        overt ax(int f) : int { return my.step(2, 0, 0, 0, f); }
 
-        whory mp(Form fm, int i, int j) : int {
+        overt mp(Form fm, int i, int j) : int {
                 exists int f = fm.argB(my.concl[i]);
                 return my.step(3, i, j, 0, f);
         }
 
-        whory gen(Form fm, int i, int v) : int {
+        overt gen(Form fm, int i, int v) : int {
                 return my.step(4, i, v, 0, fm.all(v, my.concl[i]));
         }
 
-        whory inst(Form fm, int i, int v, int t) : int {
+        overt inst(Form fm, int i, int v, int t) : int {
                 exists int body = fm.argB(my.concl[i]);
                 return my.step(5, i, v, t, fm.subst(body, v, t));
         }
 
-        whory conclusion(int i) : int { return my.concl[i]; }
+        overt conclusion(int i) : int { return my.concl[i]; }
 
         // ---- checking -----------------------------------------------------
 
-        whory fail(int i, string msg) {
+        overt fail(int i, string msg) {
                 if (my.badStep == 0) {
                         my.badStep = i;
                         my.badMsg = msg;
                 }
         }
 
-        whory check(Form fm) : bool {
+        overt check(Form fm) : bool {
                 my.badStep = 0;
                 exists int i = 1;
                 while (i <= my.n) {
@@ -257,7 +257,7 @@ whory skeleton Proof {
                 return my.badStep == 0;
         }
 
-        whory checkStep(Form fm, int i) {
+        overt checkStep(Form fm, int i) {
                 exists int o = my.op[i];
                 exists int f = my.concl[i];
 
@@ -335,7 +335,7 @@ whory skeleton Proof {
                 my.fail(i, "unknown step op " + to_string(o));
         }
 
-        whory report() : string {
+        overt report() : string {
                 if (my.badStep == 0) {
                         return "valid derivation, " + to_string(my.n) + " steps";
                 }

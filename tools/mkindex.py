@@ -71,7 +71,7 @@ KEYWORD_DOC = {
     'forall': 'loop over a collection, or over range(a, b)',
     'in': 'the collection in a forall',
     'my': 'this object, inside a method',
-    'whory': 'public field or method',
+    'overt': 'public field or method',
     'hermetic': 'private field or method',
     'if': 'branch',
     'else': 'the other branch',

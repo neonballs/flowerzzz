@@ -2,30 +2,30 @@
 // borrows it: handing the read to a new owner must copy it, or both owners
 // free the same memory. Before 2.7.1 `exists Item x = xs[0]` aliased, and
 // freeing both was a double free; `return my.xs[i]` crashed the same way.
-whory skeleton Item {
-        whory string name;
-        whory Item(string name) { my.name = name; }
-        whory to_string() : string { return my.name; }
+overt skeleton Item {
+        overt string name;
+        overt Item(string name) { my.name = name; }
+        overt to_string() : string { return my.name; }
 }
 
-whory skeleton Shelf {
+overt skeleton Shelf {
         hermetic Item[] slots;
         hermetic Item chosen;
-        whory Shelf() {
+        overt Shelf() {
                 my.slots = [new Item("a"), new Item("b")];
                 my.chosen = new Item("none");
         }
         // a read from an array that leaves the procedure is a copy
-        whory take(int i) : Item { return my.slots[i]; }
+        overt take(int i) : Item { return my.slots[i]; }
         // a read from an array that goes into a field is a copy
-        whory pick(int i) : void { my.chosen = my.slots[i]; }
+        overt pick(int i) : void { my.chosen = my.slots[i]; }
         // a read from an array handed to a method that stores it is a copy
-        whory keep(Item it) : void { my.chosen = it; }
-        whory chosen_name() : string { return my.chosen.name; }
-        whory to_string() : string { return "shelf"; }
+        overt keep(Item it) : void { my.chosen = it; }
+        overt chosen_name() : string { return my.chosen.name; }
+        overt to_string() : string { return "shelf"; }
 }
 
-whory main() : void {
+overt main() : void {
         exists Item[] xs = [new Item("one"), new Item("two")];
         // element into a new variable
         exists Item first = xs[0];

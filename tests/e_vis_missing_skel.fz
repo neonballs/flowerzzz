@@ -1,8 +1,8 @@
 skeleton Dog {
-        whory int age;
-        whory Dog() { my.age = 0; }
+        overt int age;
+        overt Dog() { my.age = 0; }
 }
-whory main() {
+overt main() {
         exists Dog d = new Dog();
         free(d);
 }

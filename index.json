@@ -1,5 +1,5 @@
 {
- "version": "3.7.0",
+ "version": "3.8.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2434,6 +2434,14 @@
   },
   {
    "kind": "keyword",
+   "name": "overt",
+   "owner": "keyword",
+   "sig": "overt",
+   "meaning": "public field or method",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
    "name": "print",
    "owner": "keyword",
    "sig": "print",
@@ -2550,14 +2558,6 @@
    "owner": "keyword",
    "sig": "while",
    "meaning": "loop while a condition holds",
-   "where": "man/fz.1"
-  },
-  {
-   "kind": "keyword",
-   "name": "whory",
-   "owner": "keyword",
-   "sig": "whory",
-   "meaning": "public field or method",
    "where": "man/fz.1"
   },
   {

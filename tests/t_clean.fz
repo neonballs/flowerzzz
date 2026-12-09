@@ -1,12 +1,12 @@
 /* every one of these used to leak; none of them may now */
-whory make() : string {
+overt make() : string {
         return "a" + "b";
 }
 
-whory skeleton Thing {
-        whory string tag;
-        whory Thing(string t) { my.tag = t; }
-        whory label() : string { return "tag:" + my.tag; }
+overt skeleton Thing {
+        overt string tag;
+        overt Thing(string t) { my.tag = t; }
+        overt label() : string { return "tag:" + my.tag; }
 }
 
 println("x" + "y");

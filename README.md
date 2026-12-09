@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.7.0**.
+Current version: **3.8.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -116,7 +116,7 @@ It reports builtins missing from the man pages, phantom entries in the man pages
 |---|---|
 | class | `skeleton` |
 | private | `hermetic` |
-| public | `whory` |
+| public | `overt` |
 | `this` | `my` |
 | declare a variable | `exists` |
 | loop over a collection | `forall x in ...` |
@@ -130,25 +130,25 @@ It reports builtins missing from the man pages, phantom entries in the man pages
 | tagged union | `choice Name { Variant(...); }` |
 | inspect a union | `match (x) { Variant(a) => ... }` |
 
-Every declaration requires explicit visibility (`whory` or `hermetic`) — **there is no default**. A field, procedure, or skeleton without `whory` or `hermetic` is a compile error. Constructors must be `whory`.
+Every declaration requires explicit visibility (`overt` or `hermetic`) — **there is no default**. A field, procedure, or skeleton without `overt` or `hermetic` is a compile error. Constructors must be `overt`.
 
 ## A whole program
 
 ```java
-whory skeleton Dog {
+overt skeleton Dog {
     hermetic int age;          // sealed
-    whory string name;         // open
+    overt string name;         // open
 
-    whory Dog(string n) {      // constructors take no return type
+    overt Dog(string n) {      // constructors take no return type
         my.name = n;
         my.age = 0;
     }
 
-    whory birthday() : void {
+    overt birthday() : void {
         my.age = my.age + 1;
     }
 
-    whory describe() : string {
+    overt describe() : string {
         return my.name + " is " + my.age;
     }
 }
@@ -164,7 +164,7 @@ free(d);
 ## Procedures
 
 ```java
-whory add(int a, int b) : int {
+overt add(int a, int b) : int {
     return a + b;
 }
 ```
@@ -188,14 +188,14 @@ Arrays are growable and may hold any type, including skeletons (`Dog[]`) and nes
 
 ## Printing a skeleton: `to_string`
 
-`print`, `println`, and `to_string(x)` accept `int`, `bool`, `string`, `float`, or any `skeleton` that defines `whory to_string() : string`:
+`print`, `println`, and `to_string(x)` accept `int`, `bool`, `string`, `float`, or any `skeleton` that defines `overt to_string() : string`:
 
 ```java
-whory skeleton Dog {
+overt skeleton Dog {
     hermetic string name;
     hermetic int age;
-    whory Dog(string n, int a) { my.name = n; my.age = a; }
-    whory to_string() : string {
+    overt Dog(string n, int a) { my.name = n; my.age = a; }
+    overt to_string() : string {
         return my.name + " the dog, age " + to_string(my.age);
     }
 }
@@ -207,7 +207,7 @@ free(s);
 free(d);
 ```
 
-`to_string` must take no arguments, return `string`, and be `whory`. Calling `print` or `println` on a skeleton frees the temporary string returned by `to_string`; calling `to_string(d)` directly transfers ownership of the returned string to you.
+`to_string` must take no arguments, return `string`, and be `overt`. Calling `print` or `println` on a skeleton frees the temporary string returned by `to_string`; calling `to_string(d)` directly transfers ownership of the returned string to you.
 
 `free(x)` on a skeleton recursively frees its `string`, array, `map`, and nested skeleton fields.
 
@@ -342,7 +342,7 @@ Warnings run on every build without blocking compilation (`-W` / `--no-warn` sil
 `horseback` dispatches a user-defined procedure call to a worker thread pool (default size: CPU core count, configurable via `FZ_THREADS` or `--threads N`):
 
 ```java
-whory square(int n) : int { return n * n; }
+overt square(int n) : int { return n * n; }
 
 horseback square(5);                      // fire-and-forget; result freed automatically
 exists task t = horseback square(7);      // capture handle
@@ -357,7 +357,7 @@ Owned arguments (`string`, arrays, maps, copyable skeletons) are deep-copied int
 * **`require` & `ensure`:** Runtime preconditions and postconditions. Inside `ensure`, `result` refers to the return value and `old(param)` captures a parameter's entry value. Passing `--release` strips all contracts at compile time.
 
 ```java
-whory deposit(int balance, int amount) : int {
+overt deposit(int balance, int amount) : int {
     require amount >= 0;
     ensure result == old(balance) + amount;
     return balance + amount;

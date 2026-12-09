@@ -1,4 +1,4 @@
-whory count_words(string text, string word) : int {
+overt count_words(string text, string word) : int {
         exists string[] parts = split(text, " ");
         exists int n = 0;
         forall p in parts {
@@ -8,7 +8,7 @@ whory count_words(string text, string word) : int {
         return n;
 }
 
-whory report(string name, int score) : void {
+overt report(string name, int score) : void {
         println(pad_right(name, 8, ".") + " " + score);
 }
 

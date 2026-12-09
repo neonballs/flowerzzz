@@ -1,5 +1,5 @@
 // to_int accepts a float (truncating) or a string (parsing)
-whory main() : void {
+overt main() : void {
 	println(to_int(3.9));
 	println(to_int(-3.9));
 	exists string n = "42";

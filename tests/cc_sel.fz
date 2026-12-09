@@ -1,5 +1,5 @@
 // deterministic output, used to prove every compiler path agrees
-whory main() : void {
+overt main() : void {
     exists int total = 0;
     forall i in range (1, 101) {
         total = total + i * i;

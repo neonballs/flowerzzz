@@ -5,7 +5,7 @@
 // String surgery on paths, not filesystem access. Nothing here touches disk.
 
 // "/a/b" + "c.txt" -> "/a/b/c.txt"
-whory join(string dir, string name) : string {
+overt join(string dir, string name) : string {
         if (dir.len == 0) { return name.copy(); }
         if (name.len == 0) { return dir.copy(); }
         if (dir.ends_with("/")) { return dir + name; }
@@ -13,7 +13,7 @@ whory join(string dir, string name) : string {
 }
 
 // everything before the last slash
-whory dirname(string p) : string {
+overt dirname(string p) : string {
         exists int at = p.last_index_of("/");
         if (at < 0) { return "."; }
         if (at == 0) { return "/"; }
@@ -21,14 +21,14 @@ whory dirname(string p) : string {
 }
 
 // everything after the last slash
-whory basename(string p) : string {
+overt basename(string p) : string {
         exists int at = p.last_index_of("/");
         if (at < 0) { return p.copy(); }
         return p.substr(at + 1, p.len);
 }
 
 // extension including the dot, or ""
-whory ext(string p) : string {
+overt ext(string p) : string {
         exists string b = basename(p);
         exists int at = b.last_index_of(".");
         exists string r = "";
@@ -38,7 +38,7 @@ whory ext(string p) : string {
 }
 
 // name without its extension
-whory stem(string p) : string {
+overt stem(string p) : string {
         exists string b = basename(p);
         exists int at = b.last_index_of(".");
         exists string r = b.copy();
@@ -47,7 +47,7 @@ whory stem(string p) : string {
         return r;
 }
 
-whory is_absolute(string p) : bool {
+overt is_absolute(string p) : bool {
         if (p.len == 0) { return false; }
         // starts_with rather than p[0]: an indexed character is a view into the
         // subject and must not be freed
@@ -55,7 +55,7 @@ whory is_absolute(string p) : bool {
 }
 
 // collapse //, resolve . and .., keep a leading slash
-whory normalize(string p) : string {
+overt normalize(string p) : string {
         exists bool abs = is_absolute(p);
         exists string[] raw = p.split("/");
         exists string[] stack = [""];
@@ -94,7 +94,7 @@ whory normalize(string p) : string {
 }
 
 // number of path components, ignoring the leading slash
-whory depth(string p) : int {
+overt depth(string p) : int {
         exists string[] parts = p.split("/");
         exists int n = 0;
         exists int i = 0;
@@ -107,7 +107,7 @@ whory depth(string p) : int {
 }
 
 // "a/b/c.txt" -> "a/b/c_1.txt"
-whory with_suffix(string p, string suffix) : string {
+overt with_suffix(string p, string suffix) : string {
         exists string e = ext(p);
         exists string base = p;
         if (e.len > 0) { base = p.substr(0, p.len - e.len); }

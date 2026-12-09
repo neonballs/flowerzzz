@@ -216,7 +216,7 @@ skeleton's body am I currently emitting? That is `env.clsname()`, which walks th
 - Inside `Dog.describe()`, `env.clsname()` is `'Dog'`, so `my.age` is legal.
 - Inside a file-scope statement, it is `None`, so `d.age` is a compile error.
 
-The error message names the escape hatch (`say whory if you want it open`)
+The error message names the escape hatch (`say overt if you want it open`)
 because a private-access error is the one error where the user genuinely needs
 to know the fix is a keyword, not a rewrite.
 

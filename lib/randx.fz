@@ -9,47 +9,47 @@
 // exists Rand r = new Rand(12345);
 // int x = r.next();
 
-whory skeleton Rand {
-        whory int state;
+overt skeleton Rand {
+        overt int state;
 
         // flowerzzz ints are 32-bit, so the constants are the 32-bit
         // Numerical-Recipes LCG rather than a 64-bit one
-        whory Rand(int seed) {
+        overt Rand(int seed) {
                 my.state = seed * 1664525 + 1013904223;
                 if (my.state == 0) { my.state = 1; }
         }
 
         // one step of the LCG, returns the new state
-        whory step() : int {
+        overt step() : int {
                 my.state = my.state * 1664525 + 1013904223;
                 return my.state;
         }
 
         // non-negative 31-bit value
-        whory next() : int {
+        overt next() : int {
                 exists int s = my.step();
                 if (s < 0) { s = - s; }
                 return s % 2147483647;
         }
 
         // uniform in [lo, hi]
-        whory between(int lo, int hi) : int {
+        overt between(int lo, int hi) : int {
                 if (hi <= lo) { return lo; }
                 exists int span = hi - lo + 1;
                 return lo + (my.next() % span);
         }
 
         // 0.0 .. 1.0
-        whory unit() : float {
+        overt unit() : float {
                 return to_float(my.next()) / 2147483647.0;
         }
 
-        whory chance(float p) : bool {
+        overt chance(float p) : bool {
                 return my.unit() < p;
         }
 
         // Fisher-Yates, in place
-        whory shuffle(int[] a) {
+        overt shuffle(int[] a) {
                 exists int i = a.len - 1;
                 while (i > 0) {
                         exists int j = my.between(0, i);
@@ -61,7 +61,7 @@ whory skeleton Rand {
         }
 
         // n distinct elements, or the whole array shuffled if n is too large
-        whory sample(int[] a, int n) : int[] {
+        overt sample(int[] a, int n) : int[] {
                 exists int[] c = a.copy();
                 my.shuffle(c);
                 exists int[] out = [0];
@@ -73,7 +73,7 @@ whory skeleton Rand {
         }
 
         // a UUID-shaped string, from this generator, not from entropy
-        whory uuid() : string {
+        overt uuid() : string {
                 exists string hex = "0123456789abcdef";
                 exists string out = "";
                 exists int i = 0;

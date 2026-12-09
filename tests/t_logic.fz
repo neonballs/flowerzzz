@@ -3,7 +3,7 @@
 use "../lib/logic.fz";
 use "../lib/zfc.fz";
 
-whory main() {
+overt main() {
         exists Form fm = new Form();
 
         // ---- capture-avoiding substitution --------------------------------

@@ -5,7 +5,7 @@
 // There is no printf here, so this is the printf people actually reach for:
 // thousands separators, money, byte sizes, ordinals, fixed decimals.
 
-whory pow10(int p) : int {
+overt pow10(int p) : int {
         exists int r = 1;
         exists int i = 0;
         while (i < p) { r = r * 10; i = i + 1; }
@@ -13,7 +13,7 @@ whory pow10(int p) : int {
 }
 
 // 1234567 -> "1,234,567"
-whory thousands(int n) : string {
+overt thousands(int n) : string {
         exists bool neg = false;
         exists int x = n;
         if (x < 0) { neg = true; x = - x; }
@@ -35,7 +35,7 @@ whory thousands(int n) : string {
 }
 
 // fixed decimal places, rounded half away from zero
-whory fixed(float x, int places) : string {
+overt fixed(float x, int places) : string {
         if (places < 0) { places = 0; }
         if (places > 9) { places = 9; }
         exists bool neg = x < 0.0;
@@ -57,7 +57,7 @@ whory fixed(float x, int places) : string {
 }
 
 // cents -> "$1,234.56"
-whory money(int cents) : string {
+overt money(int cents) : string {
         exists bool neg = cents < 0;
         exists int x = cents;
         if (neg) { x = - x; }
@@ -71,7 +71,7 @@ whory money(int cents) : string {
 }
 
 // 1536 -> "1.5 KB"
-whory bytes(int n) : string {
+overt bytes(int n) : string {
         exists bool neg = n < 0;
         exists int x = n;
         if (neg) { x = - x; }
@@ -94,7 +94,7 @@ whory bytes(int n) : string {
 }
 
 // 1 -> "1st", 22 -> "22nd", 111 -> "111th"
-whory ordinal(int n) : string {
+overt ordinal(int n) : string {
         exists int x = n;
         if (x < 0) { x = - x; }
         exists int mod100 = x % 100;
@@ -109,18 +109,18 @@ whory ordinal(int n) : string {
 }
 
 // 0.1234 -> "12.34%"
-whory percent(float x) : string {
+overt percent(float x) : string {
         return fixed(x * 100.0, 2) + "%";
 }
 
 // always show the sign: +5, -3, +0
-whory signed(int n) : string {
+overt signed(int n) : string {
         if (n >= 0) { return "+" + to_string(n); }
         return to_string(n);
 }
 
 // 3725 -> "1h 2m 5s"
-whory duration(int secs) : string {
+overt duration(int secs) : string {
         exists int s = secs;
         if (s < 0) { s = - s; }
         exists int h = s / 3600;
@@ -132,7 +132,7 @@ whory duration(int secs) : string {
 }
 
 // pad to width; left-align or right-align
-whory align(string s, int width, bool left) : string {
+overt align(string s, int width, bool left) : string {
         if (s.len >= width) { return s.copy(); }
         exists int pad = width - s.len;
         exists string spaces = "";
@@ -143,7 +143,7 @@ whory align(string s, int width, bool left) : string {
 }
 
 // table cell: truncate then align, so columns never break
-whory cell(string s, int width, bool left) : string {
+overt cell(string s, int width, bool left) : string {
         exists string t = s;
         if (t.len > width) { t = t.substr(0, width); }
         return align(t, width, left);

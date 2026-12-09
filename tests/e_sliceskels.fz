@@ -1,6 +1,6 @@
-whory skeleton Dog {
-        whory int age;
-        whory Dog(int a) {
+overt skeleton Dog {
+        overt int age;
+        overt Dog(int a) {
                 my.age = a;
         }
 }

@@ -1,17 +1,17 @@
-whory skeleton Item {
-        whory string name;
-        whory int qty;
+overt skeleton Item {
+        overt string name;
+        overt int qty;
 
-        whory Item(string n, int q) {
+        overt Item(string n, int q) {
                 my.name = n;
                 my.qty = q;
         }
 
-        whory line() : string {
+        overt line() : string {
                 return my.name + " x" + my.qty;
         }
 
-        whory total(int each) : int {
+        overt total(int each) : int {
                 return my.qty * each;
         }
 }

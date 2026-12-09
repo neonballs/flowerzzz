@@ -1,5 +1,5 @@
 use "vis_lib.fz";
-whory main() {
+overt main() {
         exists Secret s = new Secret(1);
         free(s);
 }

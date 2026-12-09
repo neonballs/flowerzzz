@@ -1,5 +1,5 @@
 // exit(n) ends the program immediately with status n, skipping the rest.
-whory main() {
+overt main() {
         println("before");
         exit(3);
         println("never");

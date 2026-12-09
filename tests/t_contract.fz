@@ -1,11 +1,11 @@
 // require guards entry, ensure guards every exit
-whory safe_div(int a, int b) : int {
+overt safe_div(int a, int b) : int {
         require b != 0;
         ensure result >= 0;
         return a / b;
 }
 
-whory score(int x) : int {
+overt score(int x) : int {
         require x >= 0;
         require x <= 100;
         ensure result <= 100;

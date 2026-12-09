@@ -6,7 +6,7 @@
 // exists string t = render(rows, true); // true = first row is a header
 
 // width of a column: the longest cell in it
-whory column_width(string[][] rows, int col) : int {
+overt column_width(string[][] rows, int col) : int {
         exists int w = 0;
         exists int i = 0;
         while (i < rows.len) {
@@ -19,7 +19,7 @@ whory column_width(string[][] rows, int col) : int {
         return w;
 }
 
-whory columns(string[][] rows) : int {
+overt columns(string[][] rows) : int {
         exists int n = 0;
         exists int i = 0;
         while (i < rows.len) {
@@ -29,14 +29,14 @@ whory columns(string[][] rows) : int {
         return n;
 }
 
-whory pad_to(string s, int w) : string {
+overt pad_to(string s, int w) : string {
         if (s.len >= w) { return s.copy(); }
         exists string out = s.copy();
         while (out.len < w) { out = out + " "; }
         return out;
 }
 
-whory hline(int[] widths, string left, string mid, string right) : string {
+overt hline(int[] widths, string left, string mid, string right) : string {
         exists string out = left.copy();
         exists int i = 0;
         while (i < widths.len) {
@@ -53,7 +53,7 @@ whory hline(int[] widths, string left, string mid, string right) : string {
         return r;
 }
 
-whory render(string[][] rows, bool header) : string {
+overt render(string[][] rows, bool header) : string {
         exists int nc = columns(rows);
         if (nc == 0) { return ""; }
         exists int[] widths = [0];

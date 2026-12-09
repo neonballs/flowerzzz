@@ -1,11 +1,11 @@
-whory count() : int {
+overt count() : int {
         println("tick");
         return 1;
 }
 
-whory skeleton Box {
-        whory int n;
-        whory Box(int v) { my.n = v; }
+overt skeleton Box {
+        overt int n;
+        overt Box(int v) { my.n = v; }
 }
 
 exists int[] xs = [10, 20];

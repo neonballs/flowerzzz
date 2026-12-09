@@ -3,21 +3,21 @@ trait Speaker {
         volume() : int;
 }
 
-whory skeleton Dog {
-        whory string name;
-        whory Dog(string n) { my.name = n; }
-        whory speak() : string { return my.name + " says woof"; }
-        whory volume() : int { return 7; }
+overt skeleton Dog {
+        overt string name;
+        overt Dog(string n) { my.name = n; }
+        overt speak() : string { return my.name + " says woof"; }
+        overt volume() : int { return 7; }
 }
 
-whory skeleton Cat {
-        whory string name;
-        whory Cat(string n) { my.name = n; }
-        whory speak() : string { return my.name + " says meow"; }
-        whory volume() : int { return 3; }
+overt skeleton Cat {
+        overt string name;
+        overt Cat(string n) { my.name = n; }
+        overt speak() : string { return my.name + " says meow"; }
+        overt volume() : int { return 3; }
 }
 
-whory announce(Speaker s) : string {
+overt announce(Speaker s) : string {
         return "[" + to_string(s.volume()) + "] " + s.speak();
 }
 

@@ -1,16 +1,16 @@
-whory skeleton Counter {
+overt skeleton Counter {
 	hermetic int n;
-	whory Counter() { my.n = 0; }
+	overt Counter() { my.n = 0; }
 	hermetic bump() : int { my.n = my.n + 1; return my.n; }
-	whory twice() : int {
+	overt twice() : int {
 		my.bump();
 		return my.bump();
 	}
-	whory to_string() : string { return "count=" + to_string(my.n); }
+	overt to_string() : string { return "count=" + to_string(my.n); }
 }
-whory add(int a, int b) : int { return a + b; }
+overt add(int a, int b) : int { return a + b; }
 hermetic double_it(int n) : int { return n * 2; }
-whory main() {
+overt main() {
 	exists Counter c = new Counter();
 	println(c.twice());
 	println(add(2, 3));

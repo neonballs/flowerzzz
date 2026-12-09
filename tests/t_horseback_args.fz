@@ -1,14 +1,14 @@
 // a horseback argument is copied in, so the caller keeps its own value
-whory skeleton Pet {
-        whory string name;
-        whory Pet(string n) { my.name = n; }
+overt skeleton Pet {
+        overt string name;
+        overt Pet(string n) { my.name = n; }
 }
 
-whory show(string s) : void {
+overt show(string s) : void {
         println("copy: " + s);
 }
 
-whory meet(Pet p) : void {
+overt meet(Pet p) : void {
         println("skel: " + p.name);
 }
 

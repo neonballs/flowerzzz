@@ -3,10 +3,10 @@ use "mod/util.fz";
 
 trait Measured { size() : int; }
 
-whory skeleton Box {
-        whory int w;
-        whory Box(int n) { my.w = n; }
-        whory size() : int { return my.w; }
+overt skeleton Box {
+        overt int w;
+        overt Box(int n) { my.w = n; }
+        overt size() : int { return my.w; }
 }
 
 choice Step {
@@ -14,7 +14,7 @@ choice Step {
         Done;
 }
 
-whory apply(int start, Step s) : int {
+overt apply(int start, Step s) : int {
         match (s) {
                 Add(n) => { return start + n; }
                 Done => { return start; }
@@ -22,7 +22,7 @@ whory apply(int start, Step s) : int {
         return start;
 }
 
-whory total(Measured m, int extra) : int {
+overt total(Measured m, int extra) : int {
         require extra >= 0;
         ensure result >= 0;
         defer { println("ok"); }

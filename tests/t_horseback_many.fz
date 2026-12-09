@@ -1,5 +1,5 @@
 // eight jobs, one line each; the pool runs them all before main returns
-whory tick(int n) : void {
+overt tick(int n) : void {
         println(to_string(n));
 }
 

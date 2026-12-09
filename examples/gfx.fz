@@ -11,7 +11,7 @@
 
 use "../lib/gfx.fz";
 
-whory run() : void {
+overt run() : void {
         exists Canvas c = new Canvas(800, 600, "flowerzzz gfx");
         if (!c.ok()) { println("no window"); free(c); return; }
 

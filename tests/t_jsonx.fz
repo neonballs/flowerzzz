@@ -1,6 +1,6 @@
 use "../lib/jsonx.fz";
 
-whory main() {
+overt main() {
 	exists Json j = new Json();
 	exists int root = j.parse("{\"a\":1.5,\"b\":[-2,3],\"c\":\"hi\",\"d\":true,\"e\":null}");
 	if (!j.ok) { println("parse failed: " + j.err); free(j); return; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """flowerzzz - a small static language that compiles to plain readable C.
 
-skeleton = class      hermetic = private (default)   whory = public
+skeleton = class      hermetic = private (default)   overt = public
 my = this             exists   = declare            forall i in range(a,b) = loop
 """
 import sys, os, re, argparse, subprocess, difflib
@@ -183,7 +183,7 @@ EXPLAIN = {
         'conformance',
         'A value cannot be used as the type it is declared as. The usual cause '
         'is a trait: a skeleton becomes usable as a trait only when it has '
-        'every procedure the trait lists, `whory`, with the same parameters '
+        'every procedure the trait lists, `overt`, with the same parameters '
         'and the same return type.',
         ['the trait declares the shape; the skeleton has to match it exactly',
          'parameter names do not matter, types and order do']),
@@ -335,7 +335,7 @@ def format_warning(msg, line=0, col=0, fname=None, fallback_file=None,
 
 # ---------------------------------------------------------------- lexer
 KEYWORDS = {
-    'skeleton', 'exists', 'forall', 'in', 'my', 'whory', 'hermetic',
+    'skeleton', 'exists', 'forall', 'in', 'my', 'overt', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
@@ -461,9 +461,9 @@ class Parser:
                 e.advise('a block opens with `{` and closes with `}`')
             elif v == ':':
                 e.advise('a procedure puts its return type after `:`, as in '
-                         '`whory add(int a): int {`')
-            elif v in ('whory', 'hermetic'):
-                e.advise('members are `whory` (public) or `hermetic` (private), '
+                         '`overt add(int a): int {`')
+            elif v in ('overt', 'hermetic'):
+                e.advise('members are `overt` (public) or `hermetic` (private), '
                          'and there is no default')
             elif v == ']':
                 e.advise('this `[` is never closed')
@@ -511,9 +511,9 @@ class Parser:
 
     def parse_item(self):
         t = self.tok()
-        # a leading whory/hermetic is the declaration's own visibility: it goes
+        # a leading overt/hermetic is the declaration's own visibility: it goes
         # before a skeleton or a top-level procedure, and nowhere else.
-        if t[0] == 'KW' and t[1] in ('whory', 'hermetic'):
+        if t[0] == 'KW' and t[1] in ('overt', 'hermetic'):
             vis, visline = t[1], t[2]
             nxt = self.t[self.i + 1] if self.i + 1 < len(self.t) else ('EOF', '', 0)
             if nxt[0] == 'KW' and nxt[1] == 'skeleton':
@@ -526,7 +526,7 @@ class Parser:
                      % (vis, nxt[1]),
                      help='visibility comes first: `%s skeleton Dog { ... }` or '
                           '`%s add(int a): int { ... }`' % (vis, vis),
-                     notes=['`whory` means any file may use it, `hermetic` means '
+                     notes=['`overt` means any file may use it, `hermetic` means '
                             'only its own file may'])
         if t[0] == 'KW' and t[1] == 'use':
             line = t[2]; self.adv()
@@ -600,10 +600,10 @@ class Parser:
         line = self.line()
         name = self.adv()[1]
         if vis is None:
-            raise FzError("procedure '%s' needs whory or hermetic before it - "
-                          "whory is callable from any file that uses this one, "
+            raise FzError("procedure '%s' needs overt or hermetic before it - "
+                          "overt is callable from any file that uses this one, "
                           "hermetic only from this file" % name, line,
-                          help='write `whory %s(...): ... {` or `hermetic %s(...): ... {`'
+                          help='write `overt %s(...): ... {` or `hermetic %s(...): ... {`'
                                % (name, name),
                           notes=['there is no default visibility - every member '
                                  'says which it is'])
@@ -663,17 +663,17 @@ class Parser:
         if self.tok()[0] != 'ID': self.err('expected a skeleton name')
         name = self.adv()[1]
         if vis is None:
-            raise FzError("skeleton '%s' needs whory or hermetic before it - "
-                          "whory is visible to any file that uses this one, "
+            raise FzError("skeleton '%s' needs overt or hermetic before it - "
+                          "overt is visible to any file that uses this one, "
                           "hermetic only inside this file" % name, line,
-                          help='write `whory skeleton %s {` or `hermetic skeleton %s {`'
+                          help='write `overt skeleton %s {` or `hermetic skeleton %s {`'
                                % (name, name))
         self.expect('{')
         fields, methods, ctor = [], [], None
         while not self.at('}'):
             if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
             mvis = None
-            if self.val() in ('whory', 'hermetic'):
+            if self.val() in ('overt', 'hermetic'):
                 mvis = self.adv()[1]
             # 'to_string' is a keyword, but it is also the one legal method
             # name we must accept here: a skeleton's printable face.
@@ -689,27 +689,27 @@ class Parser:
                 body = self.parse_block()
                 if mname == name and ret is None:
                     if mvis is None:
-                        raise FzError("constructor of skeleton '%s' needs whory before "
-                                      "it - say 'whory %s(...)'" % (name, name), mline)
+                        raise FzError("constructor of skeleton '%s' needs overt before "
+                                      "it - say 'overt %s(...)'" % (name, name), mline)
                     if mvis == 'hermetic':
                         raise FzError("constructor of skeleton '%s' cannot be hermetic - "
-                                      "nothing outside %s could ever call it (say whory)"
+                                      "nothing outside %s could ever call it (say overt)"
                                       % (name, name), mline)
                     if ctor is not None: raise FzError("skeleton '%s' has two constructors" % name, mline)
                     ctor = {'params': params, 'body': body, 'line': mline}
                 else:
                     if mvis is None:
-                        raise FzError("procedure '%s' of skeleton '%s' needs whory or "
+                        raise FzError("procedure '%s' of skeleton '%s' needs overt or "
                                       "hermetic before it" % (mname, name), mline,
-                                      help='write `whory %s(...): ... {` inside the '
+                                      help='write `overt %s(...): ... {` inside the '
                                            'skeleton' % mname,
-                                      notes=['`whory` is callable through a value from '
+                                      notes=['`overt` is callable through a value from '
                                              'outside, `hermetic` only from the '
                                              "skeleton's own bodies"])
                     if mname == 'to_string' and mvis == 'hermetic':
                         raise FzError("'%s.to_string' cannot be hermetic - it is the "
                                       "skeleton's printable face, and print() calls it "
-                                      "from outside (say whory)" % name, mline)
+                                      "from outside (say overt)" % name, mline)
                     methods.append({'name': mname, 'params': params,
                                     'ret': ret or ('void',), 'body': body,
                                     'vis': mvis, 'line': mline})
@@ -723,12 +723,12 @@ class Parser:
                     self.adv(); init = self.parse_expr()
                 self.expect(';')
                 if mvis is None:
-                    raise FzError("field '%s' of skeleton '%s' needs whory or hermetic "
+                    raise FzError("field '%s' of skeleton '%s' needs overt or hermetic "
                                   "before its type" % (fname, name), fline,
-                                  help='write `whory %s %s;` - the visibility comes '
+                                  help='write `overt %s %s;` - the visibility comes '
                                        'before the type' % (tname(ftype), fname),
                                   notes=['fields are read as `d.%s` from outside only '
-                                         'when they are whory' % fname])
+                                         'when they are overt' % fname])
                 fields.append({'name': fname, 'type': ftype, 'vis': mvis,
                                'init': init, 'line': fline})
         self.expect('}')
@@ -2040,7 +2040,7 @@ class Compiler:
                 raise FzError("skeleton '%s' cannot be used as %s - it has no procedure '%s'"
                               % (skname, trname, want['name']), line, col,
                               label='missing `%s`' % want['name'],
-                              help='add it to the skeleton: `whory %s(%s): %s { ... }`'
+                              help='add it to the skeleton: `overt %s(%s): %s { ... }`'
                                    % (want['name'],
                                       ', '.join('%s %s' % (tname(x[0]), x[1])
                                                 for x in want['params']),
@@ -2072,7 +2072,7 @@ class Compiler:
                 raise FzError("skeleton '%s' cannot be used as %s - '%s' is hermetic"
                               % (skname, trname, want['name']), line,
                               label='hermetic',
-                              help='make `%s` whory: a trait is a promise made to '
+                              help='make `%s` overt: a trait is a promise made to '
                                    'the outside world' % want['name'])
 
     def assignable_ctx(self, dst, src, line, col=0):
@@ -2299,20 +2299,20 @@ class Compiler:
                         yield y
 
     def check_hermetic_leaks(self):
-        """a whory declaration must not expose a hermetic skeleton.
+        """a overt declaration must not expose a hermetic skeleton.
 
-        A whory procedure is callable from any file that uses this one. If it
+        A overt procedure is callable from any file that uses this one. If it
         hands out a hermetic type, the caller gets a value it is forbidden to
         name - the type is unspellable on the far side of the boundary. Refuse
         it where the signature is written, not where the stranger calls it.
         """
         def sweep(owner, owner_vis, t, line, home, what):
-            if owner_vis != 'whory':
+            if owner_vis != 'overt':
                 return
             for nm in self._names_in_type(t):
                 s = self.sk.get(nm)
                 if s is not None and s.get('vis') == 'hermetic':
-                    raise FzError("%s '%s' is whory but exposes hermetic skeleton "
+                    raise FzError("%s '%s' is overt but exposes hermetic skeleton "
                                   "'%s' - another file could call it and still not be "
                                   "allowed to name the type" % (what, owner, nm),
                                   line, 0, home)
@@ -2321,7 +2321,7 @@ class Compiler:
             outer = s['vis']          # a member is only reachable if its skeleton is
             for f in s['fields']:
                 sweep('%s.%s' % (s['name'], f['name']),
-                      outer if f['vis'] == 'whory' else 'hermetic',
+                      outer if f['vis'] == 'overt' else 'hermetic',
                       f['type'], f['line'], s['file'], 'field')
             ctor = s.get('ctor')
             if ctor:
@@ -2329,7 +2329,7 @@ class Compiler:
                     sweep(s['name'], outer, pt, ln, s['file'],
                           "constructor parameter '%s' of" % pn)
             for m in s['methods']:
-                eff = outer if m['vis'] == 'whory' else 'hermetic'
+                eff = outer if m['vis'] == 'overt' else 'hermetic'
                 for pt, pn, ln in m['params']:
                     sweep('%s.%s' % (s['name'], m['name']), eff, pt, ln, s['file'],
                           "parameter '%s' of" % pn)
@@ -2695,7 +2695,7 @@ class Compiler:
                         e.help = (['`%s` cannot be used as `%s` yet:' % (ct[1], t[1])]
                                   + ['  - ' + g for g in gap])
                         e.notes.append('a skeleton becomes usable as a trait once it '
-                                       'has every procedure the trait lists, whory, '
+                                       'has every procedure the trait lists, overt, '
                                        'with the same parameters and return type')
                     elif t[0] in ('int', 'float', 'string', 'bool'):
                         e.notes.append('convert it first: `to_string(n)` turns a '
@@ -3160,7 +3160,7 @@ class Compiler:
         if member.get('vis', 'hermetic') == 'hermetic' and env.clsname() != skname:
             what = 'field' if 'type' in member else 'procedure'
             raise FzError("%s '%s' of skeleton '%s' is hermetic - only %s's own procedures "
-                          "may touch it (say whory if you want it open)"
+                          "may touch it (say overt if you want it open)"
                           % (what, member['name'], skname, skname), line)
 
     # ---- expressions -> (code, type, owned_temp)
@@ -3407,7 +3407,7 @@ class Compiler:
                 raise FzError("there is no skeleton called '%s'" % node['name'],
                               node['line'],
                               help=did_you_mean(node['name'], list(self.sk)),
-                              notes=['a skeleton is declared with `whory skeleton '
+                              notes=['a skeleton is declared with `overt skeleton '
                                      'Name { ... }` or `hermetic skeleton Name { ... }`'])
             self.vis_ok(s, 'skeleton', node['line'])
             params = self.ctor_params(s)
@@ -3798,7 +3798,7 @@ class Compiler:
                 raise FzError("there is no procedure called '%s'" % nm, node['line'],
                               help=did_you_mean(nm, list(self.fn) + list(STDLIB)
                                                 + list(FSTDLIB)),
-                              notes=['a procedure is declared with `whory name(int a): int { ... }`',
+                              notes=['a procedure is declared with `overt name(int a): int { ... }`',
                                      'the builtins are always in scope: abs, min, max, '
                                      'clamp, sqrt, pow, random, seed, print, println, '
                                      'to_string, free, range, args'])
@@ -3984,7 +3984,7 @@ class Auditor:
                           "'%s.%s' is hermetic and nothing else in '%s' calls it - "
                           "only its own body could, so it can never run"
                           % (sk['name'], m['name'], sk['name']),
-                          help="make it `whory` if outside code should call it, or "
+                          help="make it `overt` if outside code should call it, or "
                                "call it from another procedure of '%s'" % sk['name'],
                           notes=['`hermetic` is private to the skeleton: no other '
                                  'skeleton and no free procedure may call it'],
@@ -4217,7 +4217,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.7.0'
+VERSION = '3.8.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

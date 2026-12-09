@@ -1,5 +1,5 @@
-whory skeleton Item { whory int q; whory Item(int k) { my.q = k; } }
-whory main() : void {
+overt skeleton Item { overt int q; overt Item(int k) { my.q = k; } }
+overt main() : void {
         exists string a = "x" + "y";
         exists string b = a;
         println(a);

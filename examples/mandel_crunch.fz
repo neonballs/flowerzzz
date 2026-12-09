@@ -4,7 +4,7 @@
 // Each tile returns an int (points that stayed in the set), so the parallel
 // section allocates nothing at all. That is the shape threading likes.
 
-whory escapes(float cr, float ci, int c) : int {
+overt escapes(float cr, float ci, int c) : int {
         exists float zr = 0.0;
         exists float zi = 0.0;
         exists int n = 0;
@@ -19,7 +19,7 @@ whory escapes(float cr, float ci, int c) : int {
         return c;
 }
 
-whory tile(int y0, int y1, int W, int H, float x0, float dx, float yy0, float dy, int c) : int {
+overt tile(int y0, int y1, int W, int H, float x0, float dx, float yy0, float dy, int c) : int {
         exists int inside = 0;
         exists int y = y0;
         while (y < y1) {
@@ -34,7 +34,7 @@ whory tile(int y0, int y1, int W, int H, float x0, float dx, float yy0, float dy
         return inside;
 }
 
-whory group(int W, int H, int q, int g, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
+overt group(int W, int H, int q, int g, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
         exists int acc = 0;
         forall k in range (0, tiles) {
                 exists int band = (q * 5 + g) * tiles + k;
@@ -48,7 +48,7 @@ whory group(int W, int H, int q, int g, int tiles, float x0, float dx, float yy0
 // one quarter = 5 sub-jobs in flight at once, each doing 5 tiles serially.
 // All five are launched before any is waited on: that is what keeps 20 jobs
 // running instead of 4.
-whory quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
+overt quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, float dy, int c) : int {
         exists task s0 = horseback group(W, H, q, 0, tiles, x0, dx, yy0, dy, c);
         exists task s1 = horseback group(W, H, q, 1, tiles, x0, dx, yy0, dy, c);
         exists task s2 = horseback group(W, H, q, 2, tiles, x0, dx, yy0, dy, c);
@@ -57,7 +57,7 @@ whory quarter(int W, int H, int q, int tiles, float x0, float dx, float yy0, flo
         return wait (s0) + wait (s1) + wait (s2) + wait (s3) + wait (s4);
 }
 
-whory main() : void {
+overt main() : void {
         exists int W = 1600;
         exists int H = 1200;
         exists int tiles = 25;

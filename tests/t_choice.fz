@@ -4,7 +4,7 @@ choice Shape {
         Point;
 }
 
-whory area(Shape s) : float {
+overt area(Shape s) : float {
         match (s) {
                 Circle(r) => { return 3.14159 * r * r; }
                 Rect(w, h) => { return w * h; }
@@ -13,7 +13,7 @@ whory area(Shape s) : float {
         return 0.0;
 }
 
-whory label(Shape s) : string {
+overt label(Shape s) : string {
         match (s) {
                 Circle(r) => { return "circle " + to_string(r); }
                 Rect(w, h) => { return "rect " + to_string(w) + "x" + to_string(h); }

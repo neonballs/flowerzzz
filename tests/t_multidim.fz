@@ -1,7 +1,7 @@
 /* multidimensional arrays: int[][], string[][], Dog[][], int[][][] */
-whory skeleton P {
-        whory int x;
-        whory P(int v) { my.x = v; }
+overt skeleton P {
+        overt int x;
+        overt P(int v) { my.x = v; }
 }
 
 exists int[][] g = [[1, 2, 3], [4, 5, 6]];
