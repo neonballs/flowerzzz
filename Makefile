@@ -77,8 +77,9 @@ uninstall:
 
 dist: clean
 	@mkdir -p dist
-	tar --exclude='./dist' --exclude='./.git' --exclude-vcs \
-	    --transform 's,^\.,$(PKG),' -czf dist/$(PKG).tar.gz .
+	@# archive tracked files only: tar -czf . would ship gitignored dirs
+	@# (assignments/, editor/, playground/) that are local-only.
+	git archive --prefix=$(PKG)/ -o dist/$(PKG).tar.gz HEAD
 	@echo "dist/$(PKG).tar.gz"
 	@ls -lh dist/$(PKG).tar.gz
 
