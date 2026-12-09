@@ -10,6 +10,10 @@ up — which is why it still felt broken.
 - **`Ctrl-Space`** opens the menu on demand, in insert *or* normal mode.
 - Auto mode never rewrites the line until you accept, so it cannot mangle what
   you typed. `auto_complete = False` restores explicit-only behaviour.
+- **Menu navigation.** While the completion menu is open, arrow keys move the
+  selection (↑/↓) and the cursor never leaves its spot; ←/→ do nothing. `Esc`
+  closes the menu, `Tab` commits the highlighted word. No live preview — the
+  line stays as you typed it until you commit.
 - **Completion is Ctrl-Space only.** The menu no longer pops up as you type,
   so `(` `)` and spaces never trigger a rewrite. Press `Ctrl-Space` when you
   want it; `Tab`/`Enter` accept, `Esc` cancels.

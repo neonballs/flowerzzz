@@ -686,14 +686,9 @@ class App:
             return
         self.comp = {'prefix': prefix, 'start': start,
                      'items': items, 'idx': len(items) - 1 if back else 0,
-                     'auto': not preview}
-        if not preview:
-            # auto-popup: leave the typed text exactly as it is, just show the menu
-            return
-        if back:
-            self.complete_accept(close=False)
-            self.comp['idx'] = len(items) - 1
-            self.complete_preview()
+                     'auto': False}
+        # no live preview: the line and cursor stay exactly where they are,
+        # the menu only highlights. Tab commits the choice.
 
     def maybe_auto_complete(self):
         """pop the menu as you type, without rewriting the line"""
@@ -719,7 +714,8 @@ class App:
             self.comp['auto'] = False          # switching to preview mode
         n = len(self.comp['items'])
         self.comp['idx'] = (self.comp['idx'] + step) % n
-        self.complete_preview()
+        # deliberately no complete_preview(): moving the selection must not
+        # move the cursor or rewrite the line
 
     def complete_preview(self):
         """put the highlighted candidate in the line without closing the menu"""
@@ -777,19 +773,14 @@ class App:
             c['items'] = items
             c['idx'] = 0
             return
-        self.complete_restore()
+        self.insert_char(ch)
         c['prefix'] += ch
         items = self.candidates(c['prefix'])
         if not items:
-            buf = self.buf
-            line = buf.line()
-            buf.lines[buf.cy] = line[:buf.cx] + ch + line[buf.cx:]
-            buf.cx += 1
             self.comp = None
             return
         c['items'] = items
         c['idx'] = 0
-        self.complete_preview()
 
     def complete_backspace(self):
         c = self.comp
@@ -806,7 +797,7 @@ class App:
             c['items'] = items
             c['idx'] = min(c['idx'], len(items) - 1)
             return
-        self.complete_restore()
+        self.backspace()
         c['prefix'] = c['prefix'][:-1]
         if not c['prefix']:
             self.comp = None
@@ -817,7 +808,6 @@ class App:
             return
         c['items'] = items
         c['idx'] = min(c['idx'], len(items) - 1)
-        self.complete_preview()
 
     def draw_completion(self, ry, rx):
         c = self.comp
@@ -1334,12 +1324,14 @@ class App:
             if ch == '\x1b':
                 self.complete_close(restore=True)
                 return
-            if ch == '\x0e':                      # Ctrl-N
+            if ch == '\x0e' or ch == curses.KEY_DOWN:   # Ctrl-N / Down
                 self.complete_step(1)
                 return
-            if ch == '\x10':                      # Ctrl-P
+            if ch == '\x10' or ch == curses.KEY_UP:     # Ctrl-P / Up
                 self.complete_step(-1)
                 return
+            if ch in (curses.KEY_LEFT, curses.KEY_RIGHT):
+                return                                 # don't move the cursor
             if ch == '\t':
                 self.complete_accept()
                 return
