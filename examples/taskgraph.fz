@@ -1,0 +1,44 @@
+// taskgraph.fz - build every job first, decide when each one runs, collect
+// them in the order they finish. run: fz examples/taskgraph.fz --run
+//
+// `horseback f(x)` sends a job at once. `task f(x)` builds the same job and
+// starts nothing, so the fan-out can be planned before any core is spent.
+
+overt cost(int n) : int {
+	// a pretend workload: shrinks as n grows, so the last job sent is the
+	// first one home. the random() call stops gcc folding the loop away.
+	exists int k = 0;
+	exists int acc = 0;
+	while (k < 200000 * (6 - n)) { k = k + 1; acc = acc + (random(0, 2) % 2); }
+	return n * n;
+}
+
+overt main() {
+	exists task[] jobs = [];
+	forall i in range (1, 6) { jobs.push(task cost(i)); }
+
+	// nothing has run yet
+	exists int waiting = 0;
+	forall t in jobs { if (!t.is_done()) { waiting = waiting + 1; } }
+	println(to_string(waiting) + " jobs built, none started");
+
+	// start them all, in order
+	forall i in range (0, jobs.len) {
+		send_off(jobs[i]);
+	}
+
+	// collect whichever finished, not whichever was sent first: the results
+	// arrive roughly 4, 3, 2, 1, 0 although they were sent 0, 1, 2, 3, 4
+	exists int seen = 0;
+	exists int total = 0;
+	while (seen < jobs.len) {
+		exists int k = wait_any(jobs);
+		if (k < 0) { break; }
+		exists int r = wait (jobs[k]);
+		println("job " + to_string(k) + " -> " + to_string(r));
+		total = total + r;
+		seen = seen + 1;
+	}
+	println("total " + to_string(total));
+	free(jobs);
+}
