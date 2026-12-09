@@ -1,9 +1,9 @@
-# flowerzzz slim 3.8.9
+# flowerzzz slim 4.1.0
 
 One executable. Compiler, formatter and search in a single file, with no
 Python installation required on the target machine.
 
-This is the same code as the full flowerzzz 3.8.9 release — nothing was
+This is the same code as the full flowerzzz 4.1.0 release — nothing was
 rewritten. The compiler (`flowerzzz.py`), formatter (`fzfmt.py`) and search
 (`fzsearch.py`) are packaged into one ELF binary by PyInstaller, which embeds
 a CPython interpreter and the standard library it needs. You do not install
@@ -20,6 +20,36 @@ Python; you run `fz-slim`.
 Also bundled, and found automatically at runtime: the C runtime header
 (`fz_runtime.h`), all 18 standard libraries (`use "mathx.fz"` and friends work
 by bare name), the search index, and the two man pages.
+
+## Tasks you hold (4.1.0)
+
+`horseback` sends a job immediately. Dropping the keyword builds the job and
+starts nothing, so a fan-out can be planned before any core is spent:
+
+```bash
+cat > jobs.fz <<'EOF'
+overt square(int n) : int { return n * n; }
+
+overt main() {
+	exists task[] jobs = [];
+	forall i in range (0, 4) { jobs.push(task square(i)); }
+	forall t in jobs { send_off(t); }
+
+	exists int seen = 0;
+	while (seen < jobs.len) {
+		exists int k = wait_any(jobs);
+		println(to_string(wait(jobs[k])));
+		seen = seen + 1;
+	}
+	free(jobs);
+}
+EOF
+fz-slim jobs.fz --run
+```
+
+`wait_any` reports whichever job finished first, `-1` once the array is
+drained. `t.is_done()` peeks without blocking, and `wait(t)` starts an unsent
+task before blocking on it. Full details in `man fz` under HORSE.
 
 ## Install
 
@@ -55,7 +85,7 @@ full release, including `--gfx` (still needs SDL2 at link time), `--release`,
 * **Startup cost.** A PyInstaller onefile binary unpacks its embedded archive
   to a temporary directory on each run, so the first invocation is slower than
   the script version. Expect roughly a few hundred milliseconds.
-* **Size.** 9.6 MB, versus ~200 KB of Python source. That is the interpreter.
+* **Size.** ~10 MB, versus ~300 KB of Python source. That is the interpreter.
 * **`make install` is not used.** The binary is self-contained; copy it
   somewhere on PATH. The `man/` pages are separate files and must be copied
   if you want `man fz` to work.
@@ -76,10 +106,10 @@ the formatter or the search tool.
 
 Built and tested on Arch Linux, x86-64, Python 3.14:
 
-* `fz-slim -v` -> `flowerzzz 3.8.9`
+* `fz-slim -v` -> `flowerzzz 4.1.0`
 * compiles and runs `examples/dog.fz`
 * `fz-slim fmt` reformats a file identically to the script version
-* `fz-slim search --audit` -> `56 builtins, 296 library procedures, 229 names
+* `fz-slim search --audit` -> `69 builtins, 298 library procedures, 242 names
   in the man pages — clean`, with `HOME` empty and no source tree present
 * `use "mathx.fz"` resolves from the bundle, `gcd(84, 30)` -> `6`
 * `ldd` shows no `libpython`: only libc, libz, libdl, libpthread
