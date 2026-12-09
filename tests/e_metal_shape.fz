@@ -1,0 +1,5 @@
+exists string[] s = [];
+s.push("a");
+exists metal m = metal_of(s);
+free(m);
+free(s);

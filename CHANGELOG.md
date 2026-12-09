@@ -1,3 +1,48 @@
+## 4.0.0 — blacksmith: the GPU
+
+`horseback` puts a procedure on a thread pool. `blacksmith` puts the same
+procedure on the graphics card — same principle, same simplicity. You write the
+procedure once, and `forge` runs it once per element, all at once.
+
+- **`metal`** is a new type: a block of memory on the GPU. It is an owned value,
+  so `free` releases it, the leak report counts it, and `metal[]` behaves
+  exactly like `task[]` — `exists metal[] anvil = [];` and push whatever you
+  forge.
+- **`metal_of(arr)`** uploads an `int[]`, `int64[]` or `float[]`. The element
+  kind travels with the metal, so the download knows what to expect.
+- **`forge(proc, m, ...)`** runs your procedure elementwise and returns a new
+  metal. The element type comes from the procedure's own signature, so it never
+  has to be stated: `proc half(float x) -> float` is a float kernel. Two metals
+  in, one out, works the same way.
+- **`thaw(m)`** downloads as whatever array the destination declares;
+  `thaw_int`, `thaw_i64` and `thaw_float` name it outright.
+- **`metal_len(m)`**, **`metal_device()`** — element count, and the card's name
+  or the reason there isn't one.
+
+The procedure is compiled twice: once for the host, once as OpenCL C. That
+second copy is arithmetic only — `+ - * / %`, comparisons, `if`, `while`, calls
+to other procedures you wrote, and the float helpers. Reaching for a string, a
+map, a skeleton or `print` is a **compile error**, not a runtime surprise.
+
+Two deliberate limits, both from the driver rather than the language:
+
+- A float metal is **32-bit on the device**; consumer cards have no fp64. Values
+  widen back on the way out.
+- `int64` division and `%` inside a kernel are **refused at compile time**.
+  Intel's shader compiler miscompiles 64-bit divide — silently returning `0`, or
+  killing the driver with an internal error. Multiplication, addition and
+  comparison of `int64` are fine.
+
+`fz` does not link against libOpenCL. The ICD loader is `dlopen`ed the first
+time a program actually forges something, so a machine with no driver still
+builds and runs every program that never mentions the GPU.
+
+Measured on an Arc A750, 2,000,000 elements of a 2,000-iteration integer loop,
+all three producing the identical checksum: one core 11.3 s, `horseback` on 8
+threads 1.22 s, `forge` 0.043 s.
+
+165 tests pass, `fzide --selfcheck` ok (34 cases).
+
 ## 3.9.8 — `:search`, the language index without leaving the editor
 
 `fz search` was only reachable from a shell. Now the editor can call it.

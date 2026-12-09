@@ -1161,6 +1161,84 @@ consumed, so freeing the array afterwards frees only the wrappers. Freeing a
 .B task[]
 that still holds unwaited jobs blocks until they finish, then discards their
 results.
+.SH THE GPU: blacksmith
+.PP
+.B horseback
+puts a procedure on a thread pool;
+.B blacksmith
+puts the same procedure on the graphics card. You write it once, as an ordinary
+procedure, and
+.B forge
+runs it once per element, all at once.
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+metal_of	metal metal_of(arr)	int[], int64[] or float[] onto the card
+forge	metal forge(proc, metal, ...)	run proc once per element, return a new metal
+thaw	T[] thaw(metal)	download as whatever the destination declares
+thaw_int	int[] thaw_int(metal)	download as int[]
+thaw_i64	int64[] thaw_i64(metal)	download as int64[]
+thaw_float	float[] thaw_float(metal)	download as float[]
+metal_len	int metal_len(metal)	element count
+metal_device	string metal_device()	the card's name, or why there is not one
+.TE
+.PP
+A
+.B metal
+is a block of device memory and is an owned value: it is freed with
+.BR free ,
+counted by the leak report, and may be stored in a
+.B metal[]
+array exactly like a
+.BR task .
+The element kind travels with it, so the download knows what to expect.
+.PP
+.B forge
+takes the element type from the procedure, so it never has to be stated: a
+procedure taking
+.B float
+makes a float kernel. Every parameter of the procedure must be the same numeric
+type, and the return type must match it. All metals passed to one
+.B forge
+must have the same length and element kind, checked at launch.
+.PP
+The procedure is compiled twice: once for the host, and once as OpenCL C for
+the device. The device copy is arithmetic only:
+.BR + " \- * / %" ,
+comparisons,
+.BR if ,
+.BR while ,
+calls to other procedures you wrote, and the float helpers
+.BR sqrt ,
+.BR pow ,
+.BR abs ,
+.BR min ,
+.BR max
+and
+.BR clamp .
+Reaching for a string, a map, a skeleton or
+.B print
+is a compile error. Division and modulo by zero yield
+.B 0
+on the device, because a kernel cannot panic mid-flight.
+.PP
+Division and modulo of
+.B int64
+inside a kernel are refused at compile time, because Intel's driver miscompiles
+64-bit divide rather than rejecting it. Addition, multiplication and comparison
+of
+.B int64
+on the device are fine; use
+.B int
+if a kernel needs to divide.
+.PP
+fz does not link against libOpenCL: the ICD loader is opened the first time a
+program actually forges something, so a machine with no driver still builds and
+runs every program that never mentions the GPU. A float metal is 32-bit on the
+device, since consumer cards have no fp64; values are widened back on the way
+out.
 .SH MODULES
 .TP
 .BI "use "" file "";"

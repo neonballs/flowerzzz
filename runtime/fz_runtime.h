@@ -2301,4 +2301,360 @@ static int fz_i64arr_bsearch(FzI64Arr *a, long long v) {
 static void fz_i64arr_freeelem(void *p) { fz_i64arr_free((FzI64Arr *)p); }
 
 
+/* ---------------- blacksmith: the GPU ----------------
+
+   `forge` runs a procedure you wrote over a block of device memory. fz does
+   not link against libOpenCL: the ICD loader is dlopen()ed the first time a
+   program actually forges something, so a machine with no driver still builds
+   and runs every program that never mentions the GPU. The card is a resource,
+   not a build dependency. */
+
+#include <dlfcn.h>
+
+#define FZ_MT_INT   0
+#define FZ_MT_I64   1
+#define FZ_MT_FLOAT 2
+
+typedef int32_t  fz_cl_int;
+typedef uint32_t fz_cl_uint;
+typedef uint64_t fz_cl_ulong;
+typedef fz_cl_ulong fz_cl_bitfield;
+typedef void *fz_cl_handle;
+typedef fz_cl_handle fz_cl_platform_id, fz_cl_device_id, fz_cl_context,
+                     fz_cl_command_queue, fz_cl_program, fz_cl_kernel, fz_cl_mem;
+
+#define FZ_CL_SUCCESS             0
+#define FZ_CL_DEVICE_TYPE_ALL     0xFFFFFFFFu
+#define FZ_CL_MEM_READ_WRITE      1u
+#define FZ_CL_MEM_WRITE_ONLY      2u
+#define FZ_CL_MEM_READ_ONLY       4u
+#define FZ_CL_MEM_COPY_HOST_PTR   32u
+#define FZ_CL_TRUE                1u
+#define FZ_CL_PROGRAM_BUILD_LOG   0x1183u
+
+typedef fz_cl_int (*fz_pf_GetPlatformIDs)(fz_cl_uint, fz_cl_platform_id *, fz_cl_uint *);
+typedef fz_cl_int (*fz_pf_GetDeviceIDs)(fz_cl_platform_id, fz_cl_ulong, fz_cl_uint,
+                                        fz_cl_device_id *, fz_cl_uint *);
+typedef fz_cl_int (*fz_pf_GetDeviceInfo)(fz_cl_device_id, fz_cl_uint, size_t, void *, size_t *);
+typedef fz_cl_context (*fz_pf_CreateContext)(const void *, fz_cl_uint,
+                                             const fz_cl_device_id *,
+                                             void (*)(const char *, const void *, size_t, void *),
+                                             void *, fz_cl_int *);
+typedef fz_cl_command_queue (*fz_pf_CreateCommandQueue)(fz_cl_context, fz_cl_device_id,
+                                                        fz_cl_bitfield, fz_cl_int *);
+typedef fz_cl_command_queue (*fz_pf_CreateCommandQueueWP)(fz_cl_context, fz_cl_device_id,
+                                                          const fz_cl_bitfield *, fz_cl_int *);
+typedef fz_cl_program (*fz_pf_CreateProgramWithSource)(fz_cl_context, fz_cl_uint,
+                                                       const char **, const size_t *, fz_cl_int *);
+typedef fz_cl_int (*fz_pf_BuildProgram)(fz_cl_program, fz_cl_uint, const fz_cl_device_id *,
+                                        const char *,
+                                        void (*)(fz_cl_program, void *), void *);
+typedef fz_cl_int (*fz_pf_GetProgramBuildInfo)(fz_cl_program, fz_cl_device_id, fz_cl_uint,
+                                               size_t, void *, size_t *);
+typedef fz_cl_kernel (*fz_pf_CreateKernel)(fz_cl_program, const char *, fz_cl_int *);
+typedef fz_cl_mem (*fz_pf_CreateBuffer)(fz_cl_context, fz_cl_bitfield, size_t, void *, fz_cl_int *);
+typedef fz_cl_int (*fz_pf_SetKernelArg)(fz_cl_kernel, fz_cl_uint, size_t, const void *);
+typedef fz_cl_int (*fz_pf_EnqueueNDRange)(fz_cl_command_queue, fz_cl_kernel, fz_cl_uint,
+                                          const size_t *, const size_t *, const size_t *,
+                                          fz_cl_uint, const void *, void *);
+typedef fz_cl_int (*fz_pf_EnqueueRead)(fz_cl_command_queue, fz_cl_mem, fz_cl_uint,
+                                       size_t, size_t, void *, fz_cl_uint,
+                                       const void *, void *);
+typedef fz_cl_int (*fz_pf_EnqueueWrite)(fz_cl_command_queue, fz_cl_mem, fz_cl_uint,
+                                        size_t, size_t, const void *, fz_cl_uint,
+                                        const void *, void *);
+typedef fz_cl_int (*fz_pf_Finish)(fz_cl_command_queue);
+typedef fz_cl_int (*fz_pf_ReleaseMem)(fz_cl_mem);
+typedef fz_cl_int (*fz_pf_ReleaseKernel)(fz_cl_kernel);
+
+static void *fz_cl_lib = NULL;
+static fz_cl_platform_id fz_cl_plat;
+static fz_cl_device_id   fz_cl_dev;
+static fz_cl_context     fz_cl_ctx;
+static fz_cl_command_queue fz_cl_q;
+static char fz_cl_name[256] = "no GPU";
+static int  fz_cl_ready = 0;      /* 0 = not tried, 1 = up, -1 = unavailable */
+static char fz_cl_why[512] = "";
+
+static fz_pf_GetPlatformIDs      fz_cl_GetPlatformIDs;
+static fz_pf_GetDeviceIDs        fz_cl_GetDeviceIDs;
+static fz_pf_GetDeviceInfo       fz_cl_GetDeviceInfo;
+static fz_pf_CreateContext       fz_cl_CreateContext;
+static fz_pf_CreateCommandQueue  fz_cl_CreateCommandQueue;
+static fz_pf_CreateCommandQueueWP fz_cl_CreateCommandQueueWP;
+static fz_pf_CreateProgramWithSource fz_cl_CreateProgramWithSource;
+static fz_pf_BuildProgram        fz_cl_BuildProgram;
+static fz_pf_GetProgramBuildInfo fz_cl_GetProgramBuildInfo;
+static fz_pf_CreateKernel        fz_cl_CreateKernel;
+static fz_pf_CreateBuffer        fz_cl_CreateBuffer;
+static fz_pf_SetKernelArg        fz_cl_SetKernelArg;
+static fz_pf_EnqueueNDRange      fz_cl_EnqueueNDRange;
+static fz_pf_EnqueueRead         fz_cl_EnqueueRead;
+static fz_pf_EnqueueWrite        fz_cl_EnqueueWrite;
+static fz_pf_Finish              fz_cl_Finish;
+static fz_pf_ReleaseMem          fz_cl_ReleaseMem;
+static fz_pf_ReleaseKernel       fz_cl_ReleaseKernel;
+
+/* one built program per kernel name; the source never changes for a name */
+typedef struct FzClProg { char name[96]; fz_cl_program prog; struct FzClProg *next; } FzClProg;
+static FzClProg *fz_cl_progs = NULL;
+
+static void fz_cl_fail(const char *why) {
+    snprintf(fz_cl_why, sizeof fz_cl_why, "%s", why);
+    fz_cl_ready = -1;
+}
+
+/* Bring the device up once. Every failure is remembered, never fatal: the
+   error is only raised if the program actually asks to forge. */
+static void fz_cl_boot(void) {
+    if (fz_cl_ready) return;
+    const char *names[] = { "libOpenCL.so.1", "libOpenCL.so", "libOpenCL.so.2" };
+    for (int i = 0; i < 3 && !fz_cl_lib; i++) fz_cl_lib = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
+    if (!fz_cl_lib) { fz_cl_fail("no OpenCL loader (install ocl-icd)"); return; }
+
+#define FZ_CL_SYM(var, ty, sym) \
+    var = (ty)dlsym(fz_cl_lib, sym); \
+    if (!var) { fz_cl_fail("the OpenCL loader is missing " sym); return; }
+    FZ_CL_SYM(fz_cl_GetPlatformIDs, fz_pf_GetPlatformIDs, "clGetPlatformIDs")
+    FZ_CL_SYM(fz_cl_GetDeviceIDs, fz_pf_GetDeviceIDs, "clGetDeviceIDs")
+    FZ_CL_SYM(fz_cl_GetDeviceInfo, fz_pf_GetDeviceInfo, "clGetDeviceInfo")
+    FZ_CL_SYM(fz_cl_CreateContext, fz_pf_CreateContext, "clCreateContext")
+    FZ_CL_SYM(fz_cl_CreateCommandQueue, fz_pf_CreateCommandQueue, "clCreateCommandQueue")
+    fz_cl_CreateCommandQueueWP =
+        (fz_pf_CreateCommandQueueWP)dlsym(fz_cl_lib, "clCreateCommandQueueWithProperties");
+    FZ_CL_SYM(fz_cl_CreateProgramWithSource, fz_pf_CreateProgramWithSource, "clCreateProgramWithSource")
+    FZ_CL_SYM(fz_cl_BuildProgram, fz_pf_BuildProgram, "clBuildProgram")
+    FZ_CL_SYM(fz_cl_GetProgramBuildInfo, fz_pf_GetProgramBuildInfo, "clGetProgramBuildInfo")
+    FZ_CL_SYM(fz_cl_CreateKernel, fz_pf_CreateKernel, "clCreateKernel")
+    FZ_CL_SYM(fz_cl_CreateBuffer, fz_pf_CreateBuffer, "clCreateBuffer")
+    FZ_CL_SYM(fz_cl_SetKernelArg, fz_pf_SetKernelArg, "clSetKernelArg")
+    FZ_CL_SYM(fz_cl_EnqueueNDRange, fz_pf_EnqueueNDRange, "clEnqueueNDRangeKernel")
+    FZ_CL_SYM(fz_cl_EnqueueRead, fz_pf_EnqueueRead, "clEnqueueReadBuffer")
+    FZ_CL_SYM(fz_cl_EnqueueWrite, fz_pf_EnqueueWrite, "clEnqueueWriteBuffer")
+    FZ_CL_SYM(fz_cl_Finish, fz_pf_Finish, "clFinish")
+    FZ_CL_SYM(fz_cl_ReleaseMem, fz_pf_ReleaseMem, "clReleaseMemObject")
+    FZ_CL_SYM(fz_cl_ReleaseKernel, fz_pf_ReleaseKernel, "clReleaseKernel")
+#undef FZ_CL_SYM
+
+    fz_cl_uint np = 0;
+    if (fz_cl_GetPlatformIDs(0, NULL, &np) != FZ_CL_SUCCESS || np == 0) {
+        fz_cl_fail("no OpenCL platform - is a driver installed?"); return;
+    }
+    fz_cl_platform_id plats[8];
+    if (np > 8) np = 8;
+    fz_cl_GetPlatformIDs(np, plats, NULL);
+    for (fz_cl_uint i = 0; i < np && !fz_cl_ctx; i++) {
+        fz_cl_uint nd = 0;
+        if (fz_cl_GetDeviceIDs(plats[i], FZ_CL_DEVICE_TYPE_ALL, 0, NULL, &nd) != FZ_CL_SUCCESS
+            || nd == 0) continue;
+        fz_cl_GetDeviceIDs(plats[i], FZ_CL_DEVICE_TYPE_ALL, 1, &fz_cl_dev, NULL);
+        fz_cl_int e = 0;
+        fz_cl_ctx = fz_cl_CreateContext(NULL, 1, &fz_cl_dev, NULL, NULL, &e);
+        if (!fz_cl_ctx || e != FZ_CL_SUCCESS) { fz_cl_ctx = NULL; continue; }
+        fz_cl_plat = plats[i];
+    }
+    if (!fz_cl_ctx) { fz_cl_fail("no usable OpenCL device"); return; }
+    fz_cl_int e = 0;
+    if (fz_cl_CreateCommandQueueWP)
+        fz_cl_q = fz_cl_CreateCommandQueueWP(fz_cl_ctx, fz_cl_dev, NULL, &e);
+    if (!fz_cl_q)
+        fz_cl_q = fz_cl_CreateCommandQueue(fz_cl_ctx, fz_cl_dev, 0, &e);
+    if (!fz_cl_q) { fz_cl_fail("could not make a command queue"); return; }
+    fz_cl_GetDeviceInfo(fz_cl_dev, 0x102B, sizeof fz_cl_name, fz_cl_name, NULL);
+    fz_cl_ready = 1;
+}
+
+/* ---------------- the metal itself ----------------
+   A `metal` is a block of device memory plus the element kind, so thaw()
+   knows what to read back without the caller repeating themselves. */
+typedef struct FzMetal { void *mem; size_t n; int elem; } FzMetal;
+
+static const char *fz_metal_ename(int e) {
+    return e == FZ_MT_FLOAT ? "float" : e == FZ_MT_I64 ? "int64" : "int";
+}
+/* a float crosses the bus as a 32-bit float: that is the width the GPU works
+   in, and the consumer Arc has no fp64 at all. fz's own float is a double on
+   the host, so the conversion happens here, once, at the edge. */
+static size_t fz_metal_esz(int e) {
+    return e == FZ_MT_FLOAT ? sizeof(float) : e == FZ_MT_I64 ? sizeof(long long) : sizeof(int);
+}
+
+static FzMetal *fz_metal_new(size_t n, int elem) {
+    fz_cl_boot();
+    if (fz_cl_ready != 1) fz_panic(fz_cl_why, "?", 0);
+    fz_cl_int e = 0;
+    fz_cl_mem m = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE,
+                                     fz_metal_esz(elem) * (n ? n : 1), NULL, &e);
+    if (!m || e != FZ_CL_SUCCESS) fz_panic("the GPU would not allocate that much metal", "?", 0);
+    FzMetal *r = (FzMetal *)fz_alloc(sizeof(FzMetal), "metal");
+    r->mem = (void *)m; r->n = n; r->elem = elem;
+    return r;
+}
+static void fz_metal_free(FzMetal *m) {
+    if (!m) return;
+    if (m->mem) fz_cl_ReleaseMem((fz_cl_mem)m->mem);
+    fz_untrack(m); free(m);
+}
+static void fz_freeelem_metal(void *p) { fz_metal_free((FzMetal *)p); }
+static int fz_metal_len(FzMetal *m) { return m ? (int)m->n : 0; }
+static const char *fz_metal_device(void) {
+    fz_cl_boot();
+    return fz_cl_ready == 1 ? fz_cl_name : fz_cl_why;
+}
+static FzString *fz_metal_device_str(void) {
+    const char *d = fz_metal_device();
+    return fz_str_new(d, (int)strlen(d));
+}
+
+/* upload: one per host element kind */
+static FzMetal *fz_metal_of_int(FzIntArr *a) {
+    FzMetal *m = fz_metal_new((size_t)(a ? a->len : 0), FZ_MT_INT);
+    if (a && a->len) {
+        fz_cl_int e = fz_cl_EnqueueWrite(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                         sizeof(int) * (size_t)a->len, a->d, 0, NULL, NULL);
+        if (e != FZ_CL_SUCCESS) fz_panic("upload to the GPU failed", "?", 0);
+    }
+    return m;
+}
+static FzMetal *fz_metal_of_i64(FzI64Arr *a) {
+    FzMetal *m = fz_metal_new((size_t)(a ? a->len : 0), FZ_MT_I64);
+    if (a && a->len) {
+        fz_cl_int e = fz_cl_EnqueueWrite(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                         sizeof(long long) * (size_t)a->len, a->d, 0, NULL, NULL);
+        if (e != FZ_CL_SUCCESS) fz_panic("upload to the GPU failed", "?", 0);
+    }
+    return m;
+}
+static FzMetal *fz_metal_of_float(FzFloatArr *a) {
+    FzMetal *m = fz_metal_new((size_t)(a ? a->len : 0), FZ_MT_FLOAT);
+    if (a && a->len) {
+        float *narrow = (float *)malloc(sizeof(float) * (size_t)a->len);
+        if (!narrow) fz_panic("out of memory", "?", 0);
+        for (int i = 0; i < a->len; i++) narrow[i] = (float)a->d[i];
+        fz_cl_int e = fz_cl_EnqueueWrite(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                         sizeof(float) * (size_t)a->len, narrow, 0, NULL, NULL);
+        free(narrow);
+        if (e != FZ_CL_SUCCESS) fz_panic("upload to the GPU failed", "?", 0);
+    }
+    return m;
+}
+
+/* read back */
+static FzIntArr *fz_metal_thaw_int(FzMetal *m) {
+    if (!m) fz_panic("thaw() was given no metal", "?", 0);
+    if (m->elem != FZ_MT_INT)
+        fz_panic("thaw() wants the int[] form of this metal - use the matching "
+                 "thaw_int / thaw_i64 / thaw_float", "?", 0);
+    FzIntArr *a = fz_intarr_new();
+    for (size_t i = 0; i < m->n; i++) fz_intarr_push(a, 0);
+    if (m->n) {
+        fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                        sizeof(int) * m->n, a->d, 0, NULL, NULL);
+        if (e != FZ_CL_SUCCESS) fz_panic("read back from the GPU failed", "?", 0);
+    }
+    return a;
+}
+static FzI64Arr *fz_metal_thaw_i64(FzMetal *m) {
+    if (!m) fz_panic("thaw() was given no metal", "?", 0);
+    if (m->elem != FZ_MT_I64)
+        fz_panic("thaw() wants the int64[] form of this metal", "?", 0);
+    FzI64Arr *a = fz_i64arr_new();
+    for (size_t i = 0; i < m->n; i++) fz_i64arr_push(a, 0);
+    if (m->n) {
+        fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                        sizeof(long long) * m->n, a->d, 0, NULL, NULL);
+        if (e != FZ_CL_SUCCESS) fz_panic("read back from the GPU failed", "?", 0);
+    }
+    return a;
+}
+static FzFloatArr *fz_metal_thaw_float(FzMetal *m) {
+    if (!m) fz_panic("thaw() was given no metal", "?", 0);
+    if (m->elem != FZ_MT_FLOAT)
+        fz_panic("thaw() wants the float[] form of this metal", "?", 0);
+    FzFloatArr *a = fz_floatarr_new();
+    for (size_t i = 0; i < m->n; i++) fz_floatarr_push(a, 0.0);
+    if (m->n) {
+        float *narrow = (float *)malloc(sizeof(float) * m->n);
+        if (!narrow) fz_panic("out of memory", "?", 0);
+        fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                        sizeof(float) * m->n, narrow, 0, NULL, NULL);
+        if (e != FZ_CL_SUCCESS) { free(narrow); fz_panic("read back from the GPU failed", "?", 0); }
+        for (size_t i = 0; i < m->n; i++) a->d[i] = (double)narrow[i];
+        free(narrow);
+    }
+    return a;
+}
+
+/* build (once per name) and cache the program */
+static fz_cl_program fz_cl_program_for(const char *name, const char *src,
+                                      const char *file, int line) {
+    for (FzClProg *p = fz_cl_progs; p; p = p->next)
+        if (strcmp(p->name, name) == 0) return p->prog;
+    fz_cl_int e = 0;
+    size_t len = strlen(src);
+    const char *one = src;
+    fz_cl_program prog = fz_cl_CreateProgramWithSource(fz_cl_ctx, 1, &one, &len, &e);
+    if (!prog || e != FZ_CL_SUCCESS)
+        fz_panic("the GPU refused the kernel source", file, line);
+    e = fz_cl_BuildProgram(prog, 1, &fz_cl_dev, "-cl-std=CL1.2", NULL, NULL);
+    if (e != FZ_CL_SUCCESS) {
+        char log[4096];
+        size_t got = 0;
+        fz_cl_GetProgramBuildInfo(prog, fz_cl_dev, FZ_CL_PROGRAM_BUILD_LOG,
+                                  sizeof log, log, &got);
+        if (got >= sizeof log) got = sizeof log - 1;
+        log[got] = 0;
+        fprintf(stderr, "\n--- kernel %s failed to build ---\n%s\n", name, log);
+        fz_panic("the GPU could not compile that kernel", file, line);
+    }
+    FzClProg *node = (FzClProg *)calloc(1, sizeof(FzClProg));
+    snprintf(node->name, sizeof node->name, "%s", name);
+    node->prog = prog;
+    node->next = fz_cl_progs;
+    fz_cl_progs = node;
+    return prog;
+}
+
+/* forge: launch kname over n elements with the given metal arguments */
+static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int nargs,
+                               FzMetal **args, const char *file, int line) {
+    fz_cl_boot();
+    if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
+    if (nargs < 1) fz_panic("forge() needs at least one metal to work on", file, line);
+    size_t n = args[0]->n;
+    for (int i = 0; i < nargs; i++) {
+        if (args[i]->elem != elem) {
+            char why[160];
+            snprintf(why, sizeof why,
+                     "forge() was handed %s metal, but this kernel works on %s",
+                     fz_metal_ename(args[i]->elem), fz_metal_ename(elem));
+            fz_panic(why, file, line);
+        }
+        if (args[i]->n != n)
+            fz_panic("forge() was given metals of different lengths", file, line);
+    }
+    fz_cl_program prog = fz_cl_program_for(kname, src, file, line);
+    fz_cl_int e = 0;
+    fz_cl_kernel k = fz_cl_CreateKernel(prog, kname, &e);
+    if (!k || e != FZ_CL_SUCCESS) fz_panic("could not create that kernel", file, line);
+    FzMetal *out = fz_metal_new(n, elem);
+    for (int i = 0; i < nargs; i++)
+        fz_cl_SetKernelArg(k, (fz_cl_uint)i, sizeof(fz_cl_mem), &args[i]->mem);
+    fz_cl_mem om = (fz_cl_mem)out->mem;
+    fz_cl_SetKernelArg(k, (fz_cl_uint)nargs, sizeof(fz_cl_mem), &om);
+    int ni = (int)n;
+    fz_cl_SetKernelArg(k, (fz_cl_uint)(nargs + 1), sizeof(int), &ni);
+    /* let the driver choose the work-group size: a fixed 64 makes a launch of
+       16 elements invalid, and the kernel guards the tail anyway */
+    size_t gsz = n ? n : 1;
+    e = fz_cl_EnqueueNDRange(fz_cl_q, k, 1, NULL, &gsz, NULL, 0, NULL, NULL);
+    if (e != FZ_CL_SUCCESS) fz_panic("the GPU rejected the launch", file, line);
+    fz_cl_Finish(fz_cl_q);
+    fz_cl_ReleaseKernel(k);
+    return out;
+}
+
+/* a metal[] array frees its elements with fz_freeelem_metal, which needs the
+   same shape as every other ptr array element */
+
 #endif /* FZ_RUNTIME_H */

@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.8**.
+Current version: **4.0.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -429,6 +429,121 @@ free(jobs);                                   // waits for and discards anything
 
 All tasks in one array must share a result type (`task[]` holding `int` jobs is a distinct type from one holding `string` jobs), so `wait` is fully typed. Waiting through the array marks that handle consumed; freeing the array afterwards only frees the wrappers, never a task twice. Freeing a `task[]` that still holds unwaited jobs blocks until they finish, then discards their results.
 
+## The GPU: `blacksmith`
+
+`horseback` puts a procedure on a thread pool. `blacksmith` puts the same
+procedure on the graphics card. You write it once, as an ordinary procedure,
+and `forge` runs it over a block of device memory — one call per element, all
+at the same time.
+
+A **`metal`** is a block of memory living on the GPU. It is an owned value, so
+it obeys the same rules as an array: you `free` it, the leak report counts it,
+and `metal[]` works exactly like `task[]`.
+
+```java
+overt square(int x) : int { return x * x; }
+
+exists int[] xs = [1, 2, 3, 4, 5];
+
+exists metal m  = metal_of(xs);          // upload  -> 5 elements on the card
+exists metal r  = forge(square, m);      // run square over every element
+exists int[] out = thaw(r);              // download
+
+println(out[4]);                          // 25
+println(to_string(metal_len(r)));         // 5
+```
+
+| call | |
+|---|---|
+| `metal_of(a)` | upload an `int[]`, `int64[]` or `float[]`; the element kind is remembered |
+| `forge(proc, m, ...)` | run `proc` once per element, return a **new** metal of the result |
+| `thaw(m)` | download as whatever array the destination declares |
+| `thaw_int(m)`, `thaw_i64(m)`, `thaw_float(m)` | download when there is no declaration to read |
+| `metal_len(m)` | element count |
+| `metal_device()` | the card's name, or why there isn't one |
+
+`forge` takes the element type from the procedure, so it never has to be
+stated: `proc half(float x) -> float` means a float kernel. A kernel procedure
+must take one or more parameters of the same numeric type (`int`, `int64` or
+`float`) and return that same type — the GPU has no way to hand a value back
+in a different shape.
+
+Two metals in, one out, works the same way:
+
+```java
+overt pair(int a, int b) : int { return a * 100 + b; }
+
+exists metal mx = metal_of(x);
+exists metal my = metal_of(y);
+exists metal r  = forge(pair, mx, my);   // element-wise: r[i] = pair(x[i], y[i])
+```
+
+All the metals given to one `forge` must be the same length and the same
+element kind, checked when the launch happens.
+
+**Metals in arrays (4.0.0).** A `forge` expression is a value, so results
+stack up in a `metal[]` and download in a loop:
+
+```java
+exists metal[] anvil = [];
+anvil.push(forge(square, m));
+anvil.push(forge(cube, m));
+
+forall i in range(0, anvil.len) {
+        exists int[] got = thaw(anvil[i]);
+        forall v in got { print(to_string(v) + " "); }
+        println("");
+        free(got);
+}
+free(anvil);        // frees each metal in the array
+```
+
+### What a kernel may do
+
+The procedure is compiled twice: once for the host, and once as OpenCL C for
+the device. That second copy is only arithmetic — `+ - * / %`, comparisons,
+`while`, `if`, calls to other procedures you wrote, and the float helpers
+`sqrt`, `pow`, `abs`, `min`, `max`, `clamp`. Reaching for a string, a map, a
+skeleton or `print` is a **compile error**, not a runtime surprise:
+
+```
+error[FZ0003]: 'chatty' uses a string, and the GPU has no strings -
+               a kernel is arithmetic on int, int64 and float
+```
+
+Division and modulo by zero return `0` on the device. A kernel cannot panic
+mid-flight — there is no `fz:` line to print — so a zero divisor is treated as
+a bad input and yields zero rather than taking the card down.
+
+### Two things worth knowing
+
+**`int64` divides on the host, not the card.** Addition, multiplication and
+comparison of `int64` in a kernel work. Division and `%` do not: Intel's shader
+compiler miscompiles 64-bit divide — silently returning `0`, or taking the whole
+driver down with an internal error — so `fz` refuses it at compile time instead
+of handing you a wrong number. Use `int`, which is 32-bit and perfectly happy on
+the GPU, or divide on the host and forge the result.
+
+**Float is single precision on the device.** fz's `float` is a C `double` on
+the host; the Arc and most consumer cards have no fp64 at all. A float metal is
+32-bit, so a kernel computes in single precision and the values are widened
+back on the way out. Everything else about `float` is unchanged.
+
+**No libOpenCL at link time.** `fz` `dlopen`s the ICD loader the first time a
+program actually forges something. A machine with no driver still compiles and
+runs every program that never says `forge`; only the one that asks gets
+`fz: no OpenCL platform - is a driver installed?`. On Arch that is
+`ocl-icd` plus `intel-compute-runtime` for an Arc.
+
+Measured on an Arc A750 against 2,000,000 elements of a 2,000-iteration
+integer loop, all three producing the identical checksum:
+
+| | |
+|---|---|
+| one core | 11.3 s |
+| `horseback`, 8 threads | 1.22 s |
+| `forge`, one kernel | 0.043 s |
+
 ## Cleanup & Contracts
 
 * **`defer { ... }`:** Executes in LIFO order when leaving the enclosing block (including via `return`, `break`, or `continue`).
@@ -494,7 +609,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.8
+## What's not in v4.0.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

@@ -58,6 +58,7 @@ TYPES = {
     'map': ('key -> value, string keys', []),
     'void': ('no value', []),
     'task': ('handle to a horseback call, collected with wait()', []),
+    'metal': ('a block of memory on the GPU, filled by metal_of, run by forge', []),
 }
 
 
@@ -67,6 +68,7 @@ TYPES = {
 # with no entry here still gets indexed, just with an empty meaning.
 KEYWORD_DOC = {
     'skeleton': 'a type with fields and methods',
+    'metal': 'a block of memory on the GPU, made by metal_of and run by forge',
     'exists': 'declare a variable',
     'forall': 'loop over a collection, or over range(a, b)',
     'in': 'the collection in a forall',
@@ -160,6 +162,33 @@ def main():
             'file': row.get('file', ''),
             'returns': ret,
             'args': [type_str(t) for t in d['args']],
+        })
+
+    # ---- blacksmith builtins: real builtins, but they generate a kernel from
+    # a procedure instead of filling in a C template, so they live in their own
+    # table rather than in STDLIB.
+    METAL_SIG = {
+        'metal_of': 'metal metal_of(int[] or int64[] or float[])',
+        'forge': 'metal forge(proc, metal, ...)',
+        'thaw': 'T[] thaw(metal)',
+        'thaw_int': 'int[] thaw_int(metal)',
+        'thaw_i64': 'int64[] thaw_i64(metal)',
+        'thaw_float': 'float[] thaw_float(metal)',
+        'metal_len': 'int metal_len(metal)',
+        'metal_device': 'string metal_device()',
+    }
+    for name in getattr(fz, 'METAL_BUILTINS', ()):
+        row = byname.get(name, [{}])[0]
+        entries.append({
+            'kind': 'procedure',
+            'name': name,
+            'owner': 'global',
+            'sig': METAL_SIG.get(name, name + '(...)'),
+            'meaning': meaning('global', name),
+            'section': row.get('section', ''),
+            'file': row.get('file', ''),
+            'returns': '',
+            'args': [],
         })
 
     # ---- methods, from the compiler's own error strings

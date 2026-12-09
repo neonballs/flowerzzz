@@ -1,5 +1,5 @@
 {
- "version": "3.9.6",
+ "version": "4.0.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1091,6 +1091,17 @@
   },
   {
    "kind": "procedure",
+   "name": "forge",
+   "owner": "global",
+   "sig": "metal forge(proc, metal, ...)",
+   "meaning": "run proc once per element, return a new metal",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_begin",
    "owner": "global",
    "sig": "int gfx_begin(int, int, string)",
@@ -1319,6 +1330,39 @@
    "args": [
     "int[]"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "metal_device",
+   "owner": "global",
+   "sig": "string metal_device()",
+   "meaning": "the card's name, or why there is not one",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "metal_len",
+   "owner": "global",
+   "sig": "int metal_len(metal)",
+   "meaning": "element count",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "metal_of",
+   "owner": "global",
+   "sig": "metal metal_of(int[] or int64[] or float[])",
+   "meaning": "int[], int64[] or float[] onto the card",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -1605,6 +1649,50 @@
    "args": [
     "int[]"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "thaw",
+   "owner": "global",
+   "sig": "T[] thaw(metal)",
+   "meaning": "download as whatever the destination declares",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "thaw_float",
+   "owner": "global",
+   "sig": "float[] thaw_float(metal)",
+   "meaning": "download as float[]",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "thaw_i64",
+   "owner": "global",
+   "sig": "int64[] thaw_i64(metal)",
+   "meaning": "download as int64[]",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "thaw_int",
+   "owner": "global",
+   "sig": "int[] thaw_int(metal)",
+   "meaning": "download as int[]",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -2446,6 +2534,14 @@
    "owner": "keyword",
    "sig": "match",
    "meaning": "branch on a choice",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "metal",
+   "owner": "keyword",
+   "sig": "metal",
+   "meaning": "a block of memory on the GPU, made by metal_of and run by forge",
    "where": "man/fz.1"
   },
   {
@@ -4795,6 +4891,10 @@
    "desc": "handle to a horseback call, collected with wait()",
    "members": []
   },
+  "metal": {
+   "desc": "a block of memory on the GPU, filled by metal_of, run by forge",
+   "members": []
+  },
   "global": {
    "desc": "always in scope, no declaration needed",
    "members": [
@@ -4850,6 +4950,14 @@
     "trunc",
     "round_to",
     "round_at",
+    "metal_of",
+    "forge",
+    "thaw",
+    "thaw_int",
+    "thaw_i64",
+    "thaw_float",
+    "metal_len",
+    "metal_device",
     "args",
     "shuffle",
     "last_index_of",

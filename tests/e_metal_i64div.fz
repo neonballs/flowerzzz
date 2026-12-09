@@ -1,0 +1,11 @@
+overt f(int64 x) : int64 {
+        return x / 1000;
+}
+
+exists int64[] a = [];
+a.push(to_int64(12345));
+exists metal m = metal_of(a);
+exists metal r = forge(f, m);
+free(r);
+free(m);
+free(a);

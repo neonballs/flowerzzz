@@ -1,0 +1,5 @@
+exists int[] a = [1, 2, 3];
+exists metal m = metal_of(a);
+println(to_string(thaw(m)));
+free(m);
+free(a);

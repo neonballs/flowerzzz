@@ -339,7 +339,7 @@ KEYWORDS = {
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'int64', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
-    'map', 'horseback', 'task', 'wait',
+    'map', 'horseback', 'task', 'wait', 'metal',
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
@@ -551,6 +551,8 @@ class Parser:
         t = self.tok()
         if t[0] == 'KW' and t[1] == 'task':
             self.adv(); ty = ('task', ('void',), '')
+        elif t[0] == 'KW' and t[1] == 'metal':
+            self.adv(); ty = ('metal',)
         elif t[0] == 'KW' and t[1] == 'map':
             self.adv()
             self.expect('[')
@@ -576,7 +578,8 @@ class Parser:
                      help=did_you_mean(str(t[1]), TYPENAMES + ['skeleton name',
                                                                'trait name']),
                      notes=['a type is `int`, `float`, `bool`, `string`, '
-                            '`T[]`, `map[K, V]`, a skeleton name or a trait name'])
+                            '`metal`, `T[]`, `map[K, V]`, a skeleton name or a '
+                            'trait name'])
         while self.at('['):
             self.adv(); self.expect(']'); ty = ('array', ty)
         return ty
@@ -1101,7 +1104,7 @@ def widen(code, src, dst):
     return coerce(code, src, dst)
 
 
-TYPENAMES = ['int', 'int64', 'float', 'bool', 'string', 'void']
+TYPENAMES = ['int', 'int64', 'float', 'bool', 'string', 'void', 'metal']
 
 
 def cname(name):
@@ -1114,6 +1117,7 @@ def cname(name):
 
 
 def tname(t):
+    if t[0] == 'metal': return 'metal'
     if t[0] == 'task': return 'task of %s' % tname(t[1])
     if t[0] == 'map': return 'map[%s, %s]' % (tname(t[1]), tname(t[2]))
     if t[0] == 'array': return tname(t[1]) + '[]'
@@ -1123,12 +1127,14 @@ def tname(t):
 
 
 def ctype(t):
+    if t[0] == 'metal': return 'FzMetal *'
     if t[0] == 'task': return t[2] + ' *'
     if t[0] == 'map': return 'FzMap *'
     if t[0] == 'array':
         e = t[1]
         if e[0] == 'class': return 'FzPtrArr *'
         if e[0] == 'task': return 'FzPtrArr *'
+        if e[0] == 'metal': return 'FzPtrArr *'
         if e[0] == 'array': return 'FzArrArr *'
         return {'int': 'FzIntArr *', 'int64': 'FzI64Arr *', 'string': 'FzStrArr *',
                 'bool': 'FzBoolArr *', 'float': 'FzFloatArr *'}[e[0]]
@@ -1141,6 +1147,7 @@ def arr_kind(t):
     e = t[1]
     if e[0] == 'class': return 'ptr'
     if e[0] == 'task': return 'ptr'
+    if e[0] == 'metal': return 'ptr'
     if e[0] == 'array': return 'arr'
     return AK[e[0]]
 
@@ -1153,6 +1160,7 @@ def elem_free_fn(t):
     """
     e = t[1]                      # the element type
     if e[0] == 'task': return 'fz_freeelem_task'
+    if e[0] == 'metal': return 'fz_freeelem_metal'
     if e[0] == 'class': return 'fz_freeelem_%s' % e[1]
     inner = e[1] if e[0] == 'array' else e
     if inner[0] == 'class': return 'fz_ptrarr_freeelem_%s' % inner[1]
@@ -1426,9 +1434,49 @@ FSTDLIB = {
     'avg':      {'args': [('array', ('float',))], 'ret': ('float',), 'tmpl': 'fz_floatarr_avg(%s)'},
 }
 
+# blacksmith: the GPU builtins. Kept out of STDLIB because forge() has to
+# generate a kernel from a procedure you wrote, which a C template cannot do.
+METAL_BUILTINS = ('metal_of', 'forge', 'thaw', 'thaw_int', 'thaw_i64',
+                  'thaw_float', 'metal_len', 'metal_device')
+
+# The handful of runtime helpers that are pure arithmetic, rewritten for the
+# device. Anything with a string or a heap allocation is deliberately absent:
+# a kernel that reaches for one gets a compile error, not a build log.
+# The handful of runtime helpers that are pure arithmetic, rewritten for the
+# device. Anything with a string or a heap allocation is deliberately absent:
+# a kernel that reaches for one gets a compile error, not a build log.
+# 64-bit division is absent too - Intel's driver miscompiles it rather than
+# refusing it, so the compiler refuses on its behalf.
+FZ_DEVICE_SHIMS = {
+    'fz_div': '%(T)s fz_div(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+              '    (void)f; (void)ln;\n'
+              '    return b == 0 ? 0 : a / b;   /* no panic mid-kernel */\n}',
+    'fz_mod': '%(T)s fz_mod(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+              '    (void)f; (void)ln;\n'
+              '    return b == 0 ? 0 : a %% b;\n}',
+    'fz_fdiv': '%(T)s fz_fdiv(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+               '    (void)f; (void)ln;\n'
+               '    return b == 0.0f ? 0.0f : a / b;\n}',
+    'fz_fsqrt': '%(T)s fz_fsqrt(%(T)s v, __constant char *f, int ln) {\n'
+                '    (void)f; (void)ln;\n'
+                '    return sqrt(v);\n}',
+    'fz_fpow': '%(T)s fz_fpow(%(T)s a, %(T)s b) { return pow(a, b); }',
+    'fz_fabs': '%(T)s fz_fabs(%(T)s v) { return v < 0.0f ? -v : v; }',
+    'fz_fmin': '%(T)s fz_fmin(%(T)s a, %(T)s b) { return a < b ? a : b; }',
+    'fz_fmax': '%(T)s fz_fmax(%(T)s a, %(T)s b) { return a > b ? a : b; }',
+    'fz_fclamp': '%(T)s fz_fclamp(%(T)s v, %(T)s lo, %(T)s hi) {\n'
+                 '    if (v < lo) return lo;\n'
+                 '    if (v > hi) return hi;\n'
+                 '    return v;\n}',
+}
+
+# a float literal in OpenCL C is a double unless it says so
+FZ_FLOAT_LIT = re.compile(r'(?<![\w.])(\d+\.\d*(?:[eE][-+]?\d+)?)(?![\w.])')
+
+
 def is_owned(t):
     """true when a value of this type is a pointer you have to free"""
-    return t == ('string',) or t[0] in ('array', 'class', 'map')
+    return t == ('string',) or t[0] in ('array', 'class', 'map', 'metal')
 
 
 # --- map type helpers: which tagged kind the runtime slot uses -------------------
@@ -1465,12 +1513,14 @@ def zero_of(t):
 
 def elem_cast(t):
     if t[0] == 'task': return '(FzTaskH *)'
+    if t[0] == 'metal': return '(FzMetal *)'
     return '(%s)' % ctype(t) if t[0] in ('class', 'array') else ''
 
 
 def free_stmt(name, t):
     if t[0] == 'task' and len(t) > 2 and t[2] == 'FzTaskH':
         return 'fz_task_handle_drop(%s);' % name
+    if t[0] == 'metal': return 'fz_metal_free(%s);' % name
     if t == ('string',): return 'fz_str_free(%s);' % name
     if t[0] == 'map': return 'fz_map_free(%s);' % name
     if t[0] == 'array':
@@ -1478,6 +1528,8 @@ def free_stmt(name, t):
             return 'fz_ptrarr_free(%s, fz_freeelem_%s);' % (name, t[1][1])
         if t[1][0] == 'task':
             return 'fz_ptrarr_free(%s, fz_freeelem_task);' % name
+        if t[1][0] == 'metal':
+            return 'fz_ptrarr_free(%s, fz_freeelem_metal);' % name
         if t[1][0] == 'array':
             return 'fz_arrarr_free(%s);' % name
         return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
@@ -1841,6 +1893,215 @@ class Compiler:
             raise FzError(
                 "'%s' was handed to %s on line %d, so it no longer owns its value - "
                 "do not %s it (the container frees it now)" % (e['name'], into, ln, what), line)
+
+
+    # ---- blacksmith: the GPU ------------------------------------------------
+    def ksrc_names(self):
+        out, seen = [], set()
+        for kn, pn, pt, na in self.ksrcs:
+            if kn not in seen:
+                seen.add(kn); out.append(kn)
+        return out
+
+    def ksrc_defs(self):
+        """Emit one C string per kernel, after every procedure body is known.
+
+        This runs at the very end of codegen on purpose: a procedure may forge
+        another procedure declared further down the file, so the bodies are not
+        all in hand until the queue is empty."""
+        out, done = [], set()
+        for kn, pn, pt, na in self.ksrcs:
+            if kn in done:
+                continue
+            done.add(kn)
+            out.append('static const char *fz_ksrc_%s = %s;'
+                       % (kn, cstr(self.kernel_source(kn, pn, pt, na))))
+        return out
+
+    def kernel_source(self, kn, pn, pt, na):
+        """The OpenCL C for one kernel: the procedure you wrote, verbatim, plus
+        a __kernel that runs it once per element."""
+        if pn not in self.proc_src:
+            raise FzError("'%s' cannot be sent to the GPU - it is generic, so "
+                          "there is no single C body to compile" % pn,
+                          self.fn[pn]['line'])
+        order, seen, shims = [], set(), []
+
+        def walk(n):
+            if n in seen:
+                return
+            seen.add(n)
+            bodytxt = '\n'.join(self.proc_src[n][1:-1])
+            if 'fz_L' in bodytxt:
+                raise FzError("'%s' uses a string, and the GPU has no strings - "
+                              "a kernel is arithmetic on int, int64 and float"
+                              % n, self.fn[n]['line'])
+            for m in re.finditer(r'\b(fz_[A-Za-z0-9_]+)\s*\(', bodytxt):
+                full = m.group(1)
+                callee = full[3:]
+                if callee in self.proc_src:
+                    walk(callee)
+                elif full in FZ_DEVICE_SHIMS:
+                    if full not in shims:
+                        shims.append(full)
+                elif full in ('fz_i64div', 'fz_i64mod'):
+                    raise FzError("'%s' divides 64-bit integers, and the GPU "
+                                  "cannot do that - Intel's driver miscompiles "
+                                  "64-bit divide instead of refusing it" % n,
+                                  self.fn[n]['line'],
+                                  help='use `int` in the kernel, or divide on the '
+                                       'host and forge the result',
+                                  notes=['multiplication, addition and comparison '
+                                         'of int64 on the device are fine'])
+                else:
+                    raise FzError("'%s' calls '%s', which is a builtin the GPU "
+                                  "cannot run - a kernel may use arithmetic and "
+                                  "procedures you wrote yourself" % (n, callee),
+                                  self.fn[n]['line'],
+                                  help='`proc square(int x) -> int { return x * x; }`')
+            order.append(n)
+
+        walk(pn)
+        elemc = {'int': 'int', 'int64': 'long long', 'float': 'float'}[pt[0]]
+        o = []
+        for sh in shims:
+            o.append(FZ_DEVICE_SHIMS[sh] % {'T': elemc})
+        for n in order:
+            lines = list(self.proc_src[n])
+            if lines[0].startswith('static '):
+                lines[0] = lines[0][7:]
+            if pt[0] == 'float':
+                # the host spells fz's float as C double; the device has no fp64,
+                # and every literal the host wrote as 3.5 is a double in OpenCL C
+                lines = [FZ_FLOAT_LIT.sub(r'\1f', re.sub(r'\bdouble\b', 'float', ln2))
+                         for ln2 in lines]
+            o.extend(lines)
+            o.append('')
+        sig = ', '.join('__global const %s *fz_a%d' % (elemc, i) for i in range(na))
+        call = ', '.join('fz_a%d[fz_i]' % i for i in range(na))
+        o.append('__kernel void %s(%s, __global %s *fz_o, int fz_n) {'
+                 % (kn, sig, elemc))
+        o.append('    int fz_i = (int)get_global_id(0);')
+        o.append('    if (fz_i >= fz_n) return;')
+        o.append('    fz_o[fz_i] = %s(%s);'
+                 % (self.fn[pn].get('cname', 'fz_' + pn), call))
+        o.append('}')
+        return '\n'.join(o)
+
+    def metal_call(self, nm, node, env, want):
+        ln, args = node['line'], node['args']
+
+        if nm == 'metal_device':
+            if args:
+                raise FzError('metal_device() takes no arguments', ln)
+            return self.hold('fz_metal_device_str()', ('string',))
+
+        if nm == 'metal_of':
+            if len(args) != 1:
+                raise FzError('metal_of takes exactly one array', ln)
+            c, t, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            if not (t[0] == 'array' and t[1] in (('int',), ('int64',), ('float',))):
+                raise FzError('metal_of wants an int[], int64[] or float[] to put '
+                              'on the GPU - not %s' % tname(t), ln,
+                              help='`exists metal m = metal_of(xs);`',
+                              notes=['only numbers cross the bus; a string or a '
+                                     'skeleton has no shape the GPU understands'])
+            fn = {'int': 'fz_metal_of_int', 'int64': 'fz_metal_of_i64',
+                  'float': 'fz_metal_of_float'}[t[1][0]]
+            return self.hold('%s(%s)' % (fn, c), ('metal',))
+
+        if nm == 'metal_len':
+            if len(args) != 1:
+                raise FzError('metal_len takes exactly one metal', ln)
+            c, t, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            if t != ('metal',):
+                raise FzError('metal_len wants a metal, not %s' % tname(t), ln)
+            if tmp: self.escape(tmp)
+            return ('fz_metal_len(%s)' % c, ('int',), None)
+
+        if nm == 'thaw' or nm.startswith('thaw_'):
+            if len(args) != 1:
+                raise FzError('%s takes exactly one metal' % nm, ln)
+            c, t, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            if t != ('metal',):
+                raise FzError('%s wants a metal, not %s' % (nm, tname(t)), ln)
+            if tmp: self.escape(tmp)
+            if nm == 'thaw':
+                if not (want is not None and want[0] == 'array'
+                        and want[1] in (('int',), ('int64',), ('float',))):
+                    raise FzError('thaw needs to know what to read the metal back '
+                                  'as', ln, help='`exists int[] xs = thaw(m);`',
+                                  notes=['the destination decides: int[], int64[] '
+                                         'or float[]',
+                                         'or name it outright: thaw_int(m), '
+                                         'thaw_i64(m), thaw_float(m)'])
+                et = want[1]
+            else:
+                et = {'thaw_int': ('int',), 'thaw_i64': ('int64',),
+                      'thaw_float': ('float',)}[nm]
+            fn = {'int': 'fz_metal_thaw_int', 'int64': 'fz_metal_thaw_i64',
+                  'float': 'fz_metal_thaw_float'}[et[0]]
+            return self.hold('%s(%s)' % (fn, c), ('array', et))
+
+        # ---- forge
+        if len(args) < 2:
+            raise FzError('forge takes a procedure and at least one metal', ln,
+                          help='`exists metal r = forge(square, m);`')
+        a0 = args[0]
+        if a0['t'] != 'Var':
+            raise FzError('forge takes the NAME of a procedure you wrote, not a '
+                          'value', ln, help='`forge(square, m)`')
+        pn = a0['name']
+        f = self.fn.get(pn)
+        if f is None:
+            raise FzError("there is no procedure called '%s' to forge with" % pn, ln,
+                          help='a kernel is a procedure you wrote, like '
+                               '`proc square(int x) -> int`',
+                          notes=['it runs once per element, on the GPU'])
+        self.vis_ok(f, 'procedure', ln)
+        if self.is_generic(f):
+            raise FzError("'%s' is generic - forge needs a concrete procedure" % pn, ln)
+        na = len(args) - 1
+        if len(f['params']) != na:
+            raise FzError("'%s' takes %d argument(s), so forge needs %d metal(s), "
+                          "you gave %d" % (pn, len(f['params']),
+                                           len(f['params']), na), ln)
+        pt = f['params'][0][0]
+        if pt not in (('int',), ('int64',), ('float',)):
+            raise FzError("a kernel works one number at a time, so '%s' must take "
+                          "int, int64 or float - not %s" % (pn, tname(pt)), ln,
+                          help='`proc square(int x) -> int`')
+        for t2, n2, _ in f['params']:
+            if t2 != pt:
+                raise FzError("every parameter of '%s' must be %s, because the GPU "
+                              "runs it over one array at a time - '%s' is %s"
+                              % (pn, tname(pt), n2, tname(t2)), ln)
+        if f['ret'] != pt:
+            raise FzError("'%s' must return %s, the type it takes - it returns %s"
+                          % (pn, tname(pt), tname(f['ret'])), ln,
+                          help='`proc square(int x) -> int`')
+        ms = []
+        for a in args[1:]:
+            c, t, tmp = self.expr(a, env)
+            self.need(c, a)
+            if t != ('metal',):
+                raise FzError('forge works on metal, not %s' % tname(t), ln,
+                              help='put the array on the GPU first: `metal_of(xs)`')
+            ms.append(c)
+        kn = 'fz_k_%s_%s_%d' % (cname(pn), pt[0], na)
+        self.ksrcs.append((kn, pn, pt, na))
+        tv = self.newtmp('metal')
+        self.emit('FzMetal *%s_a[%d] = { %s };' % (tv, len(ms), ', '.join(ms)))
+        self.emit('FzMetal *%s = fz_metal_forge(%s, fz_ksrc_%s, %s, %d, %s_a, %s, %d);'
+                  % (tv, cstr(kn), kn,
+                     {'int': 'FZ_MT_INT', 'int64': 'FZ_MT_I64',
+                      'float': 'FZ_MT_FLOAT'}[pt[0]],
+                     len(ms), tv, cstr(self.srcname()), ln))
+        self.add_temp(tv, ('metal',))
+        return (tv, ('metal',), tv)
 
     def build_job(self, call, node, env, detached):
         """C for one horseback call.
@@ -2276,7 +2537,7 @@ class Compiler:
         return self.hold(lit, ('choice', chname))
 
     # ---- nested (encapsulated) traits and choices
-    _TYPECONST = ('class', 'choice', 'array', 'map', 'task',
+    _TYPECONST = ('class', 'choice', 'array', 'map', 'task', 'metal',
                   'int', 'float', 'bool', 'string', 'void')
 
     def resolve_nested(self):
@@ -2420,6 +2681,8 @@ class Compiler:
         self.check_hermetic_leaks()
         self.analyze_consumes()
         body = []
+        self.proc_src = {}          # procedure name -> its generated C lines
+        self.ksrcs = []             # (kernel name, proc, elem type, nargs)
         self.generic_methods = {}   # (skel, mname) -> (skel node, method node)
         self.spec_methods = {}      # key -> specialised method node (with cname)
         self.spec_queue = []        # (skelname, method node) awaiting emission
@@ -2428,13 +2691,17 @@ class Compiler:
         while self.queue:
             f = self.queue.pop(0)
             self.emitted.append(f)
-            body.extend(self.fn_body(f))
+            fl = self.fn_body(f)
+            self.proc_src[f['name']] = fl
+            body.extend(fl)
         self.curfile = self.fname
         mainlines = self.main_body()
         while self.queue:
             f = self.queue.pop(0)
             self.emitted.append(f)
-            body.extend(self.fn_body(f))
+            fl = self.fn_body(f)
+            self.proc_src[f['name']] = fl
+            body.extend(fl)
         # monomorphised methods discovered while emitting bodies above
         i = 0
         while i < len(self.spec_queue):
@@ -2482,7 +2749,9 @@ class Compiler:
                             ' fz_ptrarr_push(n, %s_copy((%s *)a->d[i]));'
                             ' return n; }' % (s['name'], s['name'], s['name']))
         head.append('')
-        return '\n'.join(head + self.jobs + body) + '\n'
+        for kn in self.ksrc_names():
+            head.append('static const char *fz_ksrc_%s;' % kn)
+        return '\n'.join(head + self.jobs + body + self.ksrc_defs()) + '\n'
 
     # ---- skeletons
     def skel_struct(self, s):
@@ -4105,9 +4374,10 @@ class Compiler:
                 self.moved_check(a, node['line'], 'free')
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t[0] not in ('array', 'class', 'map') and t != ('string',):
-                    raise FzError('free() only works on a string, an array, a map or a '
-                                  'skeleton - %s is not owned by anything' % tname(t), node['line'])
+                if t[0] not in ('array', 'class', 'map', 'metal') and t != ('string',):
+                    raise FzError('free() only works on a string, an array, a map, a '
+                                  'skeleton or a metal - %s is not owned by anything'
+                                  % tname(t), node['line'])
                 self.emit(free_stmt(c, t))
                 # Assigning to an owned variable releases whatever it held, so a
                 # freed variable that is still pointing at the old block gets
@@ -4134,6 +4404,8 @@ class Compiler:
             f = self.fn.get(nm)
             if f is not None:
                 self.vis_ok(f, 'procedure', node['line'])
+            if f is None and nm in METAL_BUILTINS:
+                return self.metal_call(nm, node, env, want)
             if f is None and (nm in STDLIB or nm in FSTDLIB):
                 if nm.startswith('gfx_'):
                     GFX_USED.append(nm)
@@ -4634,7 +4906,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.9.8'
+VERSION = '4.0.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

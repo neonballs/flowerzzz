@@ -1,0 +1,20 @@
+overt pair(int a, int b) : int {
+        return a * 100 + b;
+}
+
+exists int[] x = [1, 2, 3];
+exists int[] y = [10, 20, 30];
+exists metal mx = metal_of(x);
+exists metal m2 = metal_of(y);
+exists metal r = forge(pair, mx, m2);
+exists int[] o = thaw(r);
+forall v in o {
+        print(to_string(v) + " ");
+}
+println("");
+free(o);
+free(r);
+free(m2);
+free(mx);
+free(y);
+free(x);

@@ -1,0 +1,27 @@
+overt square(int x) : int {
+        return x * x;
+}
+
+overt cube(int x) : int {
+        return x * x * x;
+}
+
+exists int[] a = [2, 3, 4];
+exists metal m = metal_of(a);
+
+exists metal[] anvil = [];
+anvil.push(forge(square, m));
+anvil.push(forge(cube, m));
+println("pieces " + to_string(anvil.len));
+forall i in range(0, anvil.len) {
+        exists int[] got = thaw(anvil[i]);
+        print("[" + to_string(i) + "] ");
+        forall v in got {
+                print(to_string(v) + " ");
+        }
+        println("");
+        free(got);
+}
+free(anvil);
+free(m);
+free(a);

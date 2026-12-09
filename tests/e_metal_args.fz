@@ -1,0 +1,10 @@
+overt pair(int a, int b) : int {
+        return a + b;
+}
+
+exists int[] x = [1, 2, 3];
+exists metal m = metal_of(x);
+exists metal r = forge(pair, m);
+free(r);
+free(m);
+free(x);

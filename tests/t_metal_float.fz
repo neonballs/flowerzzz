@@ -1,0 +1,19 @@
+overt half(float x) : float {
+        return x / 2.0;
+}
+
+exists float[] f = [];
+f.push(1.0);
+f.push(2.0);
+f.push(3.5);
+exists metal m = metal_of(f);
+exists metal r = forge(half, m);
+exists float[] o = thaw_float(r);
+forall v in o {
+        print(to_string(v) + " ");
+}
+println("");
+free(o);
+free(r);
+free(m);
+free(f);

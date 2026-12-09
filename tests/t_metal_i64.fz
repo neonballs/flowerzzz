@@ -1,0 +1,16 @@
+overt big(int64 x) : int64 {
+        return x * 1000000;
+}
+
+exists int64[] b = [];
+b.push(to_int64(7));
+b.push(to_int64(9));
+exists metal m = metal_of(b);
+exists metal r = forge(big, m);
+exists int64[] o = thaw_i64(r);
+println(o[0]);
+println(o[1]);
+free(o);
+free(r);
+free(m);
+free(b);

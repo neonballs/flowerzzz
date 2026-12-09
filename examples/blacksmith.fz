@@ -1,0 +1,62 @@
+// The mandelbrot escape count, written once as an ordinary procedure.
+// `forge` runs it on the GPU: one invocation per pixel, all at once.
+// Fixed point at scale 1000, so the whole thing stays on `int`.
+
+overt escape(int idx) : int {
+	exists int W = 100;
+
+	// unpack the pixel index into a coordinate, fixed point scale 1000
+	exists int cx = idx % W;
+	exists int cy = idx / W;
+	exists int x0 = - 2000 + cx * 25;
+	exists int y0 = - 1100 + cy * 55;
+
+	exists int x = 0;
+	exists int y = 0;
+	exists int n = 0;
+	while (n < 60) {
+		exists int xx = (x * x) / 1000;
+		exists int yy = (y * y) / 1000;
+		if (xx + yy > 4000) {
+			return n;
+		}
+		exists int xy = (x * y) / 1000;
+		x = xx - yy + x0;
+		y = 2 * xy + y0;
+		n = n + 1;
+	}
+	return n;
+}
+
+exists int W = 100;
+exists int H = 40;
+
+println("device: " + metal_device());
+
+exists int[] idx = [];
+forall i in range (0, W * H) {
+	idx.push(i);
+}
+
+exists metal m = metal_of(idx);
+exists metal r = forge(escape, m);
+exists int[] counts = thaw(r);
+
+exists string ramp = " .:-=+*#%@";
+forall y in range (0, H) {
+	exists string line = "";
+	forall x in range (0, W) {
+		exists int band = counts[y * W + x] * 9 / 60;
+		if (band > 9) {
+			band = 9;
+		}
+		line = line + ramp.substr(band, band + 1);
+	}
+	println(line);
+	free(line);
+}
+
+free(counts);
+free(r);
+free(m);
+free(idx);

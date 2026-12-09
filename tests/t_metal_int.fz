@@ -1,0 +1,18 @@
+overt square(int x) : int {
+        return x * x;
+}
+
+exists int[] a = [1, 2, 3, 4];
+exists metal m = metal_of(a);
+println("len " + to_string(metal_len(m)));
+exists metal r = forge(square, m);
+exists int[] out = thaw(r);
+print("");
+forall v in out {
+        print(to_string(v) + " ");
+}
+println("");
+free(out);
+free(r);
+free(m);
+free(a);

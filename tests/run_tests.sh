@@ -293,6 +293,41 @@ checkerr e_horseback_nottask "is not a task"
 checkerr e_horseback_builtin "horseback can only send a procedure you wrote"
 checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
 
+# ---- blacksmith: the GPU. These need a real OpenCL device, so a machine
+# without one skips them instead of failing the suite.
+cat > /tmp/fz_gpu_probe.fz <<'FZ'
+exists int[] pa = [7, 8, 9];
+exists metal pm = metal_of(pa);
+exists int[] pb = thaw(pm);
+println(pb[2]);
+free(pb); free(pm); free(pa);
+FZ
+GPU_OK=0
+[ "$(python3 flowerzzz.py --no-warn --run /tmp/fz_gpu_probe.fz 2>/dev/null)" = "9" ] && GPU_OK=1
+checkgpu() {
+  if [ "$GPU_OK" != 1 ]; then
+    echo "  SKIP  $1 (no OpenCL device)"; return
+  fi
+  check "$@"
+}
+checkgpuclean() {
+  if [ "$GPU_OK" != 1 ]; then
+    echo "  SKIP  $1 (no OpenCL device)"; return
+  fi
+  checkclean "$@"
+}
+checkgpu t_metal_int $'len 4\n1 4 9 16 '
+checkgpuclean t_metal_float '0.5 1 1.75 '
+checkgpuclean t_metal_i64 $'7000000\n9000000'
+checkgpuclean t_metal_two '110 220 330 '
+checkgpuclean t_metal_anvil $'pieces 2\n[0] 4 9 16 \n[1] 8 27 64 '
+# the kernel source is checked at compile time, so these fail without a GPU too
+checkerr e_metal_str "the GPU has no strings"
+checkerr e_metal_args "forge needs 2 metal(s)"
+checkerr e_metal_thaw "thaw needs to know"
+checkerr e_metal_shape "not string"
+checkerr e_metal_i64div "divides 64-bit integers"
+
 # ---- graphics: real SDL2, offscreen driver, no display required
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\ntrue\n0\nfalse'
 checkerr e_gfx_nolink "was not built with --gfx"
