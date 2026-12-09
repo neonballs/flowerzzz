@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.8.5**.
+Current version: **3.8.9**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -124,6 +124,7 @@ It reports builtins missing from the man pages, phantom entries in the man pages
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` |
 | collect its result later | `exists task t = horseback f(x);` … `wait(t)` |
+| collect many, wait in bulk | `task[] ts = []; ts.push(horseback f(x));` … `wait(t)` |
 | precondition / postcondition | `require e;` / `ensure e;` |
 | import a file | `use "path.fz";` |
 | interface | `trait Name { sig; }` |
@@ -351,6 +352,27 @@ println(to_string(wait(t)));              // blocks until complete -> 49
 
 Owned arguments (`string`, arrays, maps, copyable skeletons) are deep-copied into the job so workers never share mutable memory. Each `task` handle may only be waited on once. At program exit, `main` drains all queued jobs and joins workers before printing the leak report.
 
+**Tasks in arrays (3.8.9).** A `horseback` expression is itself a value, so tasks can be gathered into a `task[]` and waited on in a loop. The array element type tracks the job's result type, so `wait(t)` returns it directly:
+
+```java
+overt square(int n) : int { return n * n; }
+
+exists task[] jobs = [];
+forall i in range(0, 4) {
+        jobs.push(horseback square(i));       // each call is a live task
+}
+exists int[] results = [];
+forall t in jobs {
+        results.push(wait(t));                // blocks, yields int
+}
+println(results.len);                         // 4
+
+free(results);
+free(jobs);                                   // waits for and discards anything unwaited
+```
+
+All tasks in one array must share a result type (`task[]` holding `int` jobs is a distinct type from one holding `string` jobs), so `wait` is fully typed. Waiting through the array marks that handle consumed; freeing the array afterwards only frees the wrappers, never a task twice. Freeing a `task[]` that still holds unwaited jobs blocks until they finish, then discards their results.
+
 ## Cleanup & Contracts
 
 * **`defer { ... }`:** Executes in LIFO order when leaving the enclosing block (including via `return`, `break`, or `continue`).
@@ -416,7 +438,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.8.5
+## What's not in v3.8.9
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

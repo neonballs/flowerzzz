@@ -1,0 +1,20 @@
+overt work(int x) : int {
+	return x * x;
+}
+
+exists int[] results = [];
+exists task[] tasks = [];
+forall i in range (0, 4) {
+	tasks.push(horseback work(i));
+}
+forall t in tasks {
+	results.push(wait (t));
+}
+exists int total = 0;
+forall r in results {
+	total = total + r;
+}
+println(total);
+println(results.len);
+free(results);
+free(tasks);

@@ -1749,6 +1749,48 @@ static void fz_task_reap(void) {
     }
 }
 
+/* ---------------- task handles for arrays ----------------
+   A horseback call compiles to a per-call-site struct with its own typed wait
+   function, so its C type differs at every site. To let tasks share one array,
+   each handle is wrapped in this small uniform record carrying the two
+   operations the array needs: gwait blocks, frees the underlying task and
+   returns a malloc'd box holding the result (NULL for a void task); gdrop
+   blocks, frees the task and discards its result. A task[] is then just a
+   FzPtrArr of these. `consumed` marks a handle whose task was already waited
+   on, so freeing the array afterwards only frees the wrapper, never the task
+   twice. */
+typedef struct FzTaskH {
+    void *obj;
+    void *(*gwait)(void *obj);
+    void (*gdrop)(void *obj);
+    int consumed;
+} FzTaskH;
+
+static FzTaskH *fz_task_handle(void *obj, void *(*gw)(void *), void (*gd)(void *)) {
+    FzTaskH *h = (FzTaskH *)malloc(sizeof(FzTaskH));
+    if (!h) fz_oom();
+    h->obj = obj; h->gwait = gw; h->gdrop = gd; h->consumed = 0;
+    return h;
+}
+
+static void *fz_task_handle_wait_box(FzTaskH *h) {
+    if (!h) { fprintf(stderr, "flowerzzz: wait on a null task\n"); exit(1); }
+    if (h->consumed) { fprintf(stderr, "flowerzzz: task was already waited on\n"); exit(1); }
+    void *box = h->gwait(h->obj);
+    h->obj = NULL;
+    h->consumed = 1;
+    return box;
+}
+
+static void fz_task_handle_drop(FzTaskH *h) {
+    if (!h) return;
+    if (!h->consumed) h->gdrop(h->obj);
+    free(h);
+}
+
+/* the element freer for a FzPtrArr used as task[] */
+static void fz_freeelem_task(void *p) { fz_task_handle_drop((FzTaskH *)p); }
+
 /* ---------------- horseback: a shared work queue ----------------
    `horseback f(x);` submits f(x) to this queue and carries on. The queue is
    one FIFO guarded by a mutex; whichever worker reaches it first takes the

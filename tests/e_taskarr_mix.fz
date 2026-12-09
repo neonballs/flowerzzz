@@ -1,0 +1,5 @@
+overt work(int x) : int { return x; }
+overt greet(int n) : string { return "hi"; }
+exists task[] ts = [];
+ts.push(horseback work(1));
+ts.push(horseback greet(2));

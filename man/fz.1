@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.8.5" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.8.9" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1082,6 +1082,31 @@ on the same handle is a compile error, as is
 on anything that is not a task. A handle that is never waited on is not a leak:
 the runtime frees the task and any result once the queue has drained, just
 before the leak report.
+.PP
+A
+.B horseback
+expression is a value, so tasks can also be collected in a
+.B task[]
+array and waited on in a loop:
+.BI "exists task[] " ts " = [];"
+then
+.BI "ts.push(horseback " proc "( " x "));"
+and later
+.BI "forall " t " in " ts " { wait(" t ") }" .
+The element type records the job's result type, so
+.B wait
+on an element yields it directly and
+.B "forall"
+works as usual. Every task in one array must share a result type; mixing a task
+of
+.B int
+with a task of
+.B string
+in the same array is a type error. Waiting through the array marks that handle
+consumed, so freeing the array afterwards frees only the wrappers. Freeing a
+.B task[]
+that still holds unwaited jobs blocks until they finish, then discards their
+results.
 .SH MODULES
 .TP
 .BI "use "" file "";"

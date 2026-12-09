@@ -1,0 +1,18 @@
+overt greet(int n) : string {
+        return "hi";
+}
+
+exists task[] gs = [];
+forall i in range(0, 3) {
+        gs.push(horseback greet(i));
+}
+exists string[] names = [];
+forall t in gs {
+        names.push(wait(t));
+}
+forall s in names {
+        println(s);
+}
+free(names);
+free(gs);
+println("done");

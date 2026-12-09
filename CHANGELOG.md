@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.8.9 — tasks in arrays
+
+A `horseback` expression is now a first-class value, so tasks can be gathered in
+a `task[]` array and waited on later, in a loop:
+
+```
+overt square(int n) : int { return n * n; }
+
+exists task[] jobs = [];
+forall i in range(0, 4) { jobs.push(horseback square(i)); }
+
+exists int[] results = [];
+forall t in jobs { results.push(wait(t)); }
+println(results.len);       // 4
+```
+
+Each job's per-call-site struct is wrapped in a small uniform handle carrying a
+boxed wait and a drop, so an array holds tasks of one result type and `wait(t)`
+yields that type directly. The element type tracks the result type: an array of
+`int` jobs is a distinct type from an array of `string` jobs, and mixing them is
+a compile error. Waiting through the array marks the handle consumed, so freeing
+the array afterwards frees only the wrappers and never a task twice; freeing a
+`task[]` that still holds unwaited jobs blocks until they finish, then discards
+their results.
+
+`task` also gained the ability to be written as an array element type at all
+(`task[]`), which previously did not parse.
+
 ## 3.8.5 — nested traits & choices, and generic methods
 
 A `trait` or `choice` can now be declared **inside a skeleton body**, where it

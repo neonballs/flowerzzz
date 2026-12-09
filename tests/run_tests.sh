@@ -278,6 +278,10 @@ checksetclean t_alloc_threads 515560
 checksetclean t_free_reassign 0!,1!,2!
 checksetclean t_horseback_nested 112
 checksetclean t_horseback_abandon $'not waiting\nnoisy'
+# tasks collected in a task[] array and waited later, in order
+checkclean t_taskarr $'14\n4'
+checkclean t_taskarr_str $'hi\nhi\nhi\ndone'
+checkerr e_taskarr_mix "task of string"
 checksetclean t_nnx $'sigmoid(0) = 0.5\ndsigmoid(0.5) = 0.25\nneuron in range: true\nlayer in range: true\nzeros 7 / random 5: 7 5\nxor converged: true'
 checkerr e_horseback_twice "was already waited on"
 checkerr e_horseback_nottask "is not a task"

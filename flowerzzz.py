@@ -550,9 +550,8 @@ class Parser:
     def parse_type(self):
         t = self.tok()
         if t[0] == 'KW' and t[1] == 'task':
-            self.adv()
-            return ('task', ('void',), '')
-        if t[0] == 'KW' and t[1] == 'map':
+            self.adv(); ty = ('task', ('void',), '')
+        elif t[0] == 'KW' and t[1] == 'map':
             self.adv()
             self.expect('[')
             k = self.parse_type()
@@ -568,7 +567,7 @@ class Parser:
             if v[0] in ('array', 'map') or v == ('void',):
                 self.err('a map value cannot be %s' % tname(v))
             return ('map', k, v)
-        if t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'float', 'void'):
+        elif t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'float', 'void'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID':
             self.adv(); ty = ('class', t[1])
@@ -1071,8 +1070,23 @@ def coerce(code, have, want):
 
 
 def assignable(dst, src):
-    """dst = src is legal when the types match, or when an int widens to a float."""
-    return dst == src or (dst == ('float',) and src == ('int',))
+    """dst = src is legal when the types match, or when an int widens to a float.
+
+    Two tasks match when their result types match: a bare `task` (result type
+    void) is the unbound form used by `task[]` before the first concrete task is
+    seen, and accepts any task so the array's element type can be refined later.
+    Arrays compare element-wise so `task[]` holding `int`-tasks is one type."""
+    if dst == src:
+        return True
+    if dst == ('float',) and src == ('int',):
+        return True
+    if dst[0] == 'task' and src[0] == 'task':
+        return dst[1] == src[1] or dst[1] == ('void',)
+    if dst[0] == 'array' and src[0] == 'array':
+        if dst[1][0] == 'task' and src[1][0] == 'task':
+            return assignable(dst[1], src[1])
+        return False
+    return False
 
 
 def widen(code, src, dst):
@@ -1108,6 +1122,7 @@ def ctype(t):
     if t[0] == 'array':
         e = t[1]
         if e[0] == 'class': return 'FzPtrArr *'
+        if e[0] == 'task': return 'FzPtrArr *'
         if e[0] == 'array': return 'FzArrArr *'
         return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
                 'float': 'FzFloatArr *'}[e[0]]
@@ -1119,6 +1134,7 @@ def ctype(t):
 def arr_kind(t):
     e = t[1]
     if e[0] == 'class': return 'ptr'
+    if e[0] == 'task': return 'ptr'
     if e[0] == 'array': return 'arr'
     return AK[e[0]]
 
@@ -1130,6 +1146,7 @@ def elem_free_fn(t):
     matches the element's own element type - int[][] holds int[], not int[][].
     """
     e = t[1]                      # the element type
+    if e[0] == 'task': return 'fz_freeelem_task'
     if e[0] == 'class': return 'fz_freeelem_%s' % e[1]
     inner = e[1] if e[0] == 'array' else e
     if inner[0] == 'class': return 'fz_ptrarr_freeelem_%s' % inner[1]
@@ -1436,15 +1453,20 @@ def zero_of(t):
 
 
 def elem_cast(t):
+    if t[0] == 'task': return '(FzTaskH *)'
     return '(%s)' % ctype(t) if t[0] in ('class', 'array') else ''
 
 
 def free_stmt(name, t):
+    if t[0] == 'task' and len(t) > 2 and t[2] == 'FzTaskH':
+        return 'fz_task_handle_drop(%s);' % name
     if t == ('string',): return 'fz_str_free(%s);' % name
     if t[0] == 'map': return 'fz_map_free(%s);' % name
     if t[0] == 'array':
         if t[1][0] == 'class':
             return 'fz_ptrarr_free(%s, fz_freeelem_%s);' % (name, t[1][1])
+        if t[1][0] == 'task':
+            return 'fz_ptrarr_free(%s, fz_freeelem_task);' % name
         if t[1][0] == 'array':
             return 'fz_arrarr_free(%s);' % name
         return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
@@ -1731,16 +1753,38 @@ class Compiler:
             raise FzError('%s needs a %s here, not a %s' % (where, tname(et), tname(ct)), ln)
         c = widen(c, ct, et)
         if self.is_elem(node) and tmp is None:
-            return self.unborrow(c, et, node, ln, where)
+            return self.unborrow(c, et, node, ln, where), ct
         borrowed = self.is_var(node)
         dup = self.copy_of(c, et) if (is_owned(et) and borrowed) else None
         if dup is not None:
-            return dup              # the temp, if any, is freed at end of statement
+            return dup, ct          # the temp, if any, is freed at end of statement
         if tmp:
             self.escape(tmp)        # the container keeps the pointer
         if borrowed:
             self.mark_moved(node, ln, 'an array')
-        return c
+        return c, ct
+
+    def refine_task_array(self, env, arrnode, vt):
+        """When a task[] was declared with the unbound result type (`task[]`,
+        result void) and a concrete task is pushed into it, bind the array's
+        element result type to that task's. The C representation is identical
+        (a FzPtrArr of FzTaskH), so this is a pure typing refinement that lets a
+        later `forall t in tasks { wait(t) }` know what wait returns."""
+        if not (isinstance(arrnode, dict) and arrnode.get('t') == 'Var'):
+            return
+        if not (isinstance(vt, tuple) and vt[0] == 'task'):
+            return
+        holder = env
+        while holder is not None and arrnode['name'] not in holder.vars:
+            holder = holder.parent
+        if holder is None:
+            return
+        t, cn = holder.vars[arrnode['name']]
+        if t[0] != 'array':
+            return
+        et = t[1]
+        if et[0] == 'task' and et[1] == ('void',):
+            holder.vars[arrnode['name']] = (('array', vt), cn)
 
     @staticmethod
     def is_var(e):
@@ -1893,6 +1937,28 @@ class Compiler:
             jb.append('    %s r = t->r;' % ctype(rt))
             jb.append('    %s_drop(t);' % jn)
             jb.append('    return r;')
+        jb.append('}')
+        # uniform wrappers so this task can live in a task[] array: gwait boxes
+        # the result (NULL for void), gdrop blocks and discards it. Both free the
+        # underlying task, so a waited or dropped handle is never double-freed.
+        jb.append('static void *%s_gwait(void *p) {' % jn)
+        if rt == ('void',):
+            jb.append('    %s_wait((%s *)p);' % (jn, jn))
+            jb.append('    return NULL;')
+        else:
+            jb.append('    %s *t = (%s *)p;' % (jn, jn))
+            jb.append('    %s r = %s_wait(t);' % (ctype(rt), jn))
+            jb.append('    %s *box = (%s *)malloc(sizeof(%s));' % (ctype(rt), ctype(rt), ctype(rt)))
+            jb.append('    *box = r;')
+            jb.append('    return (void *)box;')
+        jb.append('}')
+        jb.append('static void %s_gdrop(void *p) {' % jn)
+        if rt == ('void',):
+            jb.append('    %s_wait((%s *)p);' % (jn, jn))
+        else:
+            jb.append('    %s *t = (%s *)p;' % (jn, jn))
+            jb.append('    %s r = %s_wait(t);' % (ctype(rt), jn))
+            jb.append('    ' + free_stmt('r', rt))
         jb.append('}')
         self.jobs.extend(jb)
 
@@ -2885,6 +2951,13 @@ class Compiler:
             else:
                 c, ct, tmp = self.expr(node['init'], env, t)
                 self.need(c, node['init'])
+                # `exists task[] ts = [horseback ...]`: adopt the literal's
+                # concrete result type over the declared unbound `task[]` one,
+                # so a later wait(t) knows what it returns.
+                if (t[0] == 'array' and t[1][0] == 'task' and t[1][1] == ('void',)
+                        and ct[0] == 'array' and ct[1][0] == 'task'
+                        and ct[1][1] != ('void',)):
+                    t = ct
                 if not assignable(t, ct):
                     e = FzError("'%s' exists as %s, but you gave it %s"
                                 % (node['name'], tname(t), tname(ct)), node['line'],
@@ -3391,6 +3464,21 @@ class Compiler:
                                    col=node.get('col', 0))
             return (slot[1], slot[0], None)
 
+        if k == 'HorsebackExpr':
+            # `horseback f(x)` used as a value: run it as a captured job and wrap
+            # the per-site task in a uniform handle, so it can be pushed into a
+            # task[] array and waited on later with `wait(t)`.
+            lines, tt, tv = self.build_job(node['call'], node, env, detached=False)
+            for ln in lines:
+                self.emit(ln)
+            rt, jn = tt[1], tt[2]
+            h = self.newtmp('task')
+            self.emit('FzTaskH *%s = fz_task_handle(%s, '
+                      '(void *(*)(void *))%s_gwait, (void (*)(void *))%s_gdrop);'
+                      % (h, tv, jn, jn))
+            self.add_temp(h, ('task', rt, 'FzTaskH'))
+            return (h, ('task', rt, 'FzTaskH'), h)
+
         if k == 'Unary':
             c, t, _ = self.expr(node['e'], env)
             self.need(c, node['e'])
@@ -3674,14 +3762,16 @@ class Compiler:
                 if nm == 'push':
                     if len(args) != 1:
                         raise FzError('push takes exactly one value', ln)
-                    c = self.elem_into(args[0], et, 'push', ln, env)
+                    c, ct = self.elem_into(args[0], et, 'push', ln, env)
+                    self.refine_task_array(env, node['obj'], ct)
                     self.emit('fz_%sarr_push(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)
                 if nm == 'insert':
                     if len(args) != 2:
                         raise FzError('insert takes an index and a value', ln)
                     ic = want(0, ('int',), 'int index')
-                    c = self.elem_into(args[1], et, 'insert', ln, env)
+                    c, ct = self.elem_into(args[1], et, 'insert', ln, env)
+                    self.refine_task_array(env, node['obj'], ct)
                     self.emit('fz_%sarr_insert(%s, %s, %s, "%s", %d);' % (kind, o, ic, c, fsrc, ln))
                     return (None, ('void',), None)
                 if nm == 'pop':
@@ -3877,6 +3967,21 @@ class Compiler:
                     raise FzError("'%s' is not a task - only a horseback call that was "
                                   "given a handle can be waited on" % a['name'], node['line'])
                 tt = slot[0]
+                if tt[2] == 'FzTaskH':
+                    # a task from a task[] array: wait through the uniform handle.
+                    # The runtime marks the handle consumed, so waiting twice and
+                    # freeing the array afterwards are both safe.
+                    rt = tt[1]
+                    if rt == ('void',):
+                        self.emit('fz_task_handle_wait_box(%s);' % slot[1])
+                        return (None, ('void',), None)
+                    tv = self.newtmp('r')
+                    self.emit('void *%s_b = fz_task_handle_wait_box(%s);' % (tv, slot[1]))
+                    self.emit('%s %s = *(%s *)%s_b;' % (ctype(rt), tv, ctype(rt), tv))
+                    self.emit('free(%s_b);' % tv)
+                    if is_owned(rt):
+                        self.add_temp(tv, rt)
+                    return (tv, rt, tv)
                 if len(tt) > 3:
                     raise FzError("task '%s' was already waited on" % a['name'], node['line'])
                 holder = env
@@ -4460,7 +4565,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.8.5'
+VERSION = '3.8.9'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
