@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.8.9" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.9.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -619,7 +619,8 @@ exists Dog d = new Dog("Rex");
 .RE
 .PP
 There is no declaration without a value except for
-.B int
+.BR int ,
+.B int64
 and
 .BR bool ,
 which default to zero and false. A
@@ -628,6 +629,27 @@ or an array or a skeleton must be given a value when it exists, because there is
 no such thing as an empty one and the compiler refuses to invent one. A
 .B map
 is the exception: it may be declared with no value and starts empty.
+.SS Types
+.B int
+is a 32-bit signed integer.
+.B int64
+is a 64-bit signed integer for counts that reach past two billion and into the
+quintillions: it ranges to 9,223,372,036,854,775,807.  An
+.B int
+widens into an
+.B int64
+automatically; the reverse is a compile error.  Widening runs
+.B int
+to
+.B int64
+to
+.BR float .
+Overflow wraps silently, the same as
+.BR int ,
+and a literal too large for 32 bits is an
+.B int64
+on its own.
+.PP
 .SS Assignment and Increment
 Plain
 .B =
@@ -837,6 +859,7 @@ so a procedure that only does something needs no annotation, and one that
 answers a question says so.
 .SS Types
 .BR int ,
+.BR int64 ,
 .BR float ,
 .BR bool ,
 .BR string ,
@@ -846,6 +869,7 @@ for a growable array of
 .IR T ,
 and any skeleton name. Arrays may hold
 .BR int ,
+.BR int64 ,
 .BR float ,
 .BR bool ,
 .B string

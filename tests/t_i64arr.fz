@@ -1,0 +1,20 @@
+exists int64[] arr = [3000000000, 1000000000, 2000000000];
+println(arr.len);
+arr.sort();
+println(arr[0]);
+println(arr.last());
+println(arr.sum());
+println(arr.avg());
+println(arr.min());
+println(arr.max());
+println(arr.contains(2000000000));
+exists int64[] cp = arr.copy();
+println(cp.first());
+exists int64 total = 0;
+forall v in arr { total = total + v; }
+println(total);
+exists int64 i = 0;
+exists int64 steps = 0;
+while (i < 3000000000) { i = i + 1000000000; steps = steps + 1; }
+println(i);
+println(steps);

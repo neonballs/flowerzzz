@@ -1,0 +1,17 @@
+overt half(int64 n) : int64 { return n / 2; }
+
+exists int64 a = 1000000000000000000;
+println(a);
+println(a + 1);
+println(9223372036854775807);
+exists int64 b = 2147483647;
+b = b + 1;
+println(b);
+println(a * 2);
+exists int64 x = 5000000000000000000;
+println(x / 2);
+println(x % 2);
+println(a + 7);
+println(-2147483649);
+println(half(a));
+println("v=" + to_string(a));

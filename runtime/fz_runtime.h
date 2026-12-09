@@ -2110,4 +2110,154 @@ static void fz_gfx_end(void) {
 }
 #endif /* FZ_GFX */
 
+/* ---------------- int64 (long long) scalars ---------------- */
+static long long fz_i64div(long long a, long long b, const char *file, int line) {
+    if (b == 0) fz_panic("division by zero", file, line);
+    return a / b;
+}
+static long long fz_i64mod(long long a, long long b, const char *file, int line) {
+    if (b == 0) fz_panic("modulo by zero", file, line);
+    return a % b;
+}
+static FzString *fz_str_of_int64(long long v) {
+    char t[32];
+    int n = snprintf(t, sizeof t, "%lld", v);
+    return fz_str_new(t, n);
+}
+static void fz_print_int64(long long v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%lld", v); pthread_mutex_unlock(&fz_io_lock);
+}
+static void fz_println_int64(long long v) {
+    pthread_mutex_lock(&fz_io_lock); printf("%lld\n", v); fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
+static FzString *fz_concat_s64(FzString *a, long long b) { FzString *x = fz_str_of_int64(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_64s(long long a, FzString *b) { FzString *x = fz_str_of_int64(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+
+/* ---------------- int64 arrays ---------------- */
+typedef struct FzI64Arr { long long *d; int len; int cap; } FzI64Arr;
+
+static FzI64Arr *fz_i64arr_new(void) {
+    FzI64Arr *a = (FzI64Arr *)fz_alloc(sizeof(FzI64Arr), "int64[]");
+    a->cap = 4; a->len = 0;
+    a->d = (long long *)fz_alloc(sizeof(long long) * 4, "int64[].body");
+    return a;
+}
+static void fz_i64arr_push(FzI64Arr *a, long long v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (long long *)fz_realloc(a->d, sizeof(long long) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static long long fz_i64arr_pop(FzI64Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty int64[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_i64arr_free(FzI64Arr *a) {
+    if (!a) return;
+    fz_untrack(a->d); free(a->d);
+    fz_untrack(a); free(a);
+}
+static void fz_i64arr_insert(FzI64Arr *a, int i, long long v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (long long *)fz_realloc(a->d, sizeof(long long) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static long long fz_i64arr_remove(FzI64Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    long long v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_i64arr_clear(FzI64Arr *a) { a->len = 0; }
+static void fz_i64arr_reverse(FzI64Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { long long t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_i64arr_has(FzI64Arr *a, long long v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_i64arr_find(FzI64Arr *a, long long v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+static void fz_i64arr_sort(FzI64Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        long long v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static long long fz_i64arr_sum(FzI64Arr *a) {
+    long long s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static long long fz_i64arr_avg(FzI64Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_i64arr_sum(a) / a->len;
+}
+static long long fz_i64arr_min(FzI64Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: min of an empty array\n", file, line); exit(1); }
+    long long m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static long long fz_i64arr_max(FzI64Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: max of an empty array\n", file, line); exit(1); }
+    long long m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static long long fz_i64arr_first(FzI64Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static long long fz_i64arr_last(FzI64Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_i64arr_count(FzI64Arr *a, long long v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzI64Arr *fz_i64arr_slice(FzI64Arr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzI64Arr *r = fz_i64arr_new();
+    for (int i = lo; i < hi; i++) fz_i64arr_push(r, a->d[i]);
+    return r;
+}
+static FzI64Arr *fz_i64arr_concat(FzI64Arr *a, FzI64Arr *b) {
+    FzI64Arr *r = fz_i64arr_new();
+    for (int i = 0; i < a->len; i++) fz_i64arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_i64arr_push(r, b->d[i]);
+    return r;
+}
+static FzI64Arr *fz_i64arr_copy(FzI64Arr *a) {
+    FzI64Arr *r = fz_i64arr_new();
+    for (int i = 0; i < a->len; i++) fz_i64arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_i64arr_fill(FzI64Arr *a, long long v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzI64Arr *fz_i64arr_unique(FzI64Arr *a) {
+    FzI64Arr *r = fz_i64arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_i64arr_has(r, a->d[i])) fz_i64arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_i64arr_shuffle(FzI64Arr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        long long t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static int fz_i64arr_bsearch(FzI64Arr *a, long long v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
+}
+static void fz_i64arr_freeelem(void *p) { fz_i64arr_free((FzI64Arr *)p); }
+
+
 #endif /* FZ_RUNTIME_H */

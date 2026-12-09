@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.8.9**.
+Current version: **3.9.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -174,22 +174,42 @@ No `fn` or `func` keyword — visibility, name, parameters, a colon, a return ty
 
 ## Types
 
-`int` · `float` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
+`int` · `int64` · `float` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
+
+### `int` vs `int64`
+
+`int` is a 32-bit signed integer and wraps at 2,147,483,647. `int64` is a
+64-bit signed integer (`long long` in C) and reaches **9,223,372,036,854,775,807**
+(~9.22 quintillion) — enough to count into the quintillions.
+
+```flowerzzz
+exists int64 people = 8000000000000000000;   // 8 quintillion
+people = people + 1;
+println(people);                             // 8000000000000000001
+println(9223372036854775807);                // the int64 ceiling
+```
+
+The widening order is `int -> int64 -> float`. An `int` widens into an `int64`
+automatically everywhere; `int64` never narrows back to `int`. A literal too
+large for 32 bits is typed `int64` on its own; a literal past 2^63-1 is a
+compile error. **Overflow wraps silently**, exactly like `int` — there is no
+runtime trap. `int64[]` arrays have the full method set (`push`, `pop`, `sort`,
+`sum`, `avg`, `min`, `max`, …).
 
 ### Arrays (`T[]`)
 
 Arrays are growable and may hold any type, including skeletons (`Dog[]`) and nested arrays (`int[][]`). An empty array literal `[]` infers its element type from context (declaration, assignment, argument, or return); a bare `[]` with no type context is a compile error.
 
 * **Indexing & properties:** `arr[i]` (bounds-checked at runtime), `arr.len`.
-* **Mutation:** `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`, `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.fill(v)`, `arr.sort()` (on `int[]`, `float[]`, or `string[]`), `arr.shuffle()` (on `int[]` or `string[]`).
+* **Mutation:** `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`, `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.fill(v)`, `arr.sort()` (on `int[]`, `int64[]`, `float[]`, or `string[]`), `arr.shuffle()` (on `int[]`, `int64[]`, or `string[]`).
 * **Queries & copies:** `arr.contains(v)`, `arr.index_of(v)`, `arr.count(v)`, `arr.first()`, `arr.last()`, `arr.slice(a, b)`, `arr.concat(other)`, `arr.copy()`, `arr.unique()` (on `int[]` or `string[]`), `arr.binary_search(v)` (on sorted `int[]` or `string[]`), `arr.join(sep)` (on `string[]`).
-* **Numeric aggregates:** `arr.sum()`, `arr.avg()`, `arr.min()`, `arr.max()` (on `int[]` and `float[]`).
+* **Numeric aggregates:** `arr.sum()`, `arr.avg()`, `arr.min()`, `arr.max()` (on `int[]`, `int64[]`, and `float[]`).
 
 `first`, `last`, `min`, and `max` abort on an empty array. `first`, `last`, `slice`, `concat`, and `copy` are rejected on arrays of skeletons to prevent aliasing owned pointers.
 
 ## Printing a skeleton: `to_string`
 
-`print`, `println`, and `to_string(x)` accept `int`, `bool`, `string`, `float`, or any `skeleton` that defines `overt to_string() : string`:
+`print`, `println`, and `to_string(x)` accept `int`, `int64`, `bool`, `string`, `float`, or any `skeleton` that defines `overt to_string() : string`:
 
 ```java
 overt skeleton Dog {
@@ -438,7 +458,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.8.9
+## What's not in v3.9.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

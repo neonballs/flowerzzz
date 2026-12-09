@@ -337,7 +337,7 @@ def format_warning(msg, line=0, col=0, fname=None, fallback_file=None,
 KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'overt', 'hermetic',
     'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
-    'void', 'int', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
+    'void', 'int', 'int64', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
     'map', 'horseback', 'task', 'wait',
 }
@@ -567,7 +567,7 @@ class Parser:
             if v[0] in ('array', 'map') or v == ('void',):
                 self.err('a map value cannot be %s' % tname(v))
             return ('map', k, v)
-        elif t[0] == 'KW' and t[1] in ('int', 'bool', 'string', 'float', 'void'):
+        elif t[0] == 'KW' and t[1] in ('int', 'int64', 'bool', 'string', 'float', 'void'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID':
             self.adv(); ty = ('class', t[1])
@@ -1044,27 +1044,29 @@ class Parser:
 
 
 # ---------------------------------------------------------------- types
-CT = {'int': 'int', 'bool': 'int', 'string': 'FzString *', 'void': 'void',
-      'float': 'double'}
-AK = {'int': 'int', 'string': 'str', 'bool': 'bool', 'float': 'float'}
+CT = {'int': 'int', 'int64': 'long long', 'bool': 'int', 'string': 'FzString *',
+      'void': 'void', 'float': 'double'}
+AK = {'int': 'int', 'int64': 'i64', 'string': 'str', 'bool': 'bool', 'float': 'float'}
 
 
 def numeric(a, b):
-    """Common numeric type of two operands, or None if either is not a number."""
-    if a == ('float',) or b == ('float',):
-        if a in (('int',), ('float',)) and b in (('int',), ('float',)):
-            return 'float'
+    """Common numeric type of two operands, or None if either is not a number.
+    Widening order is int -> int64 -> float."""
+    rank = {('int',): 0, ('int64',): 1, ('float',): 2}
+    if a not in rank or b not in rank:
         return None
-    if a == ('int',) and b == ('int',):
-        return 'int'
-    return None
+    return {0: 'int', 1: 'int64', 2: 'float'}[max(rank[a], rank[b])]
 
 
 def coerce(code, have, want):
-    """Emit an implicit widening conversion. Only int -> float exists."""
+    """Emit an implicit widening conversion: int -> int64 -> float."""
     if have == want:
         return code
+    if want == 'int64' and have == ('int',):
+        return '((long long)(%s))' % code
     if want == 'float' and have == ('int',):
+        return '((double)(%s))' % code
+    if want == 'float' and have == ('int64',):
         return '((double)(%s))' % code
     return code
 
@@ -1079,6 +1081,10 @@ def assignable(dst, src):
     if dst == src:
         return True
     if dst == ('float',) and src == ('int',):
+        return True
+    if dst == ('int64',) and src == ('int',):
+        return True
+    if dst == ('float',) and src == ('int64',):
         return True
     if dst[0] == 'task' and src[0] == 'task':
         return dst[1] == src[1] or dst[1] == ('void',)
@@ -1095,7 +1101,7 @@ def widen(code, src, dst):
     return coerce(code, src, dst)
 
 
-TYPENAMES = ['int', 'float', 'bool', 'string', 'void']
+TYPENAMES = ['int', 'int64', 'float', 'bool', 'string', 'void']
 
 
 def cname(name):
@@ -1124,8 +1130,8 @@ def ctype(t):
         if e[0] == 'class': return 'FzPtrArr *'
         if e[0] == 'task': return 'FzPtrArr *'
         if e[0] == 'array': return 'FzArrArr *'
-        return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
-                'float': 'FzFloatArr *'}[e[0]]
+        return {'int': 'FzIntArr *', 'int64': 'FzI64Arr *', 'string': 'FzStrArr *',
+                'bool': 'FzBoolArr *', 'float': 'FzFloatArr *'}[e[0]]
     if t[0] == 'class': return cname(t[1]) + ' *'
     if t[0] == 'choice': return 'Fz' + cname(t[1])
     return CT[t[0]]
@@ -1151,8 +1157,9 @@ def elem_free_fn(t):
     inner = e[1] if e[0] == 'array' else e
     if inner[0] == 'class': return 'fz_ptrarr_freeelem_%s' % inner[1]
     if inner[0] == 'array': return 'fz_arrarr_freeelem'
-    return {'int': 'fz_intarr_freeelem', 'string': 'fz_strarr_freeelem',
-            'bool': 'fz_boolarr_freeelem', 'float': 'fz_floatarr_freeelem'}[inner[0]]
+    return {'int': 'fz_intarr_freeelem', 'int64': 'fz_i64arr_freeelem',
+            'string': 'fz_strarr_freeelem', 'bool': 'fz_boolarr_freeelem',
+            'float': 'fz_floatarr_freeelem'}[inner[0]]
 
 
 def arr_new_expr(t):
@@ -1663,7 +1670,7 @@ class Compiler:
             return 'fz_str_copy(%s)' % c
         if t[0] == 'array':
             ek = t[1]
-            kind = {'string': 'str', 'int': 'int', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+            kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool'}.get(ek[0])
             if kind:
                 return 'fz_%sarr_copy(%s)' % (kind, c)
             if skel and ek[0] == 'class' and self.copyable(ek[1]):
@@ -1723,11 +1730,11 @@ class Compiler:
             src = 'my->f_%s' % fn
             if t == ('string',):
                 out.append('    cp->f_%s = fz_str_copy(%s);' % (fn, src))
-            elif t[0] in ('int', 'bool', 'float'):
+            elif t[0] in ('int', 'int64', 'bool', 'float'):
                 out.append('    cp->f_%s = %s;' % (fn, src))
             elif t[0] == 'array':
                 ek = t[1]
-                kind = {'string': 'str', 'int': 'int', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+                kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool'}.get(ek[0])
                 if kind:
                     out.append('    cp->f_%s = fz_%sarr_copy(%s);' % (fn, kind, src))
                 else:
@@ -3135,10 +3142,11 @@ class Compiler:
                 if ct not in (('string',), ('int',), ('bool',), ('float',)):
                     raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
                 fn = {('string',): 'fz_concat_ss', ('int',): 'fz_concat_si',
-                      ('bool',): 'fz_concat_sb', ('float',): 'fz_concat_sf'}[ct]
+                      ('int64',): 'fz_concat_s64', ('bool',): 'fz_concat_sb',
+                      ('float',): 'fz_concat_sf'}[ct]
                 self.emit('{ FzString *__cat = %s(%s, %s); fz_str_free(%s); %s = __cat; }'
                           % (fn, lv, c, lv, lv))
-            elif tt not in (('int',), ('float',)):
+            elif tt not in (('int',), ('int64',), ('float',)):
                 raise FzError('%s= only works on numbers and strings, not %s'
                               % (op, tname(tt)), node['line'])
             elif not assignable(tt, ct):
@@ -3253,8 +3261,11 @@ class Compiler:
                 c, ct, tmp = self.expr(node['e'], env, self.ret)
                 self.need(c, node['e'])
                 if ct != self.ret:
-                    raise FzError("this procedure returns %s, not %s"
-                                  % (tname(self.ret), tname(ct)), node['line'])
+                    if assignable(self.ret, ct) and not is_owned(ct):
+                        c = widen(c, ct, self.ret)
+                    else:
+                        raise FzError("this procedure returns %s, not %s"
+                                      % (tname(self.ret), tname(ct)), node['line'])
                 if tmp:
                     self.escape(tmp)
                 elif is_owned(ct) and (
@@ -3450,7 +3461,12 @@ class Compiler:
         """
         k = node['t']
 
-        if k == 'Int': return (str(node['v']), ('int',), None)
+        if k == 'Int':
+            v = node['v']
+            if v > 9223372036854775807:
+                raise FzError('integer literal %d does not fit in int64' % v, node['line'])
+            ty = ('int64',) if v > 2147483647 else ('int',)
+            return (str(v), ty, None)
         if k == 'Float': return (node['v'], ('float',), None)
         if k == 'Bool': return ('1' if node['v'] else '0', ('bool',), None)
         if k == 'Str': return (self.lit(node['v']), ('string',), None)
@@ -3485,7 +3501,7 @@ class Compiler:
             if node['op'] == '!':
                 if t != ('bool',): raise FzError('! needs a bool, got %s' % tname(t), node['line'])
                 return ('(!%s)' % c, ('bool',), None)
-            if t not in (('int',), ('float',)):
+            if t not in (('int',), ('int64',), ('float',)):
                 raise FzError('unary - needs a number, got %s' % tname(t), node['line'])
             return ('(-%s)' % c, t, None)
 
@@ -3505,6 +3521,8 @@ class Compiler:
                         (('bool',), ('string',)): 'fz_concat_bs',
                         (('string',), ('float',)): 'fz_concat_sf',
                         (('float',), ('string',)): 'fz_concat_fs',
+                        (('string',), ('int64',)): 'fz_concat_s64',
+                        (('int64',), ('string',)): 'fz_concat_64s',
                     }
                     fn = table.get((lt, rt))
                     if fn is None:
@@ -3536,6 +3554,11 @@ class Compiler:
                     return ('fz_fdiv(%s, %s, "%s", %d)'
                             % (coerce(lc, lt, 'float'), coerce(rc, rt, 'float'),
                                self.srcname(), node['line']), ('float',), None)
+                if num == 'int64':
+                    fn = 'fz_i64div' if op == '/' else 'fz_i64mod'
+                    return ('%s(%s, %s, "%s", %d)'
+                            % (fn, coerce(lc, lt, 'int64'), coerce(rc, rt, 'int64'),
+                               self.srcname(), node['line']), ('int64',), None)
                 fn = 'fz_div' if op == '/' else 'fz_mod'
                 return ('%s(%s, %s, "%s", %d)' % (fn, lc, rc, self.srcname(), node['line']),
                         ('int',), None)
@@ -3662,6 +3685,8 @@ class Compiler:
             first = self.expr(node['elems'][0], env)
             self.need(first[0], node['elems'][0])
             elem = first[1]
+            if want is not None and want[0] == 'array' and assignable(want[1], elem):
+                elem = want[1]
             at = ('array', elem)
             tv = self.newtmp('a')
             self.emit(arr_new(at, tv))
@@ -3670,8 +3695,11 @@ class Compiler:
                 if i != 0:
                     self.need(c, el)
                 if t != elem:
-                    raise FzError('this array is %s but element %d is %s'
-                                  % (tname(elem), i, tname(t)), node['line'])
+                    if assignable(elem, t) and not is_owned(t):
+                        c = widen(c, t, elem)
+                    else:
+                        raise FzError('this array is %s but element %d is %s'
+                                      % (tname(elem), i, tname(t)), node['line'])
                 # the array keeps the pointer it is given, so a value that already
                 # has an owner must be copied in (or moved, if it cannot be copied)
                 if self.is_elem(el) and tmp is None:
@@ -3797,7 +3825,7 @@ class Compiler:
                     return ('fz_%sarr_find(%s, %s)' % (kind, o, c), ('int',), None)
                 if nm == 'sort':
                     if args: raise FzError('sort takes no arguments', ln)
-                    if et not in (('int',), ('float',), ('string',)):
+                    if et not in (('int',), ('int64',), ('float',), ('string',)):
                         raise FzError('sort() needs an int[], a float[] or a string[], not %s'
                                       % tname(ot), ln)
                     self.emit('fz_%sarr_sort(%s);' % (arr_kind(ot), o))
@@ -3807,6 +3835,9 @@ class Compiler:
                     if kind == 'int':
                         rt = ('int',)
                         call = 'fz_intarr_%s(%s)' % (nm, o)
+                    elif kind == 'i64':
+                        rt = ('int64',)
+                        call = 'fz_i64arr_%s(%s)' % (nm, o)
                     elif kind == 'float':
                         rt = ('float',)
                         call = 'fz_floatarr_%s(%s)' % (nm, o)
@@ -3854,11 +3885,11 @@ class Compiler:
                     self.emit('fz_%sarr_fill(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)
                 if nm == 'unique':
-                    if kind not in ('int', 'str'):
+                    if kind not in ('int', 'i64', 'str'):
                         raise FzError('unique() needs an int[] or a string[], not %s' % tname(ot), ln)
                     return self.hold('fz_%sarr_unique(%s)' % (kind, o), ot)
                 if nm == 'shuffle':
-                    if kind not in ('int', 'str'):
+                    if kind not in ('int', 'i64', 'str'):
                         raise FzError('shuffle() needs an int[] or a string[], not %s' % tname(ot), ln)
                     self.emit('fz_%sarr_shuffle(%s);' % (kind, o))
                     return (None, ('void',), None)
@@ -3866,6 +3897,9 @@ class Compiler:
                     if kind == 'int':
                         c = want(0, ('int',), 'int')
                         return ('fz_intarr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'i64':
+                        c = want(0, ('int64',), 'int64')
+                        return ('fz_i64arr_bsearch(%s, %s)' % (o, c), ('int',), None)
                     if kind == 'str':
                         c = want(0, ('string',), 'string')
                         return ('fz_strarr_bsearch(%s, %s)' % (o, c), ('int',), None)
@@ -4006,8 +4040,9 @@ class Compiler:
                     raise FzError('print takes exactly one value', node['line'])
                 c, t, tmp = self.expr(node['args'][0], env)
                 self.need(c, node['args'][0])
-                fn = {('int',): 'fz_print_int', ('bool',): 'fz_print_bool',
-                      ('string',): 'fz_print_str', ('float',): 'fz_print_float'}.get(t)
+                fn = {('int',): 'fz_print_int', ('int64',): 'fz_print_int64',
+                      ('bool',): 'fz_print_bool', ('string',): 'fz_print_str',
+                      ('float',): 'fz_print_float'}.get(t)
                 if fn is None and t[0] == 'class':
                     self.emit('fz_print_str(%s);' % self.skel_to_string(t, c, node))
                     return (None, ('void',), None)
@@ -4020,8 +4055,9 @@ class Compiler:
                     raise FzError('println takes exactly one value', node['line'])
                 c, t, tmp = self.expr(node['args'][0], env)
                 self.need(c, node['args'][0])
-                fn = {('int',): 'fz_println_int', ('bool',): 'fz_println_bool',
-                      ('string',): 'fz_println_str', ('float',): 'fz_println_float'}.get(t)
+                fn = {('int',): 'fz_println_int', ('int64',): 'fz_println_int64',
+                      ('bool',): 'fz_println_bool', ('string',): 'fz_println_str',
+                      ('float',): 'fz_println_float'}.get(t)
                 if fn is None and t[0] == 'class':
                     self.emit('fz_println_str(%s);' % self.skel_to_string(t, c, node))
                     return (None, ('void',), None)
@@ -4035,8 +4071,9 @@ class Compiler:
                 a = node['args'][0]
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                fn = {('int',): 'fz_str_of_int', ('bool',): 'fz_str_of_bool',
-                      ('string',): 'fz_str_copy', ('float',): 'fz_str_of_float'}.get(t)
+                fn = {('int',): 'fz_str_of_int', ('int64',): 'fz_str_of_int64',
+                      ('bool',): 'fz_str_of_bool', ('string',): 'fz_str_copy',
+                      ('float',): 'fz_str_of_float'}.get(t)
                 if fn is None and t[0] == 'class':
                     # the object is borrowed, not consumed: leave tmp on the
                     # free list, only the returned string is ours.
@@ -4565,7 +4602,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.8.9'
+VERSION = '3.9.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

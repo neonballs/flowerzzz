@@ -1,5 +1,5 @@
 {
- "version": "3.8.9",
+ "version": "3.9.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2398,6 +2398,14 @@
    "owner": "keyword",
    "sig": "int",
    "meaning": "whole number",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "int64",
+   "owner": "keyword",
+   "sig": "int64",
+   "meaning": "",
    "where": "man/fz.1"
   },
   {

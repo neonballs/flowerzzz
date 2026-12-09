@@ -184,8 +184,11 @@ check t_arrlib $'22\n5\n1\n9\n0\n0'
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
 checkclean t_mathlib2 $'1\n0\n9\n100\n0'
+check t_i64     $'1000000000000000000\n1000000000000000001\n9223372036854775807\n2147483648\n2000000000000000000\n2500000000000000000\n0\n1000000000000000007\n-2147483649\n500000000000000000\nv=1000000000000000000'
+check t_i64arr  $'3\n1000000000\n3000000000\n6000000000\n2000000000\n1000000000\n3000000000\ntrue\n1000000000\n6000000000\n3000000000\n3'
 
 checkerr e_hermetic   "hermetic"
+checkerr e_i64lit     "does not fit in int64"
 # visibility is mandatory and it says what it means
 checkerr e_vis_missing_skel  "skeleton 'Dog' needs overt or hermetic"
 checkerr e_vis_missing_field "field 'age' of skeleton 'Dog' needs overt or hermetic"

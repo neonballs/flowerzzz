@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.9.0 — the int64 type
+
+`int` is a C `int` (32-bit), so it wraps at 2,147,483,647. This release adds a
+real 64-bit signed integer, `int64`, backed by C `long long`, so counters can
+reach the quintillions: the range is -9,223,372,036,854,775,808 to
+9,223,372,036,854,775,807 (~9.22 quintillion).
+
+- **A new numeric type `int64`.** It is a peer of `int` in the type system and
+  sits in the widening lattice between `int` and `float`: `int -> int64 -> float`.
+  An `int` widens automatically into an `int64` anywhere (assignment, argument,
+  array literal element, `+=`, `return`), but `int64` never narrows to `int` —
+  that is a compile error, same rule `float` already follows.
+- **Literals.** An integer literal too big for 32 bits is typed `int64`
+  automatically; `2147483648` is an `int64`, `2147483647` is an `int`. A literal
+  past 2^63-1 is a compile error ("does not fit in int64").
+- **Overflow wraps silently**, exactly like `int` — no runtime trap. `9223372036854775807 + 1`
+  gives -9223372036854775808.
+- **Arithmetic and comparison** work across mixed `int`/`int64`/`float` operands.
+  Division and modulo use 64-bit guards (`fz_i64div`/`fz_i64mod`) that abort on /0.
+- **`int64[]` arrays** with the full method set: `push`, `pop`, `insert`, `remove`,
+  `len`, `sort`, `sum`, `avg`, `min`, `max`, `contains`/`has`, `find`, `first`,
+  `last`, `count`, `slice`, `concat`, `copy`, `fill`, `reverse`, `clear`, `unique`,
+  `shuffle`, `binary_search`. Indexing, `forall` iteration and copying all track
+  the element type.
+- **Printing, `to_string`, and string concatenation** (`"x=" + to_string(n)`,
+  `"n=" + n`) all format `int64` with `%lld`.
+
+New tests: `t_i64`, `t_i64arr`, `e_i64lit`. Suite: 151 passing.
+
 ## 3.8.9 — tasks in arrays
 
 A `horseback` expression is now a first-class value, so tasks can be gathered in
