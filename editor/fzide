@@ -391,7 +391,7 @@ class App:
         self.msg = ''
         self.err = False
         self.show_tree = True
-        self.auto_complete = True
+        self.auto_complete = False   # menu opens ONLY on Ctrl-Space
         self.show_out = False
         self.focus = 'edit'
         self.tree_sel = 0
@@ -1414,8 +1414,6 @@ class App:
                 buf.modified = True
         elif isinstance(ch, str) and ch.isprintable():
             self.insert_char(ch)
-            if ch.isalnum() or ch == '_':
-                self.maybe_auto_complete()
 
     def handle_normal(self, ch):
         # Ctrl-Space: start typing here and offer completions
