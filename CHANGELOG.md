@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.9.1 — int64 conversions
+
+- **`to_int64(x)`** — the way into the 64-bit range. Takes an `int`, `int64`,
+  `float` (truncates toward zero), or `string` (parses it); yields `int64`.
+  Float conversion aborts on NaN or out-of-range values; string conversion
+  aborts on a non-numeric string.
+- **`to_int(int64)`** now works — narrows back to `int`, wrapping like C `int`
+  (5000000000 → 705032704).
+- **`to_float(int64)`** now works — widens a 64-bit integer to `double`.
+- Only the *narrowing* directions must be written out; `int → int64` still
+  widens automatically.
+
+New tests: `t_conv`, `e_i64conv`. Suite: 153 passing.
+
 ## 3.9.0 — the int64 type
 
 `int` is a C `int` (32-bit), so it wraps at 2,147,483,647. This release adds a

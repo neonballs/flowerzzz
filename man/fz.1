@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.9.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.9.1" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -278,6 +278,24 @@ in the arithmetic of
 on floats there are six ways to land on one.  \fBto_int\fR also takes a
 string and parses it, the way \fBto_string\fR takes anything; leading and
 trailing blanks are ignored, and a string that is not a whole number aborts.
+.PP
+.B to_int64(x)
+moves a value into the 64-bit range: it takes an
+.BR int ,
+.BR int64 ,
+.B float
+(truncating toward zero), or a
+.B string
+(parsing it) and yields an
+.BR int64 .
+.B to_int
+also takes an
+.BR int64
+and narrows it back, wrapping like a C
+.BR int ,
+and
+.B to_float
+widens either integer width.  Only the narrowing directions must be written out.
 .B to_int
 and
 .B trunc

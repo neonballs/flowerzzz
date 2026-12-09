@@ -874,6 +874,31 @@ static int fz_float_to_int(double v, const char *f, int ln) {
     return (int)v;
 }
 
+static long long fz_float_to_int64(double v, const char *f, int ln) {
+    if (v != v) { fprintf(stderr, "fz: %s:%d: error: cannot convert NaN to int64\n", f, ln); exit(1); }
+    if (v >= 9223372036854775807.0 || v < -9223372036854775808.0) {
+        fprintf(stderr, "fz: %s:%d: error: %g is out of int64 range\n", f, ln, v);
+        exit(1);
+    }
+    return (long long)v;
+}
+
+static long long fz_str_to_int64(FzString *s, const char *file, int line) {
+    char b[64];
+    if (s->len >= (int)sizeof b) fz_panic("this string is too long to be an int64", file, line);
+    memcpy(b, s->data, (size_t)s->len);
+    b[s->len] = 0;
+    char *end = b;
+    long long v = strtoll(b, &end, 10);
+    while (*end && isspace((unsigned char)*end)) end++;
+    if (end == b || *end != 0) {
+        char m[192];
+        snprintf(m, sizeof m, "'%s' is not an int64", b);
+        fz_panic(m, file, line);
+    }
+    return v;
+}
+
 static double fz_fdiv(double a, double b, const char *f, int ln) {
     if (b == 0.0) { fprintf(stderr, "fz: %s:%d: error: float division by zero\n", f, ln); exit(1); }
     return a / b;

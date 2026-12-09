@@ -1,0 +1,12 @@
+exists int64 big = 5000000000;
+println(to_int(big));
+exists int small = 42;
+println(to_int64(small));
+println(to_int64(3.99));
+println(to_int64(-3.99));
+println(to_int64("9000000000000000000"));
+exists int64 n = 4000000000000000000;
+println(to_float(n));
+exists int64 parsed = to_int64("1234567890123");
+println(parsed * 2);
+println(to_int64(n) == n);

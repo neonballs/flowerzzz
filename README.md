@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.0**.
+Current version: **3.9.1**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -266,9 +266,18 @@ println(7 / 2);          // 3      integer division
 println(7 / 2.0);        // 3.5    float division
 println(to_int(3.9));    // 3      truncates toward zero
 println(to_float(7));    // 7.0    explicit widening
+println(to_int64(7));    // 7      into the 64-bit range
+println(to_int(5000000000)); // 705032704   int64 -> int wraps
 ```
 
 **`int` widens to `float` automatically. `float` never narrows to `int` implicitly** — use `to_int(x)`, `round(x)`, `floor(x)`, `ceil(x)`, or `trunc(x)`. `%` is disallowed on floats; use `fmod(x, y)`.
+
+**Moving between integer widths.** `to_int64(x)` takes an `int`, `int64`, `float`
+(truncates toward zero), or `string` (parses) and yields an `int64`. `to_int(x)`
+takes a `float`, `int64`, or `string` and yields an `int`; from `int64` it wraps
+like a C `int` (5000000000 → 705032704). `to_float(x)` widens either integer
+width to `double`. `int`→`int64` also happens automatically; the only conversions
+you must write out are the ones that *narrow*.
 
 ## Strings
 
@@ -458,7 +467,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.0
+## What's not in v3.9.1
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

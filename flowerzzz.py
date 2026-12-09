@@ -1230,6 +1230,7 @@ DOC = {
     ('global', 'fmod'): 'floating-point remainder; % is refused on floats',
     ('global', 'to_float'): 'widen to float',
     ('global', 'to_int'): 'truncate toward zero',
+    ('global', 'to_int64'): 'widen into a 64-bit integer',
     ('global', 'round'): 'nearest int, halves away from zero',
     ('global', 'floor'): 'nearest int at or below',
     ('global', 'ceil'): 'nearest int at or above',
@@ -1389,6 +1390,7 @@ STDLIB = {
     'to_int':   {'args': [('float',)], 'ret': ('int',),
                  'tmpl': 'fz_float_to_int(%s, __FILE__, __LINE__)'},
     'to_float': {'args': [('int',)], 'ret': ('float',), 'tmpl': '((double)(%s))'},
+    'to_int64': {'args': [('int',)], 'ret': ('int64',), 'tmpl': '((long long)(%s))'},
     'fmod':     {'args': [('float',), ('float',)], 'ret': ('float',), 'tmpl': 'fmod(%s, %s)'},
 
     # ---- rounding ----
@@ -4158,6 +4160,26 @@ class Compiler:
                     return self.hold('fz_str_to_int(%s, "%s", %d)'
                                      % (sargv[0][0], self.srcname(), node['line']),
                                      ('int',))
+                # to_int narrows an int64 back to int (wraps like C int).
+                if nm == 'to_int' and len(stypes) == 1 and stypes[0] == ('int64',):
+                    return self.hold('((int)(%s))' % sargv[0][0], ('int',))
+                # to_float widens int64 to double directly.
+                if nm == 'to_float' and len(stypes) == 1 and stypes[0] == ('int64',):
+                    return self.hold('((double)(%s))' % sargv[0][0], ('float',))
+                # to_int64 is polymorphic: int/int64 widen, float truncates,
+                # string parses. It is the way up into the 64-bit range.
+                if nm == 'to_int64' and len(stypes) == 1:
+                    t0 = stypes[0]; c0 = sargv[0][0]
+                    if t0 in (('int',), ('int64',)):
+                        return self.hold('((long long)(%s))' % c0, ('int64',))
+                    if t0 == ('float',):
+                        return self.hold('fz_float_to_int64(%s, __FILE__, __LINE__)' % c0,
+                                         ('int64',))
+                    if t0 == ('string',):
+                        return self.hold('fz_str_to_int64(%s, "%s", %d)'
+                                         % (c0, self.srcname(), node['line']), ('int64',))
+                    raise FzError("to_int64 needs an int, int64, float or string, not %s"
+                                  % tname(t0), node['line'])
                 sargv2 = []
                 for (c, tmp), pt, t in zip(sargv, spec['args'], stypes):
                     if not assignable(pt, t):
@@ -4602,7 +4624,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.9.0'
+VERSION = '3.9.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
