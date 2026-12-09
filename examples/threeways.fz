@@ -1,0 +1,177 @@
+// threeways.fz - the same integer workload on one core, on the thread pool,
+// and on the GPU, timed and printed. Nothing here is a comment explaining the
+// numbers; the numbers explain themselves.
+
+overt crunch(int x) : int {
+	exists int a = x + 1;
+	exists int k = 0;
+	while (k < 2000) {
+		a = (a * 1103515 + 12345) % 2147483;
+		k = k + 1;
+	}
+	return a;
+}
+
+overt chunk(int lo, int hi) : int {
+	exists int acc = 0;
+	exists int i = lo;
+	while (i < hi) {
+		acc = acc + crunch(i);
+		i = i + 1;
+	}
+	return acc;
+}
+
+overt now_ns() : int64 {
+	exists string raw = exec("date +%s%N");
+	exists string dig = raw.trim();
+	exists int64 v = to_int64(dig);
+	free(dig);
+	free(raw);
+	return v;
+}
+
+overt ms_part(int64 ns) : int64 {
+	return ns / 1000000;
+}
+
+overt us_part(int64 ns) : int64 {
+	return (ns / 1000) - ((ns / 1000000) * 1000);
+}
+
+overt pad3(int64 v) : string {
+	return pad_left(to_string(v), 3, "0");
+}
+
+overt stamp(string label, int64 ns) : void {
+	println("  " + pad_right(label, 22, " ") + pad_left(to_string(ms_part(ns)), 9, " ") + "." + pad3(us_part(ns)) + " ms");
+}
+
+overt tenths(int64 top, int64 bottom) : string {
+	if (bottom <= 0) { return "n/a"; }
+	exists int64 t = top * 10 / bottom;
+	return to_string(t / 10) + "." + to_string(t - (t / 10) * 10) + "x";
+}
+
+overt main() : void {
+	exists int N = 2000000;
+	exists string[] av = args();
+	if (av.len > 0) {
+		N = av[0].to_int();
+		if (N < 1000) { N = 1000; }
+	}
+	exists int PARTS = 16;
+	exists int SPAN = N / PARTS;
+	N = SPAN * PARTS;
+
+	println("");
+	println("=================================================================");
+	println(" threeways - one procedure, three engines");
+	println("=================================================================");
+	println(" workload   : crunch(i) for i in 0 .. " + to_string(N));
+	println(" inner loop : 2000 iterations of a linear congruential step");
+	println(" state      : int only, no allocation, no strings, no heap");
+	println(" device     : " + metal_device());
+	println(" parts      : " + to_string(PARTS) + " chunks of " + to_string(SPAN) + " elements");
+	println(" pool       : " + to_string(pool_threads()) + " horseback workers");
+	println(" clock      : one date(1) call per stamp, ~1.6 ms of overhead each");
+	println("");
+
+	exists int[] xs = [];
+	forall i in range (0, N) {
+		xs.push(i);
+	}
+
+	println("-----------------------------------------------------------------");
+	println(" 1. ONE CORE - a plain while loop, no threads, no card");
+	println("-----------------------------------------------------------------");
+	exists int64 c0 = now_ns();
+	exists int core_sum = 0;
+	exists int ci = 0;
+	while (ci < N) {
+		core_sum = core_sum + crunch(ci);
+		ci = ci + 1;
+	}
+	exists int64 c1 = now_ns();
+	exists int64 core_ns = c1 - c0;
+	stamp("one core", core_ns);
+	println("  checksum   : " + to_string(core_sum));
+	println("");
+
+	println("-----------------------------------------------------------------");
+	println(" 2. THREAD POOL - the same crunch, " + to_string(PARTS) + " horseback jobs");
+	println("-----------------------------------------------------------------");
+	exists int64 h0 = now_ns();
+	exists task k0 = horseback chunk(0 * SPAN, 1 * SPAN);
+	exists task k1 = horseback chunk(1 * SPAN, 2 * SPAN);
+	exists task k2 = horseback chunk(2 * SPAN, 3 * SPAN);
+	exists task k3 = horseback chunk(3 * SPAN, 4 * SPAN);
+	exists task k4 = horseback chunk(4 * SPAN, 5 * SPAN);
+	exists task k5 = horseback chunk(5 * SPAN, 6 * SPAN);
+	exists task k6 = horseback chunk(6 * SPAN, 7 * SPAN);
+	exists task k7 = horseback chunk(7 * SPAN, 8 * SPAN);
+	exists task k8 = horseback chunk(8 * SPAN, 9 * SPAN);
+	exists task k9 = horseback chunk(9 * SPAN, 10 * SPAN);
+	exists task k10 = horseback chunk(10 * SPAN, 11 * SPAN);
+	exists task k11 = horseback chunk(11 * SPAN, 12 * SPAN);
+	exists task k12 = horseback chunk(12 * SPAN, 13 * SPAN);
+	exists task k13 = horseback chunk(13 * SPAN, 14 * SPAN);
+	exists task k14 = horseback chunk(14 * SPAN, 15 * SPAN);
+	exists task k15 = horseback chunk(15 * SPAN, 16 * SPAN);
+	exists int thread_sum = wait (k0) + wait (k1) + wait (k2) + wait (k3) + wait (k4) + wait (k5) + wait (k6) + wait (k7) + wait (k8) + wait (k9) + wait (k10) + wait (k11) + wait (k12) + wait (k13) + wait (k14) + wait (k15);
+	exists int64 h1 = now_ns();
+	exists int64 thread_ns = h1 - h0;
+	stamp("thread pool", thread_ns);
+	println("  checksum   : " + to_string(thread_sum));
+	println("");
+
+	println("-----------------------------------------------------------------");
+	println(" 3. GPU - forge(crunch, ...) on the Arc, one call per element");
+	println("-----------------------------------------------------------------");
+	exists int64 g0 = now_ns();
+	exists metal m = metal_of(xs);
+	exists metal r = forge(crunch, m);
+	exists int[] out = thaw(r);
+	exists int gpu_sum = 0;
+	exists int gi = 0;
+	while (gi < N) {
+		gpu_sum = gpu_sum + out[gi];
+		gi = gi + 1;
+	}
+	exists int64 g1 = now_ns();
+	exists int64 gpu_ns = g1 - g0;
+	stamp("gpu (up + run + back)", gpu_ns);
+	println("  checksum   : " + to_string(gpu_sum));
+	println("");
+
+	println("=================================================================");
+	println(" RESULTS");
+	println("=================================================================");
+	stamp("one core", core_ns);
+	stamp("thread pool", thread_ns);
+	stamp("gpu", gpu_ns);
+	println("");
+	println("  threads vs one core : " + tenths(core_ns, thread_ns));
+	println("  gpu     vs one core : " + tenths(core_ns, gpu_ns));
+	println("  gpu     vs threads  : " + tenths(thread_ns, gpu_ns));
+	println("");
+
+	exists bool agree = (core_sum == thread_sum) && (thread_sum == gpu_sum);
+	if (agree) {
+		println("  all three checksums agree: " + to_string(core_sum));
+		println("  the engines are interchangeable; only the clock differs.");
+	} else {
+		println("  MISMATCH - core=" + to_string(core_sum) + " threads=" + to_string(thread_sum) + " gpu=" + to_string(gpu_sum));
+	}
+	println("");
+	println("  the gpu figure includes building the OpenCL kernel and moving");
+	println("  " + to_string(N) + " ints each way. on a workload this small that");
+	println("  overhead is a real share of the number above.");
+	println("");
+
+	free(out);
+	free(r);
+	free(m);
+	free(xs);
+	free(av);
+}

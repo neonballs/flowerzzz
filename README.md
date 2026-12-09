@@ -535,14 +535,44 @@ runs every program that never says `forge`; only the one that asks gets
 `fz: no OpenCL platform - is a driver installed?`. On Arch that is
 `ocl-icd` plus `intel-compute-runtime` for an Arc.
 
-Measured on an Arc A750 against 2,000,000 elements of a 2,000-iteration
-integer loop, all three producing the identical checksum:
+### The same procedure, three engines
+
+`examples/threeways.fz` writes one procedure — `crunch(x)`, a 2,000-iteration
+integer loop — and runs it three ways over the same 2,000,000 inputs: a plain
+`while` loop, sixteen `horseback` jobs, and one `forge` kernel. It times each
+with `date +%s%N` and prints the ratios, so the numbers are reproducible rather
+than remembered:
+
+```
+fz --run examples/threeways.fz          # 2,000,000 elements
+fz --run examples/threeways.fz 200000   # smaller: the GPU's fixed cost shows
+```
+
+Measured on an Arc A750, all three producing the identical checksum
+(`-161699020`):
 
 | | |
 |---|---|
-| one core | 11.3 s |
-| `horseback`, 8 threads | 1.22 s |
-| `forge`, one kernel | 0.043 s |
+| one core | 9.18 s |
+| `horseback`, 20 workers | 0.78 s |
+| `forge`, one kernel | 0.035 s |
+
+| comparison | |
+|---|---|
+| threads vs one core | 11.7x |
+| gpu vs one core | 258.7x |
+| gpu vs threads | 21.9x |
+
+The `forge` figure is the whole round trip: `metal_of` upload, kernel compile,
+execution, and `thaw` download. On a workload this small the fixed cost is a
+real share of it — run the 200,000-element version and the ratio against one
+core falls to about 107x, because the launch overhead does not shrink with the
+data. Above roughly a million elements it stops mattering. Below about ten
+thousand, `horseback` is the better tool.
+
+The clock itself costs something: `now_ns()` shells out to `date`, so each stamp
+carries about 1.6 ms of overhead. That is invisible next to nine seconds on one
+core and worth remembering next to a 35 ms GPU run.
 
 ## Cleanup & Contracts
 
@@ -624,7 +654,8 @@ fzfmt.py              source formatter (`fz fmt`)
 fzsearch.py           indexed documentation search (`fz search`)
 fz                    CLI wrapper script
 runtime/fz_runtime.h  C runtime: strings, arrays, maps, thread pool, alloc registry
-examples/             example programs (hello, loops, dog, strings, maps, tour, proof, etc.)
+examples/             example programs (hello, loops, dog, strings, maps, tour, proof,
+                      blacksmith, threeways, etc.)
 tests/run_tests.sh    test suite
 man/fz.1              compiler manual page
 man/fzlib.7           library reference manual page
