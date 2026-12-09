@@ -10,6 +10,9 @@ up — which is why it still felt broken.
 - **`Ctrl-Space`** opens the menu on demand, in insert *or* normal mode.
 - Auto mode never rewrites the line until you accept, so it cannot mangle what
   you typed. `auto_complete = False` restores explicit-only behaviour.
+- **Space never accepts.** Typing a space dismisses the menu and inserts the
+  space — no more silently committing a candidate. (`Tab`/`Enter` still accept;
+  other punctuation still completes-and-inserts.)
 - `fzide` on `PATH` is refreshed: run `make install` (or re-run from the
   checkout) to get the new build — the previous install predates the fix.
 

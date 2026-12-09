@@ -1351,6 +1351,12 @@ class App:
             if ch.isalnum() or ch == '_':
                 self.complete_typed(ch)
                 return
+            if ch.isspace():
+                # a space means "I'm done with this word": drop the menu and
+                # type the space — never silently accept a candidate
+                self.complete_close(restore=True)
+                self.insert_char(ch)
+                return
             self.complete_accept()                 # punctuation ends the word
 
         if ch == '\x1b':
