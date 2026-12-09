@@ -75,6 +75,19 @@ uninstall:
 	-rmdir -p $(DESTDIR)$(BINDIR) 2>/dev/null || true
 	@echo "removed from $(PREFIX)"
 
+slim: clean
+	@# single self-contained executable: compiler + formatter + search, no
+	@# python needed on the target machine. See README-slim.md.
+	@command -v pyinstaller >/dev/null || { echo "slim: needs pyinstaller (pip install pyinstaller)"; exit 1; }
+	@mkdir -p dist
+	pyinstaller --onefile --noconfirm --clean --name fz-slim \
+	    --add-data "$(CURDIR)/runtime/fz_runtime.h:runtime" \
+	    --add-data "$(CURDIR)/lib:lib" --add-data "$(CURDIR)/index.json:." --add-data "$(CURDIR)/man:man" \
+	    --hidden-import fzfmt --hidden-import fzsearch \
+	    --distpath dist --workpath build/slim --specpath build/slim \
+	    "$(CURDIR)/slim_main.py"
+	@echo "dist/fz-slim"
+
 dist: clean
 	@mkdir -p dist
 	@# archive tracked files only: tar -czf . would ship gitignored dirs
