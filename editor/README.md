@@ -29,7 +29,8 @@ jumps the cursor to the offending line and the message sits in the status bar.
 `ensure` — press `K` and get the matching passage from `docs/LIBS.md`,
 `README.md` or `man/fz.1` in a popup.
 
-**Completion that knows the language.** `Ctrl-N` completes from your own
+**Completion that knows the language.** The menu appears as you type (and on
+`Ctrl-Space`); it completes from your own
 buffers, the symbols declared in the file, and the compiler's own vocabulary —
 so `spl` finds `split` without you remembering it exists. The builtin list is
 not hard-coded: on startup fzide runs `fz --vocab` and loads every keyword,
@@ -57,10 +58,18 @@ colour.
 
 | key | |
 |---|---|
+| `Ctrl-Space` | open the menu on demand (insert **or** normal mode) |
 | `Ctrl-N` | next candidate (opens the menu if it is closed) |
 | `Ctrl-P` | previous candidate |
 | `Tab` | complete; press again to cycle |
+| `Enter` | accept the highlighted candidate |
 | `Esc` | close the menu, keeping the letters you typed |
+
+The menu **pops up on its own as you type** — start an identifier (two letters
+is enough) and the candidate list appears below the cursor, with your text left
+untouched. Keep typing to narrow it, `Tab` or `Enter` to accept, `Esc` to
+dismiss. `Ctrl-Space` forces it open any time. (Set `auto_complete = False` in
+the editor if you prefer the explicit-only behaviour.)
 
 It works mid-word, so `println(gre|eting)` completes the rest of the identifier
 without disturbing the text after the cursor. Sources, best first: names used in

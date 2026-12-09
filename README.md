@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.3**.
+Current version: **3.9.4**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -114,8 +114,8 @@ straight from the checkout:
 ```
 
 F5 builds and runs, errors jump to the offending line, `K` shows the docs for the
-word under the cursor, and `Ctrl-N` completes from your buffers, the file's own
-symbols, and the compiler's full vocabulary. That vocabulary is not hard-coded:
+word under the cursor, and completion pops up **as you type** (or on `Ctrl-Space`) from your buffers,
+the file's own symbols, and the compiler's full vocabulary. That vocabulary is not hard-coded:
 fzide runs `fz --vocab` at startup, so completion always matches the installed
 compiler. See `editor/README.md` for the key map.
 
@@ -494,7 +494,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.3
+## What's not in v3.9.4
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

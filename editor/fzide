@@ -391,6 +391,7 @@ class App:
         self.msg = ''
         self.err = False
         self.show_tree = True
+        self.auto_complete = True
         self.show_out = False
         self.focus = 'edit'
         self.tree_sel = 0
@@ -675,24 +676,47 @@ class App:
         groups.append((3, {w: 0 for w in TYPES}))
         return rank_candidates(prefix, groups)
 
-    def complete_open(self, back=False):
+    def complete_open(self, back=False, preview=True):
         buf = self.buf
         prefix, start = ident_prefix(buf.line(), buf.cx)
         items = self.candidates(prefix)
         if not items:
-            self.say('no completions for "%s"' % prefix, err=True)
+            if preview:
+                self.say('no completions for "%s"' % prefix, err=True)
             return
         self.comp = {'prefix': prefix, 'start': start,
-                     'items': items, 'idx': len(items) - 1 if back else 0}
+                     'items': items, 'idx': len(items) - 1 if back else 0,
+                     'auto': not preview}
+        if not preview:
+            # auto-popup: leave the typed text exactly as it is, just show the menu
+            return
         if back:
             self.complete_accept(close=False)
             self.comp['idx'] = len(items) - 1
             self.complete_preview()
 
+    def maybe_auto_complete(self):
+        """pop the menu as you type, without rewriting the line"""
+        if not getattr(self, 'auto_complete', True) or self.comp:
+            return
+        prefix, start = ident_prefix(self.buf.line(), self.buf.cx)
+        if len(prefix) < 2:
+            return
+        items = self.candidates(prefix)
+        if not items:
+            return
+        # nothing to offer if the only match is the word you already typed
+        if len(items) == 1 and items[0] == prefix:
+            return
+        self.comp = {'prefix': prefix, 'start': start, 'items': items,
+                     'idx': 0, 'auto': True}
+
     def complete_step(self, step):
         if not self.comp:
             self.complete_open(back=(step < 0))
             return
+        if self.comp.get('auto'):
+            self.comp['auto'] = False          # switching to preview mode
         n = len(self.comp['items'])
         self.comp['idx'] = (self.comp['idx'] + step) % n
         self.complete_preview()
@@ -742,6 +766,17 @@ class App:
     def complete_typed(self, ch):
         """a character arrived while the menu was open: extend the prefix"""
         c = self.comp
+        if c.get('auto'):
+            # the line already holds exactly what was typed; just extend it
+            self.insert_char(ch)
+            c['prefix'] += ch
+            items = self.candidates(c['prefix'])
+            if not items:
+                self.comp = None
+                return
+            c['items'] = items
+            c['idx'] = 0
+            return
         self.complete_restore()
         c['prefix'] += ch
         items = self.candidates(c['prefix'])
@@ -758,6 +793,19 @@ class App:
 
     def complete_backspace(self):
         c = self.comp
+        if c.get('auto'):
+            self.backspace()
+            c['prefix'] = c['prefix'][:-1]
+            if len(c['prefix']) < 2:
+                self.comp = None
+                return
+            items = self.candidates(c['prefix'])
+            if not items:
+                self.comp = None
+                return
+            c['items'] = items
+            c['idx'] = min(c['idx'], len(items) - 1)
+            return
         self.complete_restore()
         c['prefix'] = c['prefix'][:-1]
         if not c['prefix']:
@@ -1272,6 +1320,14 @@ class App:
     def handle_insert(self, ch):
         buf = self.buf
 
+        # Ctrl-Space: open the completion menu on demand
+        if ch == '\x00':
+            if self.comp:
+                self.complete_step(1)
+            else:
+                self.complete_open()
+            return
+
         # the completion menu gets first refusal on the keys that would
         # otherwise mean something else
         if self.comp:
@@ -1352,8 +1408,18 @@ class App:
                 buf.modified = True
         elif isinstance(ch, str) and ch.isprintable():
             self.insert_char(ch)
+            if ch.isalnum() or ch == '_':
+                self.maybe_auto_complete()
 
     def handle_normal(self, ch):
+        # Ctrl-Space: start typing here and offer completions
+        if ch == '\x00':
+            self.mode = 'INSERT'
+            if self.comp:
+                self.complete_step(1)
+            else:
+                self.complete_open()
+            return
         buf = self.buf
         self.comp = None
 

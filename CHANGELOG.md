@@ -1,3 +1,18 @@
+## 3.9.4 — completion you can actually see
+
+3.9.3 restored fzide and wired its completion to the compiler's vocabulary, but
+the menu only appeared on an explicit `Ctrl-N`. If you just typed, nothing came
+up — which is why it still felt broken.
+
+- **Auto-popup.** The candidate menu now appears on its own as you type an
+  identifier (two letters is enough). Your text is left exactly as typed; keep
+  typing to narrow, `Tab`/`Enter` to accept, `Esc` to dismiss.
+- **`Ctrl-Space`** opens the menu on demand, in insert *or* normal mode.
+- Auto mode never rewrites the line until you accept, so it cannot mangle what
+  you typed. `auto_complete = False` restores explicit-only behaviour.
+- `fzide` on `PATH` is refreshed: run `make install` (or re-run from the
+  checkout) to get the new build — the previous install predates the fix.
+
 ## 3.9.3 — fzide comes home, with live completion
 
 The bundled editor, `editor/fzide`, is back in the repository (it had drifted
