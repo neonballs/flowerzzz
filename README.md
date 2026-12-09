@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.7**.
+Current version: **3.9.8**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -494,7 +494,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.7
+## What's not in v3.9.8
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

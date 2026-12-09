@@ -372,6 +372,7 @@ HELP = [
     '    d/x cut  y yank     d w  d $  c w  y y',
     '    c change > < indent  u  undo  Ctrl-R  redo',
     '    o  swap ends        :w :q :wq :e FILE',
+    '    K  docs for word    :search QUERY  (fz search)',
     '    Esc  leave          :fmt [--spaces N] [--tabs] [FILE]',
     '',
     '  COMPLETION',
@@ -1013,12 +1014,36 @@ class App:
             self.layout()
         elif cmd in ('fmt', 'format'):
             self.format_buffer(arg)
+        elif cmd in ('search', 's', 'man'):
+            self.lang_search(arg)
 
         elif cmd == 'out':
             self.show_out = not self.show_out
             self.layout()
         else:
             self.say('unknown command: %s' % cmd, err=True)
+
+    def lang_search(self, query):
+        """`:search QUERY` — the language index, in the output pane."""
+        fz = self.fz()
+        if not fz:
+            self.say('cannot find fz (set $FZ)', err=True)
+            return
+        args = ['search'] + ([query] if query else [])
+        try:
+            p = subprocess.run([fz] + args, capture_output=True, text=True,
+                               timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.say('search failed: %s' % e, err=True)
+            return
+        body = (p.stdout + p.stderr).rstrip('\n').split('\n')
+        if not any(l.strip() for l in body):
+            body = ['no matches for %r' % query]
+        self.out = body
+        self.out_status = (p.returncode, p.returncode == 0, False)
+        self.show_out = True
+        self.layout()
+        self.say('search: %s  (F4 closes)' % (query or 'index'))
 
     def shell(self, cmd):
         try:

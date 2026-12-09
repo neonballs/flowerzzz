@@ -1,3 +1,14 @@
+## 3.9.8 — `:search`, the language index without leaving the editor
+
+`fz search` was only reachable from a shell. Now the editor can call it.
+
+- **`:search QUERY`** (also `:s QUERY`) runs `fz search` and drops the result
+  into the output pane, F4 to close. No query shows the type index.
+- `K` still shows the docs passage for the word under the cursor — `:search`
+  is the "I don't know what it's called" version.
+
+156 tests pass, `fzide --selfcheck` ok (34 cases).
+
 ## 3.9.7 — a real register, and vim's visual keys
 
 Paste existed but was a lie: `p` inserted one line and ignored whether you had
