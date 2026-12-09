@@ -191,6 +191,27 @@ def main():
             'args': [],
         })
 
+    # ---- task builtins: a task handle is a compiler-only type, so these carry
+    # their own signatures rather than living in STDLIB.
+    TASK_SIG = {
+        'send_off': 'void send_off(task)',
+        'is_done': 'bool is_done(task)',
+        'wait_any': 'int wait_any(task[] or task, ...)',
+    }
+    for name in getattr(fz, 'TASK_BUILTINS', ()):
+        row = byname.get(name, [{}])[0]
+        entries.append({
+            'kind': 'procedure',
+            'name': name,
+            'owner': 'global',
+            'sig': TASK_SIG.get(name, name + '(...)'),
+            'meaning': meaning('global', name),
+            'section': row.get('section', ''),
+            'file': row.get('file', ''),
+            'returns': '',
+            'args': [],
+        })
+
     # ---- methods, from the compiler's own error strings
     for typ, names in method_lists(src).items():
         for nm in names:

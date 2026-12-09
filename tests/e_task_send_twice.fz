@@ -1,0 +1,5 @@
+overt work(int n) : int { return n; }
+exists task t = work(1);
+send_off(t);
+send_off(t);
+println(to_string(wait (t)));

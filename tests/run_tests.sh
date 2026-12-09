@@ -181,6 +181,7 @@ check t_math   $'7\n3\n9\n10\n-1\n7\n1024\ntrue\ntrue'
 check t_round  $'2\n3\n-3\n-2\n2\n-3\n7\n3\n-2\n7\n2\n-2\n50\n-50\n1325\n3.14\n1235\n-1\n0.333\n6.4'
 check t_emptyarr $'0\n0\n0\n0\n0\ndone'
 check t_arrlib $'22\n5\n1\n9\n0\n0'
+checkclean t_arr_remove $'20\n2\n10\n30\naa 1'
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
 checkclean t_mathlib2 $'1\n0\n9\n100\n0'
@@ -287,6 +288,12 @@ checksetclean t_horseback_abandon $'not waiting\nnoisy'
 checkclean t_taskarr $'14\n4'
 checkclean t_taskarr_str $'hi\nhi\nhi\ndone'
 checkerr e_taskarr_mix "task of string"
+# a task built by a plain call does not start until it is sent off
+checkclean t_task_lazy $'built\nfalse\n42\n54\nfalse\ndone'
+checkclean t_task_sendfree $'built 2\nfreed'
+# wait_any reports whichever task came back first
+checkclean t_task_waitany $'scalar 1\narray 1\n-1'
+checkerr e_task_send_twice "already sent off"
 checksetclean t_nnx $'sigmoid(0) = 0.5\ndsigmoid(0.5) = 0.25\nneuron in range: true\nlayer in range: true\nzeros 7 / random 5: 7 5\nxor converged: true'
 checkerr e_horseback_twice "was already waited on"
 checkerr e_horseback_nottask "is not a task"

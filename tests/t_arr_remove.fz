@@ -1,0 +1,14 @@
+// remove(i) hands back the element it took out, and shifts the rest down
+exists int[] xs = [];
+xs.push(10); xs.push(20); xs.push(30);
+println(to_string(xs.remove(1)));
+println(to_string(xs.len));
+println(to_string(xs[0]));
+println(to_string(xs[1]));
+exists string[] ss = [];
+ss.push("aa"); ss.push("bb");
+exists string s = ss.remove(0);
+println(s + " " + to_string(ss.len));
+free(s);
+free(ss);
+free(xs);

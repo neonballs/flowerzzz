@@ -1003,6 +1003,14 @@ class Parser:
             if e['t'] != 'Call':
                 self.err('horseback needs a procedure call, like horseback work(x)')
             return {'t': 'HorsebackExpr', 'call': e, 'line': line}
+        if t[0] == 'KW' and t[1] == 'task':
+            # `task work(x)` builds a job without starting it: the handle is
+            # yours until send_off(t) or wait(t) starts it.
+            self.adv()
+            e = self.parse_postfix()
+            if e['t'] != 'Call':
+                self.err('task needs a procedure call, like task work(x)')
+            return {'t': 'TaskExpr', 'call': e, 'line': line}
         if t[0] == 'INT':
             self.adv(); return {'t': 'Int', 'v': int(t[1]), 'line': line}
         if t[0] == 'FLOAT':
@@ -1235,6 +1243,9 @@ DOC = {
     ('global', 'write_file'): 'write a string, replacing the file',
     ('global', 'args'): 'the program arguments, without the program name',
     ('global', 'pool_threads'): 'size of the horseback worker pool',
+    ('global', 'send_off'): 'start a task that was built but never sent',
+    ('global', 'is_done'): 'true once a sent task has finished',
+    ('global', 'wait_any'): 'index of whichever task finishes first, or -1',
     ('global', 'exit'): 'stop now with a status',
     ('global', 'fmod'): 'floating-point remainder; % is refused on floats',
     ('global', 'to_float'): 'widen to float',
@@ -1284,7 +1295,7 @@ DOC = {
     ('array', 'push'): 'append; a skeleton moves in, do not free it again',
     ('array', 'pop'): 'remove and return the last element',
     ('array', 'insert'): 'put a value at an index, shifting the rest up',
-    ('array', 'remove'): 'delete the element at an index',
+    ('array', 'remove'): 'remove and return the element at an index',
     ('array', 'clear'): 'drop every entry',
     ('array', 'reverse'): 'reverse in place',
     ('array', 'contains'): 'true if the value is present',
@@ -1439,6 +1450,11 @@ FSTDLIB = {
 METAL_BUILTINS = ('metal_of', 'forge', 'thaw', 'thaw_int', 'thaw_i64',
                   'thaw_float', 'metal_len', 'metal_device')
 
+# task builtins: real builtins, but a task handle is a compiler-only type, so
+# they are recognised by name in the call compiler rather than by a STDLIB
+# template. Listed here so `fz search` and the man-page audit can see them.
+TASK_BUILTINS = ('send_off', 'is_done', 'wait_any')
+
 # The handful of runtime helpers that are pure arithmetic, rewritten for the
 # device. Anything with a string or a heap allocation is deliberately absent:
 # a kernel that reaches for one gets a compile error, not a build log.
@@ -1563,7 +1579,7 @@ STR_METHODS = [
 MAP_METHODS = ['set', 'get', 'get_or', 'has', 'remove', 'clear', 'keys',
                'values', 'len']
 ARR_METHODS = [
-    'push', 'pop', 'insert', 'remove_at', 'clear', 'len', 'first', 'last',
+    'push', 'pop', 'insert', 'remove', 'remove_at', 'clear', 'len', 'first', 'last',
     'slice', 'count', 'concat', 'copy', 'fill', 'unique', 'shuffle',
     'binary_search', 'join', 'sum', 'avg', 'min', 'max', 'reverse', 'sort',
 ]
@@ -2103,7 +2119,7 @@ class Compiler:
         self.add_temp(tv, ('metal',))
         return (tv, ('metal',), tv)
 
-    def build_job(self, call, node, env, detached):
+    def build_job(self, call, node, env, detached, launch=True, how='horseback'):
         """C for one horseback call.
 
         The task struct holds the copied arguments, a mutex, a condition and
@@ -2111,11 +2127,19 @@ class Compiler:
         the worker that the waiter later waits on. detached=True is the plain
         `horseback f(x);` form: nobody will ever wait, so the worker frees the
         task and any result itself.
+
+        launch=False builds the job and fills in its arguments but never queues
+        it: the handle is a task that exists and has not started. send_off(t)
+        starts it; wait(t) starts it and blocks. `task f(x)` and a plain call on
+        the right of `exists task` both compile with launch=False, so nothing
+        runs until you say so.
         """
+        src, ln = self.srcname(), node['line']
         nm = call['name']
         if nm not in self.fn:
-            raise FzError("horseback can only send a procedure you wrote, and there "
-                          "is no procedure called '%s' - wrap it in one" % nm,
+            raise FzError("%s can only %s a procedure you wrote, and there "
+                          "is no procedure called '%s' - wrap it in one"
+                          % (how, 'send' if how == 'horseback' else 'build', nm),
                           node['line'])
         f = self.fn[nm]
         self.vis_ok(f, 'procedure', node['line'])
@@ -2162,6 +2186,7 @@ class Compiler:
 
         jb = ['typedef struct {',
               '    int detached;',
+              '    int launched;',
               '    pthread_mutex_t m;',
               '    pthread_cond_t c;',
               '    int done;']
@@ -2169,11 +2194,31 @@ class Compiler:
         if rt != ('void',):
             jb.append('    %s r;' % ctype(rt))
         jb.append('} %s;' % jn)
+        jb.append('static void %s_run(void *p);' % jn)
         jb.append('static void %s_drop(%s *t) {' % (jn, jn))
+        if frees:
+            # A task dropped before it ever ran still owns the arguments copied
+            # into it - the worker would have freed them after the call. Free
+            # them here, once, and only if the job never started.
+            jb.append('    if (!t->launched) {')
+            jb.extend('    ' + f for f in frees)
+            jb.append('    }')
         jb.append('    pthread_mutex_destroy(&t->m);')
         jb.append('    pthread_cond_destroy(&t->c);')
         jb.append('    fz_task_unlink(t);')
         jb.append('    free(t);')
+        jb.append('}')
+        jb.append('static void %s_send(%s *t, const char *f, int ln) {' % (jn, jn))
+        jb.append('    if (t->launched) fz_panic("task was already sent off", f, ln);')
+        jb.append('    t->launched = 1;')
+        jb.append('    fz_pool_submit(%s_run, t);' % jn)
+        jb.append('}')
+        jb.append('static int %s_done(%s *t) {' % (jn, jn))
+        jb.append('    if (!t->launched) return 0;')
+        jb.append('    pthread_mutex_lock(&t->m);')
+        jb.append('    int d = t->done;')
+        jb.append('    pthread_mutex_unlock(&t->m);')
+        jb.append('    return d;')
         jb.append('}')
         jb.append('static void %s_reap(void *p) {' % jn)
         jb.append('    %s *t = (%s *)p;' % (jn, jn))
@@ -2201,7 +2246,10 @@ class Compiler:
         jb.append('    pthread_cond_signal(&t->c);')
         jb.append('    pthread_mutex_unlock(&t->m);')
         jb.append('}')
-        jb.append('static %s %s_wait(%s *t) {' % (ctype(rt), jn, jn))
+        jb.append('static %s %s_wait(%s *t, const char *f, int ln) {'
+                  % (ctype(rt), jn, jn))
+        # waiting means "I want the result", so an unsent task starts here
+        jb.append('    if (!t->launched) %s_send(t, f, ln);' % jn)
         jb.append('    fz_pool_wait_done(&t->m, &t->c, &t->done);')
         if rt == ('void',):
             jb.append('    %s_drop(t);' % jn)
@@ -2215,22 +2263,31 @@ class Compiler:
         # underlying task, so a waited or dropped handle is never double-freed.
         jb.append('static void *%s_gwait(void *p) {' % jn)
         if rt == ('void',):
-            jb.append('    %s_wait((%s *)p);' % (jn, jn))
+            jb.append('    %s_wait((%s *)p, %s, %d);' % (jn, jn, cstr(src), ln))
             jb.append('    return NULL;')
         else:
             jb.append('    %s *t = (%s *)p;' % (jn, jn))
-            jb.append('    %s r = %s_wait(t);' % (ctype(rt), jn))
+            jb.append('    %s r = %s_wait(t, %s, %d);' % (ctype(rt), jn, cstr(src), ln))
             jb.append('    %s *box = (%s *)malloc(sizeof(%s));' % (ctype(rt), ctype(rt), ctype(rt)))
             jb.append('    *box = r;')
             jb.append('    return (void *)box;')
         jb.append('}')
         jb.append('static void %s_gdrop(void *p) {' % jn)
+        jb.append('    %s *t = (%s *)p;' % (jn, jn))
+        # dropping a task that never ran must not run it: discard, do not wait
+        jb.append('    if (!t->launched) { %s_drop(t); return; }' % jn)
         if rt == ('void',):
-            jb.append('    %s_wait((%s *)p);' % (jn, jn))
+            jb.append('    %s_wait(t, %s, %d);' % (jn, cstr(src), ln))
         else:
-            jb.append('    %s *t = (%s *)p;' % (jn, jn))
-            jb.append('    %s r = %s_wait(t);' % (ctype(rt), jn))
+            jb.append('    %s r = %s_wait(t, %s, %d);' % (ctype(rt), jn, cstr(src), ln))
             jb.append('    ' + free_stmt('r', rt))
+        jb.append('}')
+        jb.append('static void %s_gsend(void *p, const char *f, int ln) '
+                  '{ %s_send((%s *)p, f, ln); }' % (jn, jn, jn))
+        jb.append('static int %s_gdone(void *p) {' % jn)
+        jb.append('    %s *t = (%s *)p;' % (jn, jn))
+        jb.append('    if (!t->launched) return -1;   /* never sent off */')
+        jb.append('    return %s_done(t);' % jn)
         jb.append('}')
         self.jobs.extend(jb)
 
@@ -2239,10 +2296,15 @@ class Compiler:
                % (jn, tv, jn, jn, jn),
                'pthread_mutex_init(&%s->m, NULL);' % tv,
                'pthread_cond_init(&%s->c, NULL);' % tv,
-               '%s->detached = %d;' % (tv, 1 if detached else 0)]
+               '%s->detached = %d;' % (tv, 1 if detached else 0),
+               # an eager job is launched right here, so the flag must be set
+               # before the worker can reach _drop; a lazy one stays 0 until
+               # send_off or wait starts it
+               '%s->launched = %d;' % (tv, 1 if launch else 0)]
         for i, c in fills:
             out.append('%s->a%d = %s;' % (tv, i, c))
-        out.append('fz_pool_submit(%s_run, %s);' % (jn, tv))
+        if launch:
+            out.append('fz_pool_submit(%s_run, %s);' % (jn, tv))
         return out, ('task', rt, jn), tv
 
     def hold(self, code, t):
@@ -2253,6 +2315,124 @@ class Compiler:
         self.emit('%s %s = %s;' % (ctype(t), tv, code))
         self.add_temp(tv, t)
         return (tv, t, tv)
+
+    def wait_handle(self, tt, c):
+        """wait through a uniform handle: runtime-safe, marks it consumed"""
+        rt = tt[1]
+        if rt == ('void',):
+            self.emit('fz_task_handle_wait_box(%s);' % c)
+            return (None, ('void',), None)
+        tv = self.newtmp('r')
+        self.emit('void *%s_b = fz_task_handle_wait_box(%s);' % (tv, c))
+        self.emit('%s %s = *(%s *)%s_b;' % (ctype(rt), tv, ctype(rt), tv))
+        self.emit('free(%s_b);' % tv)
+        if is_owned(rt):
+            self.add_temp(tv, rt)
+        return (tv, rt, tv)
+
+    def do_wait(self, a, env):
+        """wait(t): blocks for the result, and starts the task if it was built
+        but never sent off - asking for the result implies wanting it run."""
+        ln, src = a.get('line', 0), self.srcname()
+        if a.get('t') == 'Var':
+            slot = env.get(a['name'])
+            if slot is None or slot[0][0] != 'task':
+                raise FzError("'%s' is not a task - only a horseback or task call "
+                              "that was given a handle can be waited on" % a['name'], ln)
+            tt, c = slot[0], slot[1]
+            if tt[2] == 'FzTaskH':
+                # a task from a task[] array: the runtime marks the handle
+                # consumed, so waiting twice and freeing the array are both safe
+                return self.wait_handle(tt, c)
+            if len(tt) > 3:
+                raise FzError("task '%s' was already waited on" % a['name'], ln)
+            holder = env
+            while holder is not None and a['name'] not in holder.vars:
+                holder = holder.parent
+            holder.vars[a['name']] = (tt + ('waited',), c)
+            rt, cn = tt[1], tt[2]
+            if rt == ('void',):
+                self.emit('%s_wait(%s, %s, %d);' % (cn, c, cstr(src), ln))
+                return (None, ('void',), None)
+            return self.hold('%s_wait(%s, %s, %d)' % (cn, c, cstr(src), ln), rt)
+        c, tt, _ = self.expr(a, env)
+        self.need(c, a)
+        if tt[0] != 'task':
+            raise FzError('wait needs a task, not %s' % tname(tt), ln)
+        if tt[2] != 'FzTaskH':
+            raise FzError('wait needs a task variable: wait(t)', ln)
+        return self.wait_handle(tt, c)
+
+    def wait_any(self, node, env):
+        """wait_any(tasks) or wait_any(a, b, ...): block until one of them has
+        finished and say which - the index of the argument that came back.
+        -1 when every handle in an array has already been waited on."""
+        ln, src = node['line'], self.srcname()
+        args = node['args']
+        if not args:
+            raise FzError('wait_any needs at least one task', ln)
+        if len(args) == 1:
+            c, t, _ = self.expr(args[0], env)
+            self.need(c, args[0])
+            if not (t[0] == 'array' and t[1][0] == 'task'):
+                raise FzError('wait_any needs a task[], or two or more tasks - it '
+                              'takes a single task only as an array', ln)
+            tv = self.newtmp('any')
+            self.emit('int %s = fz_task_any((FzTaskH **)%s->d, %s->len, %s, %d);'
+                      % (tv, c, c, cstr(src), ln))
+            return (tv, ('int',), None)
+        base = self.newtmp('any')
+        objs, fns = [], []
+        for i, a in enumerate(args):
+            c, t, _ = self.expr(a, env)
+            self.need(c, a)
+            if t[0] != 'task':
+                raise FzError('wait_any argument %d is %s, not a task'
+                              % (i + 1, tname(t)), ln)
+            fn = '%s_is%d' % (base, i)
+            if t[2] == 'FzTaskH':
+                body = ('    FzTaskH *h = (FzTaskH *)p;\n'
+                        '    if (!h || h->consumed) return 1;\n'
+                        '    int v = h->gdone(h->obj);\n'
+                        '    if (v < 0) fz_panic("wait_any: a task was never sent off - '
+                        'call send_off first", %s, %d);\n'
+                        '    return v;' % (cstr(src), ln))
+            else:
+                body = ('    %s *t = (%s *)p;\n'
+                        '    if (!t->launched) fz_panic("wait_any: a task was never sent '
+                        'off - call send_off first", %s, %d);\n'
+                        '    return %s_done(t);' % (t[2], t[2], cstr(src), ln, t[2]))
+            self.jobs.append('static int %s(void *p) {\n%s\n}' % (fn, body))
+            objs.append('(void *)%s' % c)
+            fns.append(fn)
+        tv = self.newtmp('any')
+        self.emit('void *%s_o[%d] = { %s };' % (tv, len(objs), ', '.join(objs)))
+        self.emit('int (*%s_f[%d])(void *) = { %s };'
+                  % (tv, len(fns), ', '.join(fns)))
+        self.emit('int %s = fz_pool_wait_any(%d, %s_o, %s_f, %s, %d);'
+                  % (tv, len(objs), tv, tv, cstr(src), ln))
+        return (tv, ('int',), None)
+
+    def task_method(self, o, ot, nm, node, env):
+        ln, src = node['line'], self.srcname()
+        if node['args']:
+            raise FzError('%s takes no arguments' % nm, ln)
+        handle = ot[2] == 'FzTaskH'
+        if nm == 'send_off':
+            if handle:
+                self.emit('fz_task_handle_send(%s, %s, %d);' % (o, cstr(src), ln))
+            else:
+                self.emit('%s_send(%s, %s, %d);' % (ot[2], o, cstr(src), ln))
+            return (None, ('void',), None)
+        if nm == 'is_done':
+            if handle:
+                return ('fz_task_handle_done(%s)' % o, ('bool',), None)
+            return ('%s_done(%s)' % (ot[2], o), ('bool',), None)
+        if nm == 'wait':
+            return self.do_wait(node['obj'], env)
+        raise FzError('a task has no procedure %r - it has send_off, is_done and wait'
+                      % nm, ln,
+                      help=did_you_mean(nm, ['send_off', 'is_done', 'wait']))
 
     def str_method(self, o, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -3217,13 +3397,32 @@ class Compiler:
             t = node['type']
             if t[0] == 'task':
                 init = node['init']
-                if init is None or init.get('t') != 'HorsebackExpr':
-                    raise FzError("a task must be given a horseback call: "
-                                  "exists task t = horseback work(x);", node['line'])
-                lines, tt, tv = self.build_job(init['call'], node, env, detached=False)
-                for ln in lines:
-                    self.emit(ln)
-                self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                if init is None:
+                    raise FzError("a task needs a job: exists task t = work(x);  "
+                                  "(it does not start until send_off(t) or wait(t))",
+                                  node['line'])
+                builds = init.get('t') in ('TaskExpr', 'HorsebackExpr') or (
+                    init.get('t') == 'Call' and init.get('name') in self.fn)
+                if builds:
+                    eager = init['t'] == 'HorsebackExpr'
+                    call = init if init['t'] == 'Call' else init['call']
+                    lines, tt, tv = self.build_job(
+                        call, node, env, detached=False, launch=eager,
+                        how='horseback' if eager else 'a task')
+                    for ln in lines:
+                        self.emit(ln)
+                    self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                else:
+                    # already a task: taking one out of a task[] array, say
+                    c, tt, _ = self.expr(init, env)
+                    self.need(c, init)
+                    if tt[0] != 'task':
+                        raise FzError("a task is built from a procedure call: "
+                                      "exists task t = work(x);  or taken from a "
+                                      "task[], not from %s" % tname(tt), node['line'])
+                    if is_owned(tt):
+                        c = self.unborrow(c, tt, init, node['line'], 'another task')
+                    self.emit('%s v_%s = %s;' % (ctype(tt), node['name'], c))
                 env.put(node['name'], tt)
                 self.flush()
                 return
@@ -3761,18 +3960,24 @@ class Compiler:
                                    col=node.get('col', 0))
             return (slot[1], slot[0], None)
 
-        if k == 'HorsebackExpr':
-            # `horseback f(x)` used as a value: run it as a captured job and wrap
-            # the per-site task in a uniform handle, so it can be pushed into a
-            # task[] array and waited on later with `wait(t)`.
-            lines, tt, tv = self.build_job(node['call'], node, env, detached=False)
+        if k in ('HorsebackExpr', 'TaskExpr'):
+            # `horseback f(x)` used as a value is a captured job that starts at
+            # once; `task f(x)` is the same job, built and not started. Either
+            # way it is wrapped in a uniform handle, so it can be pushed into a
+            # task[] array, sent off later and waited on with `wait(t)`.
+            eager = k == 'HorsebackExpr'
+            lines, tt, tv = self.build_job(node['call'], node, env, detached=False,
+                                           launch=eager,
+                                           how='horseback' if eager else 'a task')
             for ln in lines:
                 self.emit(ln)
             rt, jn = tt[1], tt[2]
             h = self.newtmp('task')
             self.emit('FzTaskH *%s = fz_task_handle(%s, '
-                      '(void *(*)(void *))%s_gwait, (void (*)(void *))%s_gdrop);'
-                      % (h, tv, jn, jn))
+                      '(void *(*)(void *))%s_gwait, (void (*)(void *))%s_gdrop, '
+                      '(void (*)(void *, const char *, int))%s_gsend, '
+                      '(int (*)(void *))%s_gdone);'
+                      % (h, tv, jn, jn, jn, jn))
             self.add_temp(h, ('task', rt, 'FzTaskH'))
             return (h, ('task', rt, 'FzTaskH'), h)
 
@@ -4047,6 +4252,8 @@ class Compiler:
             o = self.materialize(oc, ot)
             nm = node['name']
             ln, fsrc = node['line'], self.srcname()
+            if ot[0] == 'task':
+                return self.task_method(o, ot, nm, node, env)
             if ot == ('string',):
                 return self.str_method(o, nm, node, env)
             if ot[0] == 'map':
@@ -4086,7 +4293,9 @@ class Compiler:
                 if nm == 'pop':
                     if args: raise FzError('pop takes no arguments', ln)
                     return self.hold('%sfz_%sarr_pop(%s)' % (cast, kind, o), et)
-                if nm == 'remove':
+                if nm in ('remove', 'remove_at'):
+                    if len(args) != 1:
+                        raise FzError('%s takes one index' % nm, ln)
                     ic = want(0, ('int',), 'int index')
                     return self.hold('%sfz_%sarr_remove(%s, %s, "%s", %d)'
                                      % (cast, kind, o, ic, fsrc, ln), et)
@@ -4186,7 +4395,7 @@ class Compiler:
                         return ('fz_strarr_bsearch(%s, %s)' % (o, c), ('int',), None)
                     raise FzError('binary_search() needs a sorted int[] or string[], not %s' % tname(ot), ln)
                 raise FzError('an array has no procedure %r - it has push, pop, insert, '
-                              'remove, clear, reverse, contains, index_of, sort, len, '
+                              'remove, remove_at, clear, reverse, contains, index_of, sort, len, '
                               'first, last, slice, count, concat, copy, fill, unique, '
                               'shuffle, binary_search, join, sum, avg, min, max' % nm, ln,
                               help=did_you_mean(nm, ARR_METHODS),
@@ -4274,40 +4483,34 @@ class Compiler:
             if nm == 'wait':
                 if len(node['args']) != 1:
                     raise FzError("wait takes one task: wait(t)", node['line'])
+                return self.do_wait(node['args'][0], env)
+            if nm in ('send_off', 'is_done'):
+                if len(node['args']) != 1:
+                    raise FzError('%s takes one task: %s(t)' % (nm, nm), node['line'])
                 a = node['args'][0]
-                if a.get('t') != 'Var':
-                    raise FzError("wait needs a task variable: wait(t)", node['line'])
-                slot = env.get(a['name'])
-                if slot is None or slot[0][0] != 'task':
-                    raise FzError("'%s' is not a task - only a horseback call that was "
-                                  "given a handle can be waited on" % a['name'], node['line'])
-                tt = slot[0]
+                if a.get('t') == 'Var':
+                    slot = env.get(a['name'])
+                    if slot is None or slot[0][0] != 'task':
+                        raise FzError("'%s' is not a task" % a['name'], node['line'])
+                    tt, c = slot[0], slot[1]
+                else:
+                    c, tt, _ = self.expr(a, env)
+                    self.need(c, a)
+                    if tt[0] != 'task':
+                        raise FzError('%s needs a task, not %s' % (nm, tname(tt)), node['line'])
+                src, ln = self.srcname(), node['line']
                 if tt[2] == 'FzTaskH':
-                    # a task from a task[] array: wait through the uniform handle.
-                    # The runtime marks the handle consumed, so waiting twice and
-                    # freeing the array afterwards are both safe.
-                    rt = tt[1]
-                    if rt == ('void',):
-                        self.emit('fz_task_handle_wait_box(%s);' % slot[1])
+                    if nm == 'send_off':
+                        self.emit('fz_task_handle_send(%s, %s, %d);'
+                                  % (c, cstr(src), ln))
                         return (None, ('void',), None)
-                    tv = self.newtmp('r')
-                    self.emit('void *%s_b = fz_task_handle_wait_box(%s);' % (tv, slot[1]))
-                    self.emit('%s %s = *(%s *)%s_b;' % (ctype(rt), tv, ctype(rt), tv))
-                    self.emit('free(%s_b);' % tv)
-                    if is_owned(rt):
-                        self.add_temp(tv, rt)
-                    return (tv, rt, tv)
-                if len(tt) > 3:
-                    raise FzError("task '%s' was already waited on" % a['name'], node['line'])
-                holder = env
-                while holder is not None and a['name'] not in holder.vars:
-                    holder = holder.parent
-                holder.vars[a['name']] = (tt + ('waited',), slot[1])
-                rt, cn = tt[1], tt[2]
-                if rt == ('void',):
-                    self.emit('%s_wait(%s);' % (cn, slot[1]))
+                    return ('fz_task_handle_done(%s)' % c, ('bool',), None)
+                if nm == 'send_off':
+                    self.emit('%s_send(%s, %s, %d);' % (tt[2], c, cstr(src), ln))
                     return (None, ('void',), None)
-                return self.hold('%s_wait(%s)' % (cn, slot[1]), rt)
+                return ('%s_done(%s)' % (tt[2], c), ('bool',), None)
+            if nm == 'wait_any':
+                return self.wait_any(node, env)
             if nm == 'args':
                 if node['args']:
                     raise FzError('args() takes no arguments', node['line'])
@@ -4374,10 +4577,16 @@ class Compiler:
                 self.moved_check(a, node['line'], 'free')
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
-                if t[0] not in ('array', 'class', 'map', 'metal') and t != ('string',):
+                handle = t[0] == 'task' and len(t) > 2 and t[2] == 'FzTaskH'
+                if t[0] == 'task' and not handle:
+                    raise FzError('free() takes a task handle from a task[], not a '
+                                  'named task - a named task is freed when main ends',
+                                  node['line'])
+                if not handle and t[0] not in ('array', 'class', 'map', 'metal') \
+                        and t != ('string',):
                     raise FzError('free() only works on a string, an array, a map, a '
-                                  'skeleton or a metal - %s is not owned by anything'
-                                  % tname(t), node['line'])
+                                  'skeleton, a metal or a task handle - %s is not '
+                                  'owned by anything' % tname(t), node['line'])
                 self.emit(free_stmt(c, t))
                 # Assigning to an owned variable releases whatever it held, so a
                 # freed variable that is still pointing at the old block gets
@@ -4906,7 +5115,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.0.0'
+VERSION = '4.1.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

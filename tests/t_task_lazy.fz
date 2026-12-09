@@ -1,0 +1,19 @@
+// a task is built by a plain call and runs only when you send it off
+overt tick(int n) : int {
+	forall i in range (0, 50000) { }
+	return n * 6;
+}
+
+overt noisy() : void { println("ran"); }
+
+exists task a = tick(7);
+exists task b = tick(9);
+exists task never = noisy();
+
+println("built");
+println(to_string(a.is_done()));
+send_off(a);
+println(to_string(wait (a)));
+println(to_string(wait (b)));
+println(to_string(never.is_done()));
+println("done");

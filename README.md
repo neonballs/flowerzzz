@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.0.0**.
+Current version: **4.1.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -148,6 +148,9 @@ tooling consume to stay in sync with the compiler.
 | run a call on a worker thread | `horseback f(x);` |
 | collect its result later | `exists task t = horseback f(x);` … `wait(t)` |
 | collect many, wait in bulk | `task[] ts = []; ts.push(horseback f(x));` … `wait(t)` |
+| build a task without starting it | `exists task t = f(x);` … `send_off(t)` |
+| ask whether a task has finished | `t.is_done()` |
+| take whichever finished first | `wait_any(ts)` |
 | precondition / postcondition | `require e;` / `ensure e;` |
 | import a file | `use "path.fz";` |
 | interface | `trait Name { sig; }` |
@@ -429,6 +432,70 @@ free(jobs);                                   // waits for and discards anything
 
 All tasks in one array must share a result type (`task[]` holding `int` jobs is a distinct type from one holding `string` jobs), so `wait` is fully typed. Waiting through the array marks that handle consumed; freeing the array afterwards only frees the wrappers, never a task twice. Freeing a `task[]` that still holds unwaited jobs blocks until they finish, then discards their results.
 
+**Building a task without starting it (4.1.0).** A plain call on the right of `exists task` builds the job and stops there. `horseback` is the verb — it means *send it now* — so dropping it means the job exists and has not begun:
+
+```java
+overt square(int n) : int { return n * n; }
+overt noisy() : void { println("ran"); }
+
+exists task a = square(7);        // built, not running
+exists task b = square(9);        // built, not running
+exists task c = noisy();          // built, not running
+
+println(to_string(a.is_done()));  // false - nothing has started
+send_off(a);                      // now a is queued
+println(to_string(wait(a)));      // 49
+println(to_string(wait(b)));      // 81 - wait starts an unsent task
+println(to_string(c.is_done()));  // false - c never runs, and never prints
+```
+
+The same handle is an expression, `task f(x)`, so an array can hold jobs that are all still waiting to go. Three rules keep laziness from being a trap:
+
+* `wait(t)` on a task that was never sent off **starts it first**. Asking for the result implies wanting it run, so lazy is only ever a decision about *when* to spend the cores, never a way to lose work.
+* `send_off(t)` twice **aborts**. A second send is a scheduling bug, not a silent no-op.
+* A task that is dropped without ever running is freed **without running**. `free(jobs)` on an array of unsent tasks discards them; it does not quietly launch them.
+
+`send_off` and `is_done` are methods too (`t.send_off()`, `t.is_done()`), and the free-function forms work on array elements: `send_off(jobs[0])`.
+
+**Fan-in with `wait_any` (4.1.0).** `wait(t)` is a fence: it blocks on that one task, so waiting in order means a slow job at the front holds up results already finished behind it. `wait_any` returns whichever job came back first:
+
+```java
+overt crunch(int i) : int { return i * i; }
+
+exists task[] jobs = [];
+forall i in range(0, 8) {
+        jobs.push(task crunch(i));            // built, not started
+}
+forall t in jobs { send_off(t); }             // start them all
+
+exists int done = 0;
+while (done < jobs.len) {
+        exists int i = wait_any(jobs);        // index of a finished job
+        if (i < 0) { break; }                 // -1: everything collected
+        println(to_string(wait(jobs[i])));    // collect that one
+        done = done + 1;
+}
+
+free(jobs);
+```
+
+`wait_any` over a `task[]` returns an index into the array, or `-1` once every handle has been waited on — that `-1` is how the loop knows to stop. With separate handles, `wait_any(a, b)` returns `0` or `1`. It never launches anything: a task that was never sent off makes it abort rather than wait forever, because a hang is the worst possible way to find that typo. It also does not cancel the losers — the tasks you did not collect keep running and still need a `wait` or a `free`.
+
+`remove(i)` on any array hands back the element it took out and shifts the rest down, so a fan-out queue can be drained in any order:
+
+```java
+overt crunch(int i) : int { return i * i; }
+
+exists task[] pending = [];
+forall i in range(0, 3) { pending.push(task crunch(i)); }
+forall t in pending { send_off(t); }
+
+exists task t = pending.remove(0);
+println(to_string(wait(t)));      // 0
+free(t);
+free(pending);                    // waits for and discards the other two
+```
+
 ## The GPU: `blacksmith`
 
 `horseback` puts a procedure on a thread pool. `blacksmith` puts the same
@@ -639,7 +706,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.0.0
+## What's not in v4.1.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

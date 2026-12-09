@@ -1777,24 +1777,30 @@ static void fz_task_reap(void) {
 /* ---------------- task handles for arrays ----------------
    A horseback call compiles to a per-call-site struct with its own typed wait
    function, so its C type differs at every site. To let tasks share one array,
-   each handle is wrapped in this small uniform record carrying the two
-   operations the array needs: gwait blocks, frees the underlying task and
-   returns a malloc'd box holding the result (NULL for a void task); gdrop
-   blocks, frees the task and discards its result. A task[] is then just a
-   FzPtrArr of these. `consumed` marks a handle whose task was already waited
-   on, so freeing the array afterwards only frees the wrapper, never the task
-   twice. */
+   each handle is wrapped in this small uniform record carrying the operations
+   the array needs: gwait blocks, frees the underlying task and returns a
+   malloc'd box holding the result (NULL for a void task); gdrop frees the task,
+   discarding its result, and never starts a job that was never sent off; gsend
+   starts a task that was built but not launched; gdone reports 1 finished,
+   0 still running, -1 never sent off. A task[] is then just a FzPtrArr of
+   these. `consumed` marks a handle whose task was already waited on, so freeing
+   the array afterwards only frees the wrapper, never the task twice. */
 typedef struct FzTaskH {
     void *obj;
     void *(*gwait)(void *obj);
     void (*gdrop)(void *obj);
+    void (*gsend)(void *obj, const char *f, int ln);
+    int (*gdone)(void *obj);
     int consumed;
 } FzTaskH;
 
-static FzTaskH *fz_task_handle(void *obj, void *(*gw)(void *), void (*gd)(void *)) {
+static FzTaskH *fz_task_handle(void *obj, void *(*gw)(void *), void (*gd)(void *),
+                               void (*gs)(void *, const char *, int),
+                               int (*gdn)(void *)) {
     FzTaskH *h = (FzTaskH *)malloc(sizeof(FzTaskH));
     if (!h) fz_oom();
-    h->obj = obj; h->gwait = gw; h->gdrop = gd; h->consumed = 0;
+    h->obj = obj; h->gwait = gw; h->gdrop = gd; h->gsend = gs; h->gdone = gdn;
+    h->consumed = 0;
     return h;
 }
 
@@ -1811,6 +1817,20 @@ static void fz_task_handle_drop(FzTaskH *h) {
     if (!h) return;
     if (!h->consumed) h->gdrop(h->obj);
     free(h);
+}
+
+/* send_off on a handle: start a task that was built but never launched. A
+   second send, or a send after a wait, is a scheduling bug - say so. */
+static void fz_task_handle_send(FzTaskH *h, const char *f, int ln) {
+    if (!h) fz_panic("send_off on a task that is not there", f, ln);
+    if (h->consumed) fz_panic("task was already waited on", f, ln);
+    h->gsend(h->obj, f, ln);
+}
+
+static int fz_task_handle_done(FzTaskH *h) {
+    if (!h) return 0;
+    if (h->consumed) return 1;
+    return h->gdone(h->obj) == 1;
 }
 
 /* the element freer for a FzPtrArr used as task[] */
@@ -1942,6 +1962,52 @@ static void fz_pool_wait_done(pthread_mutex_t *m, pthread_cond_t *c, int *done) 
         if (ts.tv_nsec >= 1000000000) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000; }
         pthread_cond_timedwait(c, m, &ts);
         pthread_mutex_unlock(m);
+    }
+}
+
+/* Wait until any one of n tasks has finished and return its index; -1 when
+   every handle has already been waited on, so a fan-in loop can end. While
+   idle it runs queued jobs, so a one-thread pool still makes progress. A task
+   that was never sent off would spin here forever, so it panics instead. */
+static int fz_task_any(FzTaskH **hs, int n, const char *f, int ln) {
+    struct timespec rel;
+    int idle = 0;
+    for (;;) {
+        int live = 0;
+        for (int i = 0; i < n; i++) {
+            FzTaskH *h = hs[i];
+            if (!h || h->consumed) continue;
+            int d = h->gdone(h->obj);
+            if (d < 0)
+                fz_panic("wait_any was given a task that was never sent off - "
+                         "call send_off first", f, ln);
+            if (d) return i;
+            live = 1;
+        }
+        if (!live) return -1;
+        /* Unlike wait(t), stealing a queued job here would run one task to
+           completion before looking at the others, which defeats the point:
+           report whichever really finished first. The workers do the work;
+           only step in if the queue has sat untouched for a while, which is
+           how a one-thread pool waiting on itself still makes progress. */
+        rel.tv_sec = 0; rel.tv_nsec = 250000;
+        nanosleep(&rel, NULL);
+        if (++idle >= 16) { idle = 0; fz_pool_help(); }
+    }
+}
+
+/* the same for a handful of separate task variables, each with its own
+   "is it done?" test compiled at the call site */
+static int fz_pool_wait_any(int n, void **objs, int (**isdone)(void *),
+                            const char *f, int ln) {
+    struct timespec rel;
+    int idle = 0;
+    (void)f; (void)ln;
+    for (;;) {
+        for (int i = 0; i < n; i++) if (isdone[i](objs[i])) return i;
+        rel.tv_sec = 0; rel.tv_nsec = 250000;
+        nanosleep(&rel, NULL);
+        if (++idle >= 16) { idle = 0; fz_pool_help(); }
     }
 }
 

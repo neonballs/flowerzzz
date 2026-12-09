@@ -1,0 +1,25 @@
+// wait_any says which task came back first, not which was sent first
+overt spin(int n) : int {
+	exists int k = 0;
+	exists int acc = 0;
+	while (k < n) { k = k + 1; acc = acc + (random(0, 2) % 2); }
+	return acc;
+}
+
+exists task slow = spin(20000000);
+exists task fast = spin(200000);
+send_off(slow);
+send_off(fast);
+println("scalar " + to_string(wait_any(slow, fast)));
+wait (slow);
+wait (fast);
+
+exists task[] ts = [];
+ts.push(task spin(20000000));
+ts.push(task spin(200000));
+forall t in ts { send_off(t); }
+println("array " + to_string(wait_any(ts)));
+wait (ts[0]);
+wait (ts[1]);
+println(to_string(wait_any(ts)));
+free(ts);

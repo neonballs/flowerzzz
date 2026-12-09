@@ -1,0 +1,9 @@
+// freeing a task[] whose jobs were never sent off must not run them
+overt noisy(int n) : int { println("ran " + to_string(n)); return n; }
+
+exists task[] ts = [];
+ts.push(task noisy(1));
+ts.push(task noisy(2));
+println("built " + to_string(ts.len));
+free(ts);
+println("freed");

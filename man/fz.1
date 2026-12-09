@@ -410,7 +410,7 @@ _
 push	void a.push(T)	append; copied, or moved for a skeleton
 pop	T a.pop()	remove and return the last; aborts if empty
 insert	void a.insert(int, T)	insert before an index
-remove	T a.remove(int)	remove at an index, shifting the rest
+remove	T a.remove(int)	remove and return the element at an index; also remove_at
 clear	void a.clear()	drop every element, keep the array
 first	T a.first()	first; aborts if empty
 last	T a.last()	last; aborts if empty
@@ -497,7 +497,7 @@ _
 push	void a.push(T)	append; a skeleton moves in
 pop	T a.pop()	remove and return the last
 insert	void a.insert(int, T)	put at an index, shifting up
-remove	T a.remove(int)	remove at an index
+remove	T a.remove(int)	remove and return the element at an index
 clear	void a.clear()	drop every entry
 reverse	void a.reverse()	reverse in place
 sort	void a.sort()	ascending, in place (int/float/string)
@@ -1161,6 +1161,64 @@ consumed, so freeing the array afterwards frees only the wrappers. Freeing a
 .B task[]
 that still holds unwaited jobs blocks until they finish, then discards their
 results.
+.PP
+A task can also be built without being started. A plain call on the right of
+.B exists task
+builds the job and stops there:
+.BI "exists task " t " = " proc "( " args " );"
+is a task that exists and has not begun. Nothing runs until you start it, and a
+task that is never started never runs at all: it is freed with the arguments
+copied into it when
+.B main
+ends. The same handle is available as an expression,
+.BI "task " proc "( " args " )"
+so a
+.B task[]
+can hold jobs that are all still waiting to go.
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+send_off	void send_off(task)	start a task that was built but never sent
+is_done	bool is_done(task)	true once a sent task has finished
+wait_any	int wait_any(task[] or task, ...)	index of whichever finished first, or \-1
+.TE
+.PP
+.B send_off
+and
+.B is_done
+are methods too,
+.BR "t.send_off()"
+and
+.BR "t.is_done()" .
+Sending the same task twice aborts: a second send is a scheduling bug, not a
+silent no-op.
+.B wait
+on a task that was never sent off starts it first, so building a task lazily is
+only ever a decision about
+.I when
+to spend the cores, never a way to lose work.
+.PP
+.B wait_any
+is the fan-in primitive. Given a
+.B task[]
+it blocks until some element has finished and returns its index, which you
+then wait to collect the result:
+.B "int i = wait_any(ts);"
+and
+.BR "wait(ts\&[i\&]);" .
+It returns
+.B \-1
+once every handle in the array has been waited on, which is how a fan-in loop
+knows to stop. With separate handles,
+.B "wait_any(a, b)"
+returns 0 or 1. Unlike
+.BR wait ,
+it reports whichever job really finished first, so one slow task does not hold
+up the results behind it. A task that was never sent off makes
+.B wait_any
+abort rather than wait forever.
 .SH THE GPU: blacksmith
 .PP
 .B horseback

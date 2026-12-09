@@ -1,3 +1,36 @@
+## 4.1.0 — tasks you hold
+
+`horseback` meant two things at once: build the job and start it. Those are now
+separate, so a task can exist before it runs.
+
+* **A task that is built but not started.** A plain call on the right of
+  `exists task` builds the job and stops there — `exists task t = work(x);`
+  copies the arguments and queues nothing. `task f(x)` is the same thing as an
+  expression, so a `task[]` can hold jobs that are all still waiting to go.
+  `horseback` keeps its old meaning: it *sends*. Statement form still fires and
+  forgets; expression form still starts at once.
+* **`send_off(t)` / `t.send_off()`** starts a task that was built and never
+  sent. Sending twice aborts — a second send is a scheduling bug, not a no-op.
+* **`is_done(t)` / `t.is_done()`** reports whether a sent task has finished.
+  It peeks the flag under the task's mutex, so it is a hint, not a barrier.
+* **`wait(t)` starts an unsent task first.** Asking for the result implies
+  wanting it run, so lazy is a decision about *when* to spend the cores, never a
+  way to lose work.
+* **Dropping an unsent task does not run it.** The job is freed with the
+  arguments copied into it; `free(jobs)` on an array of unsent tasks discards
+  them. A task's arguments are freed exactly once, whether it ran or not.
+* **`wait_any(tasks)`** — the fan-in primitive. It blocks until some element of
+  a `task[]` has finished and returns that index; `-1` once every handle has
+  been waited on, which is how a fan-in loop ends. `wait_any(a, b)` over
+  separate handles returns 0 or 1. Unlike `wait`, it reports whichever job
+  really finished first, so one slow task does not hold up the results behind
+  it. It never launches anything: a task that was never sent off makes it abort
+  rather than spin forever, and it does not cancel the tasks you did not
+  collect.
+* **`remove(i)` returns what it took out**, on every array, and shifts the rest
+  down. `remove_at` is the same procedure under its old name.
+* `free()` now accepts a task handle taken out of a `task[]`.
+
 ## 4.0.0 — blacksmith: the GPU
 
 `horseback` puts a procedure on a thread pool. `blacksmith` puts the same

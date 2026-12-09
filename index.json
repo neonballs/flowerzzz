@@ -1,5 +1,5 @@
 {
- "version": "4.0.0",
+ "version": "4.1.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -409,6 +409,17 @@
    "owner": "array",
    "sig": "",
    "meaning": "append; a skeleton moves in, do not free it again",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "remove_at",
+   "owner": "array",
+   "sig": "",
+   "meaning": "",
    "section": "",
    "file": "",
    "returns": "",
@@ -1281,6 +1292,17 @@
   },
   {
    "kind": "procedure",
+   "name": "is_done",
+   "owner": "global",
+   "sig": "bool is_done(task)",
+   "meaning": "true once a sent task has finished",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "join",
    "owner": "global",
    "sig": "string join(string[], string)",
@@ -1566,6 +1588,17 @@
   },
   {
    "kind": "procedure",
+   "name": "send_off",
+   "owner": "global",
+   "sig": "void send_off(task)",
+   "meaning": "start a task that was built but never sent",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "shuffle",
    "owner": "global",
    "sig": "void a.shuffle()",
@@ -1756,6 +1789,17 @@
    "args": [
     "float"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "wait_any",
+   "owner": "global",
+   "sig": "int wait_any(task[] or task, ...)",
+   "meaning": "index of whichever task finishes first, or -1",
+   "section": "Control flow",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -4850,6 +4894,7 @@
     "push",
     "pop",
     "insert",
+    "remove_at",
     "clear",
     "reverse",
     "contains",
@@ -4958,6 +5003,9 @@
     "thaw_float",
     "metal_len",
     "metal_device",
+    "send_off",
+    "is_done",
+    "wait_any",
     "args",
     "shuffle",
     "last_index_of",
