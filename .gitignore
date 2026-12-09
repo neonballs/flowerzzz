@@ -1,9 +1,8 @@
-# ---- local-only: teaching material, browser toys, and the author's editor.
-#      None of these are needed to build or use the compiler.
+# ---- local-only: teaching material and browser toys.
+#      (editor/ now ships with the repo - see editor/fzide.)
 assignments/
 playground/
 playground2beta.html
-editor/
 
 # ---- build products
 *.o

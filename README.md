@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.2**.
+Current version: **3.9.3**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -105,8 +105,31 @@ It reports builtins missing from the man pages, phantom entries in the man pages
 
 ## Editor
 
-> **Not in this repository.** `fzide` is a local tool of the author's, kept out
-> of git on purpose. The compiler, runtime, libraries, man pages, and formatter are self-contained and do not require it.
+`editor/fzide` is a modal editor for flowerzzz — one Python file, no dependencies
+beyond `curses`. `make install` puts `fzide` on `PATH` next to `fz`; or run it
+straight from the checkout:
+
+```bash
+./editor/fzide examples/tour.fz
+```
+
+F5 builds and runs, errors jump to the offending line, `K` shows the docs for the
+word under the cursor, and `Ctrl-N` completes from your buffers, the file's own
+symbols, and the compiler's full vocabulary. That vocabulary is not hard-coded:
+fzide runs `fz --vocab` at startup, so completion always matches the installed
+compiler. See `editor/README.md` for the key map.
+
+## Vocabulary as JSON: `fz --vocab`
+
+```bash
+fz --vocab | jq .types        # every type name
+fz --vocab | jq .builtins     # every builtin procedure
+fz --vocab | jq .libs.jsonx   # a library's public names
+```
+
+`fz --vocab` prints the language vocabulary as JSON — keywords, types, builtins,
+and the public names of every `lib/*.fz` library. It is what fzide and other
+tooling consume to stay in sync with the compiler.
 
 ---
 
@@ -471,7 +494,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.2
+## What's not in v3.9.3
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

@@ -1,3 +1,25 @@
+## 3.9.3 — fzide comes home, with live completion
+
+The bundled editor, `editor/fzide`, is back in the repository (it had drifted
+out of git and rotted against the 3.9 language). It ships in the source tarball
+again and `make install` puts `fzide` on `PATH` next to `fz`.
+
+Its completion used to be hard-coded, so it never knew about `int64`, `task`,
+`pool_threads`, `use`, or any library procedure. That is fixed at the root: the
+compiler now answers a new flag,
+
+- **`fz --vocab`** — prints the language vocabulary as JSON: every keyword,
+  type, builtin, and the public names of all 18 libraries.
+
+fzide runs it at startup and folds the result into its completion tables, so the
+editor can never drift from the compiler again. `to_in` now offers `to_int` and
+`to_int64`; `Jso` offers `Json`; library procedures like `strx`'s `center` and
+`strip_prefix` complete too. If `fz` is not found, fzide falls back to an
+embedded vocabulary so it still works.
+
+The tarball and `make install` include the editor; `make test` still runs its
+34-case selfcheck.
+
 ## 3.9.2 — a leash for the thread pool
 
 `--threads N` used to be half-wired: it only set `FZ_THREADS` in the compiler's

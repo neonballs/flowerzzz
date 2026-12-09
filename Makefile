@@ -27,13 +27,11 @@ help:
 
 test:
 	@sh tests/run_tests.sh
-	@if [ -f editor/fzide ]; then $(PYTHON) editor/fzide --selfcheck; \
-	 else echo "fzide: selfcheck skipped (editor is local-only, not in the repo)"; fi
+	@$(PYTHON) editor/fzide --selfcheck
 
 # the bundled editor; opens the current directory
 ide:
-	@if [ -f editor/fzide ]; then $(PYTHON) editor/fzide $(wildcard *.fz); \
-	 else echo "no editor/fzide here - it is a local tool, not part of the repo"; fi
+	@$(PYTHON) editor/fzide $(wildcard *.fz)
 
 # Install the compiler, its runtime, the wrapper and the man page.
 # The wrapper resolves its own path through readlink -f, so it can be
@@ -91,7 +89,7 @@ slim:
 dist: clean
 	@mkdir -p dist
 	@# archive tracked files only: tar -czf . would ship gitignored dirs
-	@# (assignments/, editor/, playground/) that are local-only.
+	@# (assignments/, playground/) that are local-only.
 	git archive --prefix=$(PKG)/ -o dist/$(PKG).tar.gz HEAD
 	@echo "dist/$(PKG).tar.gz"
 	@ls -lh dist/$(PKG).tar.gz

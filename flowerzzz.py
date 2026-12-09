@@ -4634,7 +4634,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.9.2'
+VERSION = '3.9.3'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -4847,6 +4847,8 @@ def main():
                     help='silence every warning')
     ap.add_argument('--explain', metavar='CODE',
                     help='explain a diagnostic code, e.g. --explain FZ0002')
+    ap.add_argument('--vocab', action='store_true',
+                    help='print the language vocabulary (keywords, types, builtins, libs) as JSON and exit')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
     ap.add_argument('--threads', type=int, default=0,
                     help='cap the horseback worker pool (default: one per core)')
@@ -4879,6 +4881,36 @@ def main():
 
     if a.explain:
         sys.stdout.write(explain(a.explain) + '\n')
+        return 0
+    if a.vocab:
+        import json as _json
+        _libdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+        _libs = {}
+        if os.path.isdir(_libdir):
+            for _fn in sorted(os.listdir(_libdir)):
+                if not _fn.endswith('.fz'):
+                    continue
+                _stem = _fn[:-3]
+                _names = []
+                try:
+                    _src = open(os.path.join(_libdir, _fn), encoding='utf-8').read()
+                except OSError:
+                    _src = ''
+                for _m in re.finditer(r'^\s*(?:overt|hermetic)\s+(?:skeleton|choice|trait)\s+(\w+)', _src, re.M):
+                    _names.append(_m.group(1))
+                for _m in re.finditer(r'^\s*(?:overt|hermetic)\s+(\w+)\s*\(', _src, re.M):
+                    if _m.group(1) not in ('skeleton', 'choice', 'trait'):
+                        _names.append(_m.group(1))
+                _libs[_stem] = sorted(n for n in set(_names) if not n.startswith('_') and not n.startswith('fz_'))
+        _types = ['int', 'int64', 'float', 'bool', 'string', 'void', 'map', 'task']
+        _builtins = sorted(set(STDLIB) | set(FSTDLIB))
+        sys.stdout.write(_json.dumps({
+            'version': VERSION,
+            'keywords': sorted(KEYWORDS),
+            'types': _types,
+            'builtins': _builtins,
+            'libs': _libs,
+        }) + '\n')
         return 0
     if not a.file:
         ap.error('no input file (fz FILE, or --explain CODE)')
