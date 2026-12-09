@@ -1,0 +1,23 @@
+overt skeleton Token {
+        overt int n;
+        overt Token(int x) { my.n = x; }
+        overt step() : int { return my.n; }
+}
+
+overt skeleton Parser {
+        hermetic trait Step {
+                step() : int;
+        }
+        overt Parser() { }
+        hermetic apply(Step s) : int { return s.step() * 2; }
+        overt parse(int x) : int {
+                exists Token t = new Token(x);
+                exists int r = my.apply(t);
+                free(t);
+                return r;
+        }
+}
+
+exists Parser p = new Parser();
+println(to_string(p.parse(21)));
+free(p);

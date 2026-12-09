@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.8.0**.
+Current version: **3.8.5**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -369,6 +369,27 @@ overt deposit(int balance, int amount) : int {
 * **Modules (`use "file.fz";`):** Resolved relative to the including file, then the compiler/install `lib/` directories, then `$FZPATH`. Circular imports are detected and rejected.
 * **Traits (`trait`):** Structural interfaces monomorphised at compile time into static C functions (`fz_fn__Skeleton`) with zero dynamic dispatch.
 * **Sum Types (`choice` & `match`):** Tagged unions compiled to C `struct` + `union` values. `match` is checked for exhaustiveness at compile time.
+* **Nested traits & choices (3.8.5):** A `trait` or `choice` may be declared *inside* a skeleton body, where it is encapsulated. It must be `hermetic`, and only that skeleton's own methods can name it — the outside world has no syntax to reach it. This is how a skeleton keeps a private sum type or a private interface for its internals:
+
+  ```
+  overt skeleton Calc {
+          hermetic choice Op { Add(int a, int b); Mul(int a, int b); }
+          hermetic trait Step { step() : int; }
+          overt Calc() { }
+          overt combine(int x, int y, bool plus) : int {
+                  exists Op o = Op.Add(x, y);
+                  if (!plus) { o = Op.Mul(x, y); }
+                  match (o) {
+                          Add(a, b) => { return a + b; }
+                          Mul(a, b) => { return a * b; }
+                  }
+                  return 0;
+          }
+  }
+  ```
+
+  A nested type shadows a top-level one of the same simple name inside its skeleton, exactly like the standard-library shadowing rule. An `overt` method or field may not expose a nested hermetic type in its signature — that would hand the caller a value it cannot name, so it is a compile error.
+* **Generic methods (3.8.5):** A method may take a `trait` parameter. It is monomorphised per concrete argument skeleton (`Skel_method__Arg`) just like a generic procedure, so `s.step()` inside the body resolves to the real skeleton method. This is what makes a nested trait usable.
 
 ## Standard Libraries (`lib/`)
 
@@ -395,7 +416,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.8
+## What's not in v3.8.5
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 3.8.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 3.8.5" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1111,6 +1111,24 @@ tag and a union, copied on assignment, never heap allocated, never needing
 Switches on the tag and binds each variant's fields to locals. A missing variant
 is a compile error, not a silent
 .BR default .
+.TP
+.BI "hermetic trait " Name " { " signature "; ... }"
+.BI "hermetic choice " Name " { " Variant "(...); ... }"
+declared inside a skeleton body, a trait or choice is encapsulated: it belongs
+to that skeleton and only that skeleton's own methods may name it. It must be
+.B hermetic
+(a nested
+.B overt
+is rejected - an overt nested type could only be named from outside with a
+qualified name, which flowerzzz does not have). A nested type shadows a
+top-level one of the same simple name inside its skeleton, the way the standard
+library is shadowed. An
+.B overt
+procedure or field may not mention a nested hermetic type in its signature: the
+caller would receive a value it is forbidden to name, so that is a compile
+error. Because a method with a trait parameter is monomorphised per concrete
+argument skeleton, a nested trait is usable as a method parameter - the
+generated C calls the real skeleton method, with no vtable.
 .SH MEMORY
 There is no garbage collector and no destructor that runs behind your back.
 Three kinds of value are owned by you: a string produced by

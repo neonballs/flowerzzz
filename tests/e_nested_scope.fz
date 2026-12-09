@@ -1,0 +1,7 @@
+overt skeleton S {
+        hermetic choice C { A(int x); B(int y); }
+        overt S() { }
+}
+overt main() {
+        exists C c = C.A(1);
+}

@@ -1,0 +1,5 @@
+overt skeleton S {
+        trait T { step() : int; }
+        overt S() { }
+}
+overt main() { }

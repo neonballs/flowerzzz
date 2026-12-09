@@ -1,0 +1,23 @@
+overt skeleton Calc {
+        hermetic choice Op {
+                Add(int a, int b);
+                Mul(int a, int b);
+        }
+        overt Calc() { }
+        overt combine(int x, int y, bool plus) : int {
+                exists Op o = Op.Add(x, y);
+                if (!plus) {
+                        o = Op.Mul(x, y);
+                }
+                match (o) {
+                        Add(a, b) => { return a + b; }
+                        Mul(a, b) => { return a * b; }
+                }
+                return 0;
+        }
+}
+
+exists Calc c = new Calc();
+println(to_string(c.combine(3, 4, true)));
+println(to_string(c.combine(3, 4, false)));
+free(c);

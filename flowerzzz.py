@@ -670,11 +670,48 @@ class Parser:
                                % (name, name))
         self.expect('{')
         fields, methods, ctor = [], [], None
+        traits, choices = [], []
         while not self.at('}'):
             if self.tok()[0] == 'EOF': self.err("unexpected end of file - missing }")
             mvis = None
             if self.val() in ('overt', 'hermetic'):
                 mvis = self.adv()[1]
+            # a trait or choice may be declared inside the skeleton body: it is
+            # then encapsulated here and only this skeleton's own bodies may
+            # reach it.  Nesting is inherently about hiding, so it must be
+            # hermetic - an overt nested type would need a qualified name to
+            # be useful, and there is no such syntax.
+            if self.tok()[0] == 'KW' and self.tok()[1] in ('trait', 'choice'):
+                what = self.tok()[1]
+                nline = self.line()
+                if mvis is None:
+                    raise FzError("nested %s of skeleton '%s' needs hermetic before it"
+                                  % (what, name), nline,
+                                  help='write `hermetic %s ... {` inside the skeleton'
+                                       % what,
+                                  notes=['a nested %s lives inside its skeleton and is '
+                                         'reachable only from that skeleton\'s methods'
+                                         % what,
+                                         'declare it at the top level if you want it '
+                                         'open to the whole file'])
+                if mvis == 'overt':
+                    raise FzError("nested %s of skeleton '%s' cannot be overt - it is "
+                                  "encapsulated in its skeleton (say hermetic)"
+                                  % (what, name), nline,
+                                  notes=['an overt nested %s could only be named from '
+                                         'outside with a qualified name, and flowerzzz '
+                                         'has no such syntax' % what,
+                                         'top-level declarations are the way to share a '
+                                         '%s across files' % what])
+                if what == 'trait':
+                    nd = self.parse_trait()
+                    nd['vis'] = 'hermetic'; nd['owner'] = name
+                    traits.append(nd)
+                else:
+                    nd = self.parse_choice()
+                    nd['vis'] = 'hermetic'; nd['owner'] = name
+                    choices.append(nd)
+                continue
             # 'to_string' is a keyword, but it is also the one legal method
             # name we must accept here: a skeleton's printable face.
             if (self.tok()[0] == 'ID' or
@@ -734,8 +771,8 @@ class Parser:
         self.expect('}')
         return {'t': 'Skeleton', 'name': name, 'fields': fields,
                 'methods': methods, 'ctor': ctor, 'vis': vis,
+                'traits': traits, 'choices': choices,
                 'line': line, 'file': self.fname}
-
     def parse_block(self):
         line = self.line()
         self.expect('{')
@@ -1047,6 +1084,15 @@ def widen(code, src, dst):
 TYPENAMES = ['int', 'float', 'bool', 'string', 'void']
 
 
+def cname(name):
+    """Sanitise a language-level type name into a C identifier.
+
+    Nested traits and choices carry a dotted name like 'Parser.Token' so they
+    can live in the one flat symbol table; the dot cannot appear in a C
+    identifier, so every name that reaches generated C goes through here."""
+    return re.sub(r'[^0-9A-Za-z_]', '_', name)
+
+
 def tname(t):
     if t[0] == 'task': return 'task of %s' % tname(t[1])
     if t[0] == 'map': return 'map[%s, %s]' % (tname(t[1]), tname(t[2]))
@@ -1065,8 +1111,8 @@ def ctype(t):
         if e[0] == 'array': return 'FzArrArr *'
         return {'int': 'FzIntArr *', 'string': 'FzStrArr *', 'bool': 'FzBoolArr *',
                 'float': 'FzFloatArr *'}[e[0]]
-    if t[0] == 'class': return t[1] + ' *'
-    if t[0] == 'choice': return 'Fz' + t[1]
+    if t[0] == 'class': return cname(t[1]) + ' *'
+    if t[0] == 'choice': return 'Fz' + cname(t[1])
     return CT[t[0]]
 
 
@@ -2115,7 +2161,7 @@ class Compiler:
         return obj
 
     def choice_struct(self, ch):
-        out = ['struct Fz%s { int tag; union {' % ch['name']]
+        out = ['struct Fz%s { int tag; union {' % cname(ch['name'])]
         for v in ch['variants']:
             if not v['fields']:
                 continue
@@ -2147,12 +2193,117 @@ class Compiler:
             parts.append('.%s = %s' % (pn, widen(c, t, pt)))
             if tmp: self.escape(tmp)
         if parts:
-            lit = '(Fz%s){ .tag = %d, .u.v_%s = { %s } }' % (chname, idx, vname, ', '.join(parts))
+            lit = '(Fz%s){ .tag = %d, .u.v_%s = { %s } }' % (cname(chname), idx, vname, ', '.join(parts))
         else:
-            lit = '(Fz%s){ .tag = %d }' % (chname, idx)
+            lit = '(Fz%s){ .tag = %d }' % (cname(chname), idx)
         return self.hold(lit, ('choice', chname))
 
+    # ---- nested (encapsulated) traits and choices
+    _TYPECONST = ('class', 'choice', 'array', 'map', 'task',
+                  'int', 'float', 'bool', 'string', 'void')
+
+    def resolve_nested(self):
+        """Give every trait/choice nested in a skeleton a dotted name and scope
+        its references.
+
+        A nested type is stored as `Skel.Name` so it can share the one flat
+        symbol table without colliding with a top-level type of the same simple
+        name.  Inside the owning skeleton a bare `Name` means the nested one
+        (it shadows any global of that name, exactly like the stdlib shadowing
+        rule); outside it, a bare `Name` can never resolve to it.  That is the
+        encapsulation: the dotted name is unspellable in source, so a hermetic
+        nested type is reachable only from its own skeleton's bodies."""
+        # 1. mangle the declarations
+        for it in self.items:
+            if it['t'] != 'Skeleton':
+                continue
+            sk = it['name']
+            for nd in it.get('traits', []) + it.get('choices', []):
+                simple = nd['name']
+                nd['name'] = sk + '.' + simple
+                nd['owner'] = sk
+                nd['simple'] = simple
+        # 2. per-skeleton lookup of simple name -> dotted name
+        self.nested = {}
+        self.hermetic_nested = set()
+        for it in self.items:
+            if it['t'] != 'Skeleton':
+                continue
+            m = {}
+            for nd in it.get('traits', []) + it.get('choices', []):
+                m[nd['simple']] = nd['name']
+                self.hermetic_nested.add(nd['name'])
+            self.nested[it['name']] = m
+
+        def lookup(name, ctx):
+            if ctx is None:
+                return None
+            return self.nested.get(ctx, {}).get(name)
+
+        def rw_type(t, ctx):
+            if not isinstance(t, tuple) or not t:
+                return t
+            if t[0] == 'class':
+                m = lookup(t[1], ctx)
+                return ('class', m) if m else t
+            if t[0] == 'array':
+                return ('array', rw_type(t[1], ctx))
+            if t[0] == 'map':
+                return ('map', rw_type(t[1], ctx), rw_type(t[2], ctx))
+            if t[0] == 'task':
+                return ('task', rw_type(t[1], ctx)) + tuple(t[2:])
+            return t
+
+        def rw(o, ctx):
+            if isinstance(o, tuple):
+                if o and isinstance(o[0], str) and o[0] in self._TYPECONST:
+                    return rw_type(o, ctx)
+                if o and isinstance(o[0], tuple):          # (type, name, line)
+                    return (rw_type(o[0], ctx),) + tuple(o[1:])
+                return o
+            if isinstance(o, list):
+                return [rw(x, ctx) for x in o]
+            if isinstance(o, dict):
+                k = o.get('t')
+                # variant construction `Name.Variant(...)` and `Name.Variant`:
+                # the base is a Var holding the choice's name.
+                if (k in ('MethodCall', 'Field')
+                        and isinstance(o.get('obj'), dict)
+                        and o['obj'].get('t') == 'Var'):
+                    m = lookup(o['obj']['name'], ctx)
+                    if m:
+                        o['obj'] = dict(o['obj'], name=m)
+                for key in list(o.keys()):
+                    o[key] = rw(o[key], ctx)
+                return o
+            return o
+
+        # 3. rewrite with the right skeleton context
+        for it in self.items:
+            if it['t'] == 'Skeleton':
+                sk = it['name']
+                it['fields'] = rw(it['fields'], sk)
+                it['methods'] = rw(it['methods'], sk)
+                if it.get('ctor'):
+                    it['ctor'] = rw(it['ctor'], sk)
+                for nd in it.get('traits', []):
+                    rw(nd, sk)
+                for nd in it.get('choices', []):
+                    rw(nd, sk)
+            else:
+                rw(it, None)
+
+        # 4. hoist nested declarations so the normal registration and codegen
+        #    passes pick them up as if they were top-level
+        hoisted = []
+        for it in self.items:
+            if it['t'] == 'Skeleton':
+                hoisted.extend(it.get('traits', []))
+                hoisted.extend(it.get('choices', []))
+        self.items = self.items + hoisted
+
     def generate(self):
+        self.resolve_nested()
         for it in self.items:
             if it['t'] == 'Choice':
                 if it['name'] in self.ch:
@@ -2192,6 +2343,9 @@ class Compiler:
         self.check_hermetic_leaks()
         self.analyze_consumes()
         body = []
+        self.generic_methods = {}   # (skel, mname) -> (skel node, method node)
+        self.spec_methods = {}      # key -> specialised method node (with cname)
+        self.spec_queue = []        # (skelname, method node) awaiting emission
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
         self.queue = [f for f in self.fn.values() if not self.is_generic(f)]
         while self.queue:
@@ -2204,6 +2358,11 @@ class Compiler:
             f = self.queue.pop(0)
             self.emitted.append(f)
             body.extend(self.fn_body(f))
+        # monomorphised methods discovered while emitting bodies above
+        i = 0
+        while i < len(self.spec_queue):
+            sk, cm = self.spec_queue[i]; i += 1
+            body.extend(self.emit_method(sk, self.sk[sk], cm, cm['cname']))
         body.extend(mainlines)
 
         self.curfile = self.fname
@@ -2220,6 +2379,10 @@ class Compiler:
         head.append('')
         for s in self.sk.values(): head.extend(self.skel_struct(s))
         for s in self.sk.values(): head.extend(self.skel_protos(s))
+        for cm in self.spec_methods.values():
+            n = cm['owner']
+            mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in cm['params']])
+            head.append('static %s %s(%s);' % (ctype(cm['ret']), cm['cname'], mp))
         for f in self.emitted: head.append(self.fn_proto(f))
         for s in self.sk.values():
             head.append('static void fz_freeelem_%s(void *p) { %s_free((%s *)p); }'
@@ -2257,9 +2420,9 @@ class Compiler:
         """
         out = []
         for name in self.sk:
-            out.append('typedef struct %s %s;' % (name, name))
+            out.append('typedef struct %s %s;' % (cname(name), cname(name)))
         for name in self.ch:
-            out.append('typedef struct Fz%s Fz%s;' % (name, name))
+            out.append('typedef struct Fz%s Fz%s;' % (cname(name), cname(name)))
         return out
 
     def ctor_params(self, s):
@@ -2274,6 +2437,8 @@ class Compiler:
         if self.copyable(n):
             out.append('static %s *%s_copy(%s *my);' % (n, n, n))
         for m in s['methods']:
+            if self.is_generic(m):
+                continue          # monomorphised copies get their own protos
             mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in m['params']])
             out.append('static %s %s_%s(%s);' % (ctype(m['ret']), n, m['name'], mp))
         return out
@@ -2316,7 +2481,12 @@ class Compiler:
                                   "'%s' - another file could call it and still not be "
                                   "allowed to name the type" % (what, owner, nm),
                                   line, 0, home)
-
+                if nm in self.hermetic_nested:
+                    raise FzError("%s '%s' is overt but exposes hermetic %s '%s' - "
+                                  "it lives inside a skeleton and only that "
+                                  "skeleton's methods may name it"
+                                  % (what, owner, 'trait' if nm in self.tr else 'choice',
+                                     nm), line, 0, home)
         for s in self.sk.values():
             outer = s['vis']          # a member is only reachable if its skeleton is
             for f in s['fields']:
@@ -2426,6 +2596,52 @@ class Compiler:
             return False
         return params[idx][1] in h[key]
 
+    def emit_method(self, n, s, m, cname_override=None):
+        """Emit one method body as a C function returning the lines.
+
+        `cname_override` names a monomorphised copy of a generic method; the
+        parameters have already been substituted with the concrete skeleton."""
+        out = []
+        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
+        self.moved = {}
+        self.params = {nm for _, nm, _ in m['params']}
+        env = Env(cls=n)
+        env.vars['my'] = (('class', n), 'my')
+        seen = set()
+        for t, nm, ln in m['params']:
+            if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
+            if nm == 'my': raise FzError("a parameter cannot be called 'my'", ln)
+            seen.add(nm); env.put(nm, t)
+        self.block(m['body'], env)
+        if m['ret'] == ('void',):
+            self.emit('return;')
+        self.flush()
+        mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in m['params']])
+        fname = cname_override or ('%s_%s' % (n, m['name']))
+        out.append('static %s %s(%s) {' % (ctype(m['ret']), fname, mp))
+        out.extend(self.buf)
+        out.append('}')
+        return out
+
+    def specialise_method(self, skelname, m, mapping, line):
+        """Monomorphise a generic method for the concrete skeletons in `mapping`
+        (trait name -> skeleton name).  Returns the C function name to call."""
+        key = (skelname, m['name'], tuple(sorted(mapping.items())))
+        cm = self.spec_methods.get(key)
+        if cm is None:
+            trait_order = [pt[1] for pt, _, _ in m['params'] if self.is_trait(pt)]
+            suffix = '_'.join(mapping[t] for t in trait_order)
+            newp = [(('class', mapping[pt[1]]) if self.is_trait(pt) else pt, pn, pl)
+                    for pt, pn, pl in m['params']]
+            cm = {'name': m['name'], 'params': newp, 'ret': m['ret'],
+                  'body': m['body'], 'vis': 'hermetic', 'owner': skelname,
+                  'cname': '%s_%s__%s' % (skelname, m['name'], suffix),
+                  'line': m['line']}
+            self.spec_methods[key] = cm
+            self.spec_queue.append((skelname, cm))
+        return cm['cname']
+
+
     def skel_bodies(self, s):
         out, n = [], s['name']
         self.curfile = s.get('file', self.fname)
@@ -2464,27 +2680,14 @@ class Compiler:
         out.extend(self.buf)
         out.append('}')
 
-        # methods
+        # methods - a generic one (a trait parameter) is monomorphised on demand
+        # instead of being emitted once, so its body sees the concrete skeleton
+        # and `s.step()` resolves to a real method.
         for m in s['methods']:
-            self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
-            self.moved = {}
-            self.params = {nm for _, nm, _ in m['params']}
-            env = Env(cls=n)
-            env.vars['my'] = (('class', n), 'my')
-            seen = set()
-            for t, nm, ln in m['params']:
-                if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
-                if nm == 'my': raise FzError("a parameter cannot be called 'my'", ln)
-                seen.add(nm); env.put(nm, t)
-            self.block(m['body'], env)
-            if m['ret'] == ('void',):
-                self.emit('return;')
-            self.flush()
-            mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in m['params']])
-            out.append('static %s %s_%s(%s) {' % (ctype(m['ret']), n, m['name'], mp))
-            out.extend(self.buf)
-            out.append('}')
-
+            if self.is_generic(m):
+                self.generic_methods[(n, m['name'])] = (s, m)
+                continue
+            out.extend(self.emit_method(n, s, m))
         # destructor
         out.append('static void %s_free(%s *my) {' % (n, n))
         out.append('    if (!my) return;')
@@ -3587,6 +3790,46 @@ class Compiler:
                 raise FzError('%s has no procedures' % tname(ot), node['line'])
             m = self.method_of(ot[1], nm, node['line'], node.get('col', 0))
             self.check_vis(m, ot[1], env, node['line'])
+            if self.is_generic(m):
+                # a method with a trait parameter is monomorphised per concrete
+                # argument skeleton, so its body sees real methods, not the
+                # abstract trait.  Nested traits are only reachable here.
+                argv, mapping = [], {}
+                for i, (a, (pt, pn, _)) in enumerate(zip(node['args'], m['params'])):
+                    c, t, tmp = self.expr(a, env)
+                    self.need(c, a)
+                    if self.is_trait(pt):
+                        if t[0] != 'class' or t[1] not in self.sk:
+                            raise FzError("parameter '%s' of '%s' is %s, not a skeleton"
+                                          % (pn, nm, tname(pt)), node['line'])
+                        self.check_conforms(t[1], pt[1], node['line'])
+                        if pt[1] in mapping and mapping[pt[1]] != t[1]:
+                            raise FzError("cannot call '%s' - trait '%s' would need to be "
+                                          "both '%s' and '%s' in one call"
+                                          % (nm, pt[1], mapping[pt[1]], t[1]), node['line'])
+                        mapping[pt[1]] = t[1]
+                        cpt = ('class', t[1])
+                    else:
+                        if not assignable(pt, t):
+                            raise FzError("parameter '%s' of '%s' is %s, not %s"
+                                          % (pn, nm, tname(pt), tname(t)), node['line'])
+                        cpt = pt
+                    cw = widen(c, t, cpt)
+                    if self.consumes_arg(ot[1], nm, i):
+                        if self.is_elem(a) and tmp is None:
+                            cw = self.unborrow(cw, cpt, a, node['line'], 'this method')
+                        elif tmp is not None:
+                            self.escape(tmp)
+                        elif isinstance(a, dict) and a.get('t') == 'Var':
+                            self.mark_moved(a['name'], ot[1], node['line'])
+                    argv.append((cw, tmp))
+                fname = self.specialise_method(ot[1], m, mapping, node['line'])
+                call = '%s(%s)' % (fname, ', '.join([o] + [c for c, _ in argv]))
+                if m['ret'] == ('void',):
+                    self.emit('%s;' % call)
+                    return (None, ('void',), None)
+                return self.hold(call, m['ret'])
+
             if len(node['args']) != len(m['params']):
                 raise FzError("'%s' takes %d argument(s), you gave %d"
                               % (nm, len(m['params']), len(node['args'])), node['line'],
@@ -4217,7 +4460,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '3.8.0'
+VERSION = '3.8.5'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

@@ -1,0 +1,6 @@
+overt skeleton S {
+        hermetic trait T { step() : int; }
+        overt S() { }
+        overt use_it(T t) : int { return t.step(); }
+}
+overt main() { }

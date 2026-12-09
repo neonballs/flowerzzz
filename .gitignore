@@ -9,6 +9,7 @@ editor/
 *.o
 *.a
 dist/
+build/
 __pycache__/
 *.pyc
 

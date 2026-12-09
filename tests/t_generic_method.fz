@@ -1,0 +1,17 @@
+trait Speaker {
+        speak() : string;
+}
+overt skeleton Dog {
+        overt string name;
+        overt Dog(string n) { my.name = n; }
+        overt speak() : string { return my.name + " woof"; }
+}
+overt skeleton Hall {
+        overt Hall() { }
+        overt echo_it(Speaker s) : string { return s.speak(); }
+}
+exists Hall h = new Hall();
+exists Dog d = new Dog("Rex");
+exists string r = h.echo_it(d);
+println(r);
+free(r); free(d); free(h);

@@ -1,9 +1,9 @@
-# flowerzzz slim 3.8.0
+# flowerzzz slim 3.8.5
 
 One executable. Compiler, formatter and search in a single file, with no
 Python installation required on the target machine.
 
-This is the same code as the full flowerzzz 3.8.0 release — nothing was
+This is the same code as the full flowerzzz 3.8.5 release — nothing was
 rewritten. The compiler (`flowerzzz.py`), formatter (`fzfmt.py`) and search
 (`fzsearch.py`) are packaged into one ELF binary by PyInstaller, which embeds
 a CPython interpreter and the standard library it needs. You do not install
@@ -76,7 +76,7 @@ the formatter or the search tool.
 
 Built and tested on Arch Linux, x86-64, Python 3.14:
 
-* `fz-slim -v` -> `flowerzzz 3.8.0`
+* `fz-slim -v` -> `flowerzzz 3.8.5`
 * compiles and runs `examples/dog.fz`
 * `fz-slim fmt` reformats a file identically to the script version
 * `fz-slim search --audit` -> `56 builtins, 296 library procedures, 229 names

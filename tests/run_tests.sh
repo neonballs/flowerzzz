@@ -287,6 +287,13 @@ checkerr e_horseback_arity "'f' takes 1 argument(s), you gave 2"
 # ---- graphics: real SDL2, offscreen driver, no display required
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\ntrue\n0\nfalse'
 checkerr e_gfx_nolink "was not built with --gfx"
+check t_nested_choice $'7\n12'
+check t_nested_trait  $'42'
+check t_generic_method $'Rex woof'
+checkerr e_nested_overt "cannot be overt"
+checkerr e_nested_novis "needs hermetic"
+checkerr e_nested_scope "there exists no 'C' here"
+checkerr e_nested_leak_method "exposes hermetic trait"
 
 # ---- formatter: byte-exact against a fixture, idempotent, string-safe
 fmtstyle() {

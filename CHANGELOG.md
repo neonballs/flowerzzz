@@ -1,5 +1,52 @@
 # Changelog
 
+## 3.8.5 — nested traits & choices, and generic methods
+
+A `trait` or `choice` can now be declared **inside a skeleton body**, where it
+is encapsulated in that skeleton. It must be `hermetic`, and only that
+skeleton's own methods can name it — the dotted internal name is unspellable in
+source, so nothing outside can reach it.
+
+```
+overt skeleton Calc {
+        hermetic choice Op { Add(int a, int b); Mul(int a, int b); }
+        overt Calc() { }
+        overt combine(int x, int y, bool plus) : int {
+                exists Op o = Op.Add(x, y);
+                if (!plus) { o = Op.Mul(x, y); }
+                match (o) {
+                        Add(a, b) => { return a + b; }
+                        Mul(a, b) => { return a * b; }
+                }
+                return 0;
+        }
+}
+```
+
+* A nested type shadows a top-level type of the same simple name inside its
+  skeleton (the standard-library shadowing rule, extended to declarations).
+* An `overt` nested declaration is rejected: an encapsulated type that you
+  wanted to share belongs at the top level, and flowerzzz has no qualified
+  name syntax to reach it anyway.
+* An `overt` method or field may not mention a nested hermetic type in its
+  signature — that would hand the caller a value it cannot name, so it is a
+  compile error (`exposes hermetic trait/choice ...`).
+
+To make a nested **trait** actually useful, methods with a `trait` parameter
+are now **monomorphised**, the way generic procedures already were. A method
+`apply(Step s)` called with a `Token` produces `Skel_apply__Token`, whose body
+sees the real skeleton, so `s.step()` resolves to a direct call. This also
+fixes the older limitation where a method taking a trait could not be called
+with a concrete skeleton at all.
+
+Internals: type names that reach C are now sanitised through `cname()`, so a
+dotted nested name (`Calc.Op`) becomes a valid identifier (`FzCalc_Op`).
+
+Tests: `t_nested_choice`, `t_nested_trait`, `t_generic_method` (positive) and
+`e_nested_overt`, `e_nested_novis`, `e_nested_scope`, `e_nested_leak_method`
+(rejections). 145 tests pass.
+
+
 ## 3.8.0 — `whory` is now `overt`
 
 The public-visibility keyword is renamed. Nothing else about it changes: it
