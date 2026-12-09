@@ -1,3 +1,22 @@
+## 3.9.2 — a leash for the thread pool
+
+`--threads N` used to be half-wired: it only set `FZ_THREADS` in the compiler's
+own environment, so it worked under `--run` and vanished the moment you compiled
+a binary to run later. Now it bakes a default into the generated C.
+
+The pool size follows one precedence chain, highest first:
+
+1. **`FZ_THREADS`** in the environment — retune a shipped binary without a rebuild.
+2. **`--threads N`** at build time — compiled in as `FZ_DEFAULT_THREADS`.
+3. **One worker per online core** — the fallback.
+
+New builtin **`pool_threads() -> int`** reports the size before the pool starts
+(previously the runtime's accessor returned 0 until the first `horseback`), so a
+program can size its work up front: `exists int chunks = pool_threads() * 4;`.
+
+`fz --threads 4 app.fz && FZ_THREADS=8 ./app` builds a 4-thread default that an
+8-thread environment overrides.
+
 # Changelog
 
 ## 3.9.1 — int64 conversions

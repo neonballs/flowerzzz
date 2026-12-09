@@ -41,11 +41,16 @@ Default is the input filename with its extension replaced by
 The binary is written next to the C file with no extension.
 .TP
 .BI \-\-threads " N"
-Cap the horseback worker pool at
+Bake a default size of
 .I N
-threads instead of one per core. The pool is created on the first
+for the horseback worker pool into the generated binary (as
+.BR FZ_DEFAULT_THREADS ).
+At run time the
+.B FZ_THREADS
+environment variable overrides it; with neither, the pool holds one worker per
+online core. The pool is created on the first
 .B horseback
-statement; setting this changes nothing for a program that never uses one.
+statement, so a program that never uses one never starts a second thread.
 .TP
 .B \-\-emit-c
 Stop after writing the C file. Print its path to stdout. Do not invoke
@@ -240,6 +245,7 @@ seed	void seed(int)	set the generator seed
 fmod	float fmod(float, float)	remainder of two floats
 to_float	float to_float(int)	widen to float
 to_int	int to_int(float|string)	truncate, or parse a string
+to_int64	int64 to_int64(int|int64|float|string)	widen to the 64-bit range
 round	int round(float)	nearest int, halves away from zero
 floor	int floor(float)	nearest int at or below
 ceil	int ceil(float)	nearest int at or above
@@ -333,6 +339,7 @@ env	string env(string name)	environment value, or ""
 read_file	string read_file(path)	whole file; aborts if unreadable
 write_file	int write_file(path, text)	bytes written, or \-1
 args	string[] args()	the arguments, owned; no program name
+pool_threads	int pool_threads()	size of the horseback worker pool
 .TE
 .PP
 .B exec
@@ -1076,10 +1083,15 @@ runs on the calling thread, in order, exactly as before.
 The pool is created on the first
 .B horseback
 and holds
-.IR nproc " workers; set " FZ_THREADS " or pass " --threads " to change it. A
-program that never says
+.IR nproc " workers. To change it, pass " "\-\-threads\ N" " at build time (baked
+into the binary) or set
+.B FZ_THREADS
+at run time (which wins). A program that never says
 .B horseback
-never starts a second thread.
+never starts a second thread. Call
+.B pool_threads()
+to read the size before the first
+.BR horseback .
 .PP
 Arguments are deep-copied into the job, so a job never reads a value the caller
 still owns, and two jobs never see the same object. That removes the need for

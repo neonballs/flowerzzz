@@ -299,6 +299,18 @@ checkerr e_gfx_nolink "was not built with --gfx"
 check t_nested_choice $'7\n12'
 check t_nested_trait  $'42'
 check t_generic_method $'Rex woof'
+
+# pool_threads(): env FZ_THREADS beats the baked --threads default, which beats
+# one-per-core. Probe all three rungs against a fixed expectation.
+_pc() {
+  local got
+  got=$(python3 flowerzzz.py --no-warn $1 "tests/t_pool_threads.fz" --run 2>/dev/null)
+  if [ "$got" = "$2" ]; then echo "  PASS  $3"; pass=$((pass+1));
+  else echo "  FAIL  $3 (got "$got", wanted "$2")"; fail=$((fail+1)); fi
+}
+_pc "--threads 4"                 "4"  "pool_threads baked --threads"
+FZ_THREADS=2 _pc "--threads 4"    "2"  "pool_threads env beats --threads"
+_pc ""                            "$(nproc)" "pool_threads default nproc"
 checkerr e_nested_overt "cannot be overt"
 checkerr e_nested_novis "needs hermetic"
 checkerr e_nested_scope "there exists no 'C' here"

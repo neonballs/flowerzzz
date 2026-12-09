@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **3.9.1**.
+Current version: **3.9.2**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -346,6 +346,9 @@ exit(code) -> void             // terminate immediately
 env(name) -> string            // value or "" (owned)
 read_file(path) -> string      // aborts if unreadable (owned)
 write_file(path, text) -> int  // bytes written, or -1
+
+// Threads
+pool_threads() -> int          // size of the horseback worker pool (env > --threads > nproc)
 ```
 
 Optional SDL2 graphics builtins (`gfx_begin`, `gfx_clear`, `gfx_rect`, `gfx_pixel`, `gfx_line`, `gfx_present`, `gfx_now`, `gfx_delay`, `gfx_key`, `gfx_quit`, `gfx_width`, `gfx_height`, `gfx_end`) are enabled when compiling with `--gfx`.
@@ -369,11 +372,12 @@ Warnings run on every build without blocking compilation (`-W` / `--no-warn` sil
 
 ## Threads: `horseback`
 
-`horseback` dispatches a user-defined procedure call to a worker thread pool (default size: CPU core count, configurable via `FZ_THREADS` or `--threads N`):
+`horseback` dispatches a user-defined procedure call to a worker thread pool. Size precedence: the `FZ_THREADS` environment variable (runtime) beats a default baked in with `--threads N` (build time), which beats one worker per core. `pool_threads()` reads the count before the pool starts, so a program can size its work to the pool:
 
 ```java
 overt square(int n) : int { return n * n; }
 
+println(to_string(pool_threads()));       // e.g. 8: env > --threads > nproc
 horseback square(5);                      // fire-and-forget; result freed automatically
 exists task t = horseback square(7);      // capture handle
 println(to_string(wait(t)));              // blocks until complete -> 49
@@ -467,7 +471,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v3.9.1
+## What's not in v3.9.2
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.

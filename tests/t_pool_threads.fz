@@ -1,0 +1,4 @@
+// pool_threads() reports the pool size: env > baked default > cores.
+overt main() : void {
+        println(to_string(pool_threads()));
+}

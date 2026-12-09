@@ -1843,6 +1843,9 @@ static int  fz_pool_n = 0;
 static pthread_t fz_pool[FZ_MAX_THREADS];
 
 static int fz_thread_want(void) {
+    /* precedence: FZ_THREADS env (runtime override) >
+       FZ_DEFAULT_THREADS (baked in by `fz --threads N` at build time) >
+       one worker per online core. */
     const char *e = getenv("FZ_THREADS");
     if (e && *e) {
         int v = atoi(e);
@@ -1850,6 +1853,14 @@ static int fz_thread_want(void) {
         if (v > FZ_MAX_THREADS) v = FZ_MAX_THREADS;
         return v;
     }
+#ifdef FZ_DEFAULT_THREADS
+    {
+        int v = FZ_DEFAULT_THREADS;
+        if (v < 1) v = 1;
+        if (v > FZ_MAX_THREADS) v = FZ_MAX_THREADS;
+        return v;
+    }
+#endif
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     if (n < 1) n = 1;
     if (n > FZ_MAX_THREADS) n = FZ_MAX_THREADS;
@@ -1986,7 +1997,12 @@ static void fz_pool_shutdown(void) {
     fz_pool_n = 0;
 }
 
-static int fz_pool_threads(void) { return fz_pool_started ? fz_pool_n : 0; }
+/* the worker count: the live count once the pool has started, otherwise the
+   number it *would* start with (env > baked default > cores). So a program can
+   size its work before the first horseback. */
+static int fz_pool_threads(void) {
+    return fz_pool_started ? fz_pool_n : fz_thread_want();
+}
 
 
 /* ---------------- graphics (optional, -DFZ_GFX) ----------------

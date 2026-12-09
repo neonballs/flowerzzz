@@ -1,5 +1,5 @@
 {
- "version": "3.9.0",
+ "version": "3.9.2",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1379,6 +1379,17 @@
   },
   {
    "kind": "procedure",
+   "name": "pool_threads",
+   "owner": "global",
+   "sig": "int pool_threads()",
+   "meaning": "size of the horseback worker pool",
+   "section": "Process and files",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "pow",
    "owner": "global",
    "sig": "int pow(int, int)",
@@ -1627,8 +1638,8 @@
    "owner": "global",
    "sig": "int64 to_int64(int)",
    "meaning": "widen into a 64-bit integer",
-   "section": "",
-   "file": "",
+   "section": "Mathematics",
+   "file": "fz.1",
    "returns": "int64",
    "args": [
     "int"
@@ -4653,6 +4664,7 @@
     "pow",
     "random",
     "seed",
+    "pool_threads",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",
@@ -4795,6 +4807,7 @@
     "pow",
     "random",
     "seed",
+    "pool_threads",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",
