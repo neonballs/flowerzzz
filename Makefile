@@ -18,7 +18,7 @@ VERSION    := $(shell awk -F"'" '/^VERSION = /{print $$2}' flowerzzz.py)
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 
-.PHONY: all test ide install uninstall dist clean help fmt
+.PHONY: all test ide install uninstall dist slimdist slim clean help fmt
 
 all: test
 
@@ -85,6 +85,18 @@ slim:
 	    --distpath dist --workpath build/slim --specpath build/slim \
 	    "$(CURDIR)/slim_main.py"
 	@echo "dist/fz-slim"
+
+# the slim release: one executable plus docs and examples, no python needed.
+# separate from `dist` because `dist` starts with `clean`, which would delete
+# dist/fz-slim out from under us.
+slimdist: slim
+	@rm -rf build/slimstage && mkdir -p build/slimstage/$(PKG)-slim/examples
+	@cp dist/fz-slim build/slimstage/$(PKG)-slim/fz-slim
+	@cp README.md README-slim.md CHANGELOG.md build/slimstage/$(PKG)-slim/
+	@cp examples/*.fz build/slimstage/$(PKG)-slim/examples/
+	@cp runtime/fz_runtime.h build/slimstage/$(PKG)-slim/examples/
+	@tar -czf dist/$(PKG)-slim.tar.gz -C build/slimstage $(PKG)-slim
+	@echo "dist/$(PKG)-slim.tar.gz"
 
 dist: clean
 	@mkdir -p dist
