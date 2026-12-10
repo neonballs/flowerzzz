@@ -42,6 +42,10 @@ run time with the source line. A stepped range is an ordinary `int[]`.
 `bool`; the counter is scoped to the loop and cannot shadow an outer name; and
 `continue` runs the step first, so a skipped increment cannot spin forever.
 
+```
+fz examples/loopkinds.fz --run
+```
+
 ## Tasks you hold (4.2.0)
 
 `horseback` sends a job immediately. Dropping the keyword builds the job and
