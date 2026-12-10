@@ -52,6 +52,36 @@ online core. The pool is created on the first
 .B horseback
 statement, so a program that never uses one never starts a second thread.
 .TP
+.B \-\-net
+Compile the network builtins
+.RB ( net_listen ,
+.BR net_connect ,
+.BR net_accept ,
+.BR net_recv ,
+.BR net_send ,
+.BR net_close ,
+.BR net_timeout ,
+.BR net_peer ,
+.BR net_last_error )
+and link the socket layer. Without it the whole block is absent from the
+generated C, exactly as the graphics block is absent without
+.BR \-\-gfx .
+A program that calls one of them without the flag is a compile error naming
+the builtin, not a link error naming a symbol.
+.TP
+.B \-\-debug
+Build with
+.B \-g
+and emit
+.B #line
+markers naming the
+.B .fz
+file, so a debugger and a sanitiser report the line you wrote rather than the
+line of generated C. The optimisation level is clamped to
+.B \-Og
+in this mode: an inlined procedure has no breakpoint to set, and a debug build
+you cannot stop in is a debug build that lied to you.
+.TP
 .B \-\-emit-c
 Stop after writing the C file. Print its path to stdout. Do not invoke
 .BR gcc .
@@ -450,7 +480,7 @@ lb lb lb
 l l l.
 Name	Signature	Meaning
 _
-substr	string s.substr(int from, int len)	slice, clamped at the end
+substr	string s.substr(int from, int end)	slice [from, end), clamped
 index_of	int s.index_of(string)	first position, or \-1
 last_index_of	int s.last_index_of(string)	last position, or \-1
 contains	bool s.contains(string)	true if it appears
@@ -607,6 +637,72 @@ read_int	int read_int()	one integer; 0 if none could be read
 .PP
 .B read_line
 returns an owned string you must free.
+.SS Results
+.B lib/result.fz
+gives a failure you have to look at. There are no exceptions: a bad index
+aborts the program. That is right for a batch job and wrong for a server, so a
+fallible procedure returns a
+.B Result
+and the caller matches on it. A match on a choice is total, so there is no way
+to reach the value without saying what happens when it is not there.
+.PP
+.RS 4
+.EX
+use "result.fz";
+
+match (parse_port(text)) {
+    Ok(n)  => { println("port " + n); }
+    Err(w) => { println("no: " + w); }
+}
+.EE
+.RE
+.PP
+.B ok ,
+.BR err ,
+.BR is_ok ,
+.BR is_err ,
+.BR or_else ,
+.BR reason
+and
+.B int_or
+are the whole of it. The payload is a string; a number is parsed by
+.BR int_or ,
+which rejects trailing rubbish, so
+.B "12abc"
+is an error rather than twelve.
+.SS Networking
+.B lib/net.fz
+is HTTP on top of the
+.B net_*
+builtins, and needs
+.BR \-\-net .
+.B read_request
+reads a request head,
+.B request_method
+and
+.B request_path
+take it apart,
+.B http_respond
+writes a reply,
+.B http_get
+is the client side, and
+.B status_of
+and
+.B body_of
+read a reply apart. Nothing in the file panics: a refused connection or a
+reset peer comes back as an
+.BR Err ,
+because a server that dies on one malformed request is not a server.
+.PP
+One trap is worth naming, because it is a hundred-percent CPU spin and not a
+crash: a failed
+.B net_accept
+returns at once, so a loop that treats it as
+.B continue
+never makes progress and never prints why. Treat a failed accept as a reason
+to count a failure and give up after a few, and check the descriptor from
+.B net_listen
+before entering the loop at all.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -882,6 +978,46 @@ no keyword. If you omit the return type it defaults to
 .BR void ,
 so a procedure that only does something needs no annotation, and one that
 answers a question says so.
+.SS Generics
+A procedure may take type parameters. They go between the name and the
+parameter list, and are read off the arguments at each call:
+.PP
+.RS 4
+.EX
+overt identity<T>(T x) : T {
+    return x;
+}
+
+overt biggest<T>(T a, T b) : T {
+    if (a > b) { return a; }
+    return b;
+}
+.EE
+.RE
+.PP
+There is no call-site syntax for a type argument: the compiler infers it, and
+one concrete copy of the procedure is generated per distinct set of types. So
+.B identity(42)
+and
+.B identity("hi")
+are two C functions from one source procedure, and each is checked with its
+own types. A type parameter that appears in no parameter type cannot be
+inferred, and that is an error rather than a guess:
+.PP
+.RS 4
+.EX
+overt make<T>() : T { return 1; }
+println(make());     // error: cannot tell what 'T' is
+.EE
+.RE
+.PP
+One parameter may not be asked to be two types in the same call:
+.B "pair(1, "two")"
+is an error, because
+.B T
+means one type per call. Write
+.B <T, U>
+when you mean two.
 .SS Types
 .BR int ,
 .BR int64 ,
@@ -1074,8 +1210,14 @@ is re-checked at the top of each pass.
 .SH DEFER AND CONTRACTS
 .TP
 .B defer { ... }
+.TQ
+.BI "defer " statement ;
 Runs the block when the enclosing scope is left, in reverse order of
-declaration. It also runs on
+declaration. One statement needs no braces:
+.B defer fclose(f);
+is the same as
+.BR "defer { fclose(f); }" ,
+and both run on every exit from the scope. It also runs on
 .BR return ,
 .B break
 and
@@ -1646,8 +1788,11 @@ is spaced only outside a comment, so
 .B /* 21 */
 survives intact.
 .SH LIMITATIONS
-No inheritance; compose instead. No generics; arrays are of the three scalars
-and of skeleton types, including nested arrays to any depth. No exceptions; the
+No inheritance; compose instead. Generics are on procedures, not on types: a
+procedure may take type parameters, a skeleton may not, and there is no
+.RB ` Vec<T> `
+to write. Arrays are of the three scalars and of skeleton types, including
+nested arrays to any depth. No exceptions; the
 runtime aborts. No namespaces: `use` splices a file's declarations into yours,
 so two files cannot each define `report()` under different roofs.
 No

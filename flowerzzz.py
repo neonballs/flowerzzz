@@ -412,6 +412,7 @@ def lex(src, fname):
 # ---------------------------------------------------------------- parser
 class Parser:
     def __init__(self, toks, fname):
+        self.tparams = []       # type parameters of the procedure being parsed
         self.t, self.i, self.fname = toks, 0, fname
 
     def tok(self, k=0):
@@ -496,7 +497,17 @@ class Parser:
         return items
 
     def looks_like_func(self):
-        if not (self.tok()[0] == 'ID' and self.at('(', 1)): return False
+        if self.tok()[0] != 'ID':
+            return False
+        j0 = 1
+        if self.at('<', 1):                 # overt identity<T>(x: T): T
+            k = 1
+            while k < len(self.t) and self.t[self.i + k][1] != '>':
+                k += 1
+            j0 = k + 1
+            if j0 >= len(self.t) or self.t[self.i + j0][1] != '(':
+                return False
+        if not self.at('(', j0): return False
         depth, j = 0, self.i + 1
         while j < len(self.t):
             v = self.t[j][1]
@@ -519,7 +530,7 @@ class Parser:
             if nxt[0] == 'KW' and nxt[1] == 'skeleton':
                 self.adv()
                 return self.parse_skeleton(vis)
-            if nxt[0] == 'ID' and self.at('(', 2):
+            if nxt[0] == 'ID' and (self.at('(', 2) or self.at('<', 2)):
                 self.adv()
                 return self.parse_function(vis)
             self.err("'%s' goes before a skeleton or a procedure, not before '%s'"
@@ -572,7 +583,11 @@ class Parser:
         elif t[0] == 'KW' and t[1] in ('int', 'int64', 'bool', 'string', 'float', 'void'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID':
-            self.adv(); ty = ('class', t[1])
+            self.adv()
+            if t[1] in self.tparams:
+                ty = ('tvar', t[1])     # `<T>` in scope: not a skeleton, a variable
+            else:
+                ty = ('class', t[1])
         else:
             self.err('expected a type, found %r' % t[1],
                      help=did_you_mean(str(t[1]), TYPENAMES + ['skeleton name',
@@ -601,6 +616,19 @@ class Parser:
     def parse_function(self, vis=None):
         line = self.line()
         name = self.adv()[1]
+        tps = []
+        if self.at('<'):
+            self.adv()
+            while True:
+                if self.tok()[0] != 'ID':
+                    self.err('expected a type parameter name, like <T>')
+                tps.append(self.adv()[1])
+                if self.at(','): self.adv(); continue
+                break
+            self.expect('>')
+            if len(set(tps)) != len(tps):
+                raise FzError("procedure '%s' lists the same type parameter twice"
+                              % name, line)
         if vis is None:
             raise FzError("procedure '%s' needs overt or hermetic before it - "
                           "overt is callable from any file that uses this one, "
@@ -609,13 +637,20 @@ class Parser:
                                % (name, name),
                           notes=['there is no default visibility - every member '
                                  'says which it is'])
-        params = self.parse_params()
-        ret = ('void',)
-        if self.at(':'):
-            self.adv(); ret = self.parse_type()
-        body = self.parse_block()
-        return {'t': 'Function', 'name': name, 'params': params, 'ret': ret,
-                'body': body, 'vis': vis, 'line': line, 'file': self.fname}
+        saved, self.tparams = self.tparams, tps
+        try:
+            params = self.parse_params()
+            ret = ('void',)
+            if self.at(':'):
+                self.adv(); ret = self.parse_type()
+            body = self.parse_block()
+        finally:
+            self.tparams = saved
+        out = {'t': 'Function', 'name': name, 'params': params, 'ret': ret,
+               'body': body, 'vis': vis, 'line': line, 'file': self.fname}
+        if tps:
+            out['tparams'] = tps
+        return out
 
     def parse_choice(self):
         line = self.expect('choice')[2]
@@ -832,7 +867,13 @@ class Parser:
             return {'t': 'Match', 'subj': subj, 'arms': arms, 'line': line}
         if v == 'defer':
             self.adv()
-            return {'t': 'Defer', 'body': self.parse_block(), 'line': line}
+            # `defer { ... }` for several statements, `defer fclose(f);` for one.
+            if self.at('{'):
+                body = self.parse_block()
+            else:
+                one = self.parse_stmt()
+                body = {'t': 'Block', 'body': [one], 'line': one.get('line', line)}
+            return {'t': 'Defer', 'body': body, 'line': line}
         if v == 'exists':
             self.adv()
             ty = self.parse_type()
@@ -1172,6 +1213,7 @@ def tname(t):
     if t[0] == 'array': return tname(t[1]) + '[]'
     if t[0] == 'class': return t[1]
     if t[0] == 'choice': return t[1]
+    if t[0] == 'tvar': return t[1]
     return t[0]
 
 
@@ -1189,6 +1231,9 @@ def ctype(t):
                 'bool': 'FzBoolArr *', 'float': 'FzFloatArr *'}[e[0]]
     if t[0] == 'class': return cname(t[1]) + ' *'
     if t[0] == 'choice': return 'Fz' + cname(t[1])
+    if t[0] == 'tvar':
+        raise FzError("the type parameter '%s' reached code generation - it should "
+                      "have been replaced by a concrete type before this point" % t[1])
     return CT[t[0]]
 
 
@@ -1373,6 +1418,12 @@ DOC = {
 # set when the program calls any gfx_* builtin; --gfx is then required
 GFX_USED = []
 
+# set when the program calls any net_* builtin; --net is then required
+NET_USED = []
+
+# set by --debug before the compiler runs: emit #line markers
+DEBUG_LINES = []
+
 STDLIB = {
     # name: {args: [types], ret: type, tmpl: C format with %s per argument}
     'abs':      {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_abs(%s)'},
@@ -1409,6 +1460,24 @@ STDLIB = {
     'gfx_width':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_width()'},
     'gfx_height':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_height()'},
     'gfx_end':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_end()'},
+
+    # ---- network (only compiled with --net; see runtime FZ_NET block) ----
+    # Every call that can fail returns -1 or "" rather than panicking: the whole
+    # point of a server is that one bad connection does not take it down.
+    'net_listen':     {'args': [('int',), ('int',)], 'ret': ('int',),
+                       'tmpl': 'fz_net_listen(%s, %s)'},
+    'net_connect':    {'args': [('string',), ('int',)], 'ret': ('int',),
+                       'tmpl': 'fz_net_connect(%s, %s)'},
+    'net_accept':     {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_net_accept(%s)'},
+    'net_recv':       {'args': [('int',), ('int',)], 'ret': ('string',),
+                       'tmpl': 'fz_net_recv(%s, %s)'},
+    'net_send':       {'args': [('int',), ('string',)], 'ret': ('int',),
+                       'tmpl': 'fz_net_send(%s, %s)'},
+    'net_close':      {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_net_close(%s)'},
+    'net_timeout':    {'args': [('int',), ('int',)], 'ret': ('void',),
+                       'tmpl': 'fz_net_timeout(%s, %s)'},
+    'net_peer':       {'args': [('int',)], 'ret': ('string',), 'tmpl': 'fz_net_peer(%s)'},
+    'net_last_error': {'args': [], 'ret': ('string',), 'tmpl': 'fz_net_last_error()'},
 
     'split':    {'args': [('string',), ('string',)], 'ret': ('array', ('string',)),
                  'tmpl': 'fz_str_split(%s, %s)'},
@@ -1591,6 +1660,7 @@ def free_stmt(name, t):
             return 'fz_arrarr_free(%s);' % name
         return 'fz_%sarr_free(%s);' % (arr_kind(t), name)
     if t[0] == 'class': return '%s_free(%s);' % (t[1], name)
+    if t[0] == 'choice': return 'fz_%s_free(%s);' % (cname(t[1]), name)
     return '/* nothing to free */'
 
 
@@ -1650,6 +1720,55 @@ class Env:
 
 
 # ---------------------------------------------------------------- compiler
+TYPE_TAGS = {'int', 'int64', 'float', 'bool', 'string', 'void', 'metal',
+              'array', 'map', 'task', 'class', 'trait', 'choice', 'tvar'}
+
+
+def has_tvar(t):
+    """True if this type mentions a type parameter anywhere inside it."""
+    if not isinstance(t, tuple) or not t:
+        return False
+    if t[0] == 'tvar':
+        return True
+    return any(has_tvar(x) for x in t if isinstance(x, tuple))
+
+
+def subst_type(t, m):
+    """Replace every ('tvar', 'T') in a type with its concrete type from m."""
+    if not isinstance(t, tuple) or not t:
+        return t
+    if t[0] == 'tvar':
+        return m.get(t[1], t)
+    return tuple(subst_type(x, m) if isinstance(x, tuple) else x for x in t)
+
+
+def subst_node(n, m):
+    """Deep-copy an AST node with every type in it substituted. This is what
+    turns one written generic procedure into one C function per type it is
+    called with: after this, nothing mentions a type parameter, so the ordinary
+    checker and emitter run on it unchanged."""
+    if isinstance(n, list):
+        return [subst_node(x, m) for x in n]
+    if isinstance(n, tuple):
+        # a bare type
+        if n and isinstance(n[0], str) and n[0] in TYPE_TAGS:
+            return subst_type(n, m)
+        # a parameter triple, (type, name, line)
+        if (len(n) == 3 and isinstance(n[0], tuple) and n[0]
+                and isinstance(n[0][0], str) and n[0][0] in TYPE_TAGS):
+            return (subst_type(n[0], m), n[1], n[2])
+        return n
+    if not isinstance(n, dict):
+        return n
+    out = {}
+    for k, v in n.items():
+        if isinstance(v, tuple) and v and v[0] in TYPE_TAGS:
+            out[k] = subst_type(v, m)
+        else:
+            out[k] = subst_node(v, m)
+    return out
+
+
 class Compiler:
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
@@ -1661,12 +1780,15 @@ class Compiler:
         self.lits, self.litmap = [], {}
         self.buf, self.temps, self.tmpn = [], [], 0
         self.moved = {}          # var name -> line it was handed to a container
+        self.borrowed = set()    # names bound to a value owned elsewhere
         self.params = set()
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
         self.loop_kinds = []
         self.for_labels = []
         self.iter_names = []
         self.scopes = []        # stack of deferred blocks, innermost last
+        self.debug = bool(DEBUG_LINES)   # emit #line markers
+        self._lastline = None
         self.loop_depths = []   # scope-stack depth at each enclosing loop
         self.ensures = []       # postconditions of the procedure being compiled
         self.release = False    # --release compiles contracts out
@@ -1679,6 +1801,20 @@ class Compiler:
     # ---- infrastructure
     def emit(self, line):
         self.buf.append('    ' * self.ind + line)
+
+    def mark(self, node):
+        """A #line marker before a statement, so the C compiler's idea of the
+        line matches the .fz source. Only with --debug: without it the markers
+        are noise in a file people are meant to read."""
+        if not self.debug or not isinstance(node, dict):
+            return
+        ln = node.get('line')
+        if not ln or ln == self._lastline:
+            return
+        self._lastline = ln
+        # the path as the user wrote it, so a debugger run from the same
+        # directory finds the .fz without a -d substitution
+        self.buf.append('#line %d "%s"' % (ln, self.curfile.replace('\\', '\\\\').replace('"', '\\"')))
 
     def srcname(self):
         return os.path.basename(self.curfile)
@@ -2680,7 +2816,46 @@ class Compiler:
         return t[0] == 'class' and t[1] in self.tr
 
     def is_generic(self, f):
-        return any(self.is_trait(t) for t, _, _ in f['params'])
+        return bool(f.get('tparams')) or any(self.is_trait(t) for t, _, _ in f['params'])
+
+    def unify(self, pt, at, m, line, pn='', nm=''):
+        """Read type parameters off one argument. `pt` is the declared parameter
+        type, `at` the type of the value actually passed."""
+        if pt[0] == 'tvar':
+            if pt[1] in m:
+                if m[pt[1]] != at:
+                    raise FzError(
+                        "'%s' is asked to be %s and %s in the same call to '%s'"
+                        % (pt[1], tname(m[pt[1]]), tname(at), nm), line,
+                        help='a type parameter means one type per call',
+                        notes=['if you need two different types, write two '
+                               'type parameters: `<T, U>`'])
+                return
+            m[pt[1]] = at
+            return
+        if pt[0] == 'array' and at[0] == 'array':
+            self.unify(pt[1], at[1], m, line, pn, nm)
+            return
+        if pt[0] == 'map' and at[0] == 'map':
+            self.unify(pt[1], at[1], m, line, pn, nm)
+            self.unify(pt[2], at[2], m, line, pn, nm)
+
+    def instance_of_tparams(self, f, mapping, line):
+        """One concrete copy of a procedure for one set of type arguments."""
+        tps = f['tparams']
+        tag = '_'.join('%s_%s' % (tp, tname(mapping[tp])) for tp in tps)
+        tag = re.sub(r'[^A-Za-z0-9_]', '_', tag)
+        short = '%s__%s' % (f['name'], tag)
+        cname_ = 'fz_' + short
+        for g in list(self.emitted) + list(self.queue):
+            if g.get('cname') == cname_:
+                return g
+        g = subst_node(f, mapping)
+        g['name'] = short
+        g['cname'] = cname_
+        g.pop('tparams', None)
+        self.queue.append(g)
+        return g
 
     def check_conforms(self, skname, trname, line, col=0):
         s, t = self.sk.get(skname), self.tr.get(trname)
@@ -2781,6 +2956,28 @@ class Compiler:
         out.append('} u; };')
         return out
 
+    def choice_free(self, ch):
+        """A choice owns the strings in its payload, and nothing else. Only
+        strings are freed: they are the one value a variant can hold that has no
+        other owner, and since `+=` can grow a string in place, a variant must
+        hold its own copy rather than an alias someone else may mutate."""
+        n = cname(ch['name'])
+        out = ['static void fz_%s_free(Fz%s x) {' % (n, n), '    switch (x.tag) {']
+        any_str = False
+        for i, v in enumerate(ch['variants']):
+            strs = [(t, fn) for t, fn, _ in v['fields'] if t == ('string',)]
+            if not strs:
+                continue
+            any_str = True
+            out.append('    case %d:' % i)
+            for _t, fn in strs:
+                out.append('        fz_str_free(x.u.v_%s.%s);' % (v['name'], fn))
+            out.append('        break;')
+        out.append('    default: break;')
+        out.append('    }')
+        out.append('}')
+        return out if any_str else []
+
     def construct(self, chname, vname, args, env, line):
         ch = self.ch[chname]
         idx, var = None, None
@@ -2799,8 +2996,14 @@ class Compiler:
             if not self.assignable_ctx(pt, t, line):
                 raise FzError("'%s.%s' field '%s' is %s, not %s"
                               % (chname, vname, pn, tname(pt), tname(t)), line)
-            parts.append('.%s = %s' % (pn, widen(c, t, pt)))
-            if tmp: self.escape(tmp)
+            val = widen(c, t, pt)
+            if pt == ('string',):
+                # the variant owns this string from now on, so it gets its own
+                # copy: the argument may be a temporary, or a local the caller
+                # keeps appending to
+                val = 'fz_str_copy(%s)' % val
+            parts.append('.%s = %s' % (pn, val))
+            if tmp and pt != ('string',): self.escape(tmp)
         if parts:
             lit = '(Fz%s){ .tag = %d, .u.v_%s = { %s } }' % (cname(chname), idx, vname, ', '.join(parts))
         else:
@@ -2994,11 +3197,12 @@ class Compiler:
         head.append('#include "fz_runtime.h"')
         head.append('')
         for s, name in self.lits:
-            head.append('static FzString %s = { (char *)%s, %d, 0 };'
+            head.append('static FzString %s = { (char *)%s, %d, 0, 0 };'
                         % (name, cstr(s), len(s.encode('utf-8'))))
         head.append('')
         head.extend(self.fwd_decls())
         for c in self.ch.values(): head.extend(self.choice_struct(c))
+        for c in self.ch.values(): head.extend(self.choice_free(c))
         head.append('')
         for s in self.sk.values(): head.extend(self.skel_struct(s))
         for s in self.sk.values(): head.extend(self.skel_protos(s))
@@ -3380,6 +3584,7 @@ class Compiler:
         self.for_labels = []
         self.moved = {}
         self.params = {nm for _, nm, _ in f['params']}
+        self.borrowed = set()   # match bindings in this procedure
         self.ensures = []
         self.curfile = f.get('file', self.fname)
         env = Env()
@@ -3471,6 +3676,7 @@ class Compiler:
     def stmt(self, node, env):
         k = node['t']
         self.temps = []
+        self.mark(node)
 
         if k == 'Block':
             self.emit('{'); self.ind += 1
@@ -3752,11 +3958,12 @@ class Compiler:
             if tt == ('string',) and op == '+':
                 if ct not in (('string',), ('int',), ('bool',), ('float',)):
                     raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
-                fn = {('string',): 'fz_concat_ss', ('int',): 'fz_concat_si',
-                      ('int64',): 'fz_concat_s64', ('bool',): 'fz_concat_sb',
-                      ('float',): 'fz_concat_sf'}[ct]
-                self.emit('{ FzString *__cat = %s(%s, %s); fz_str_free(%s); %s = __cat; }'
-                          % (fn, lv, c, lv, lv))
+                fn = {('string',): 'fz_str_append_ss', ('int',): 'fz_str_append_si',
+                      ('int64',): 'fz_str_append_s64', ('bool',): 'fz_str_append_sb',
+                      ('float',): 'fz_str_append_sf'}[ct]
+                # append grows the buffer in place when it can, so a loop of
+                # appends is linear rather than quadratic
+                self.emit('%s = %s(%s, %s);' % (lv, fn, lv, c))
             elif tt not in (('int',), ('int64',), ('float',)):
                 raise FzError('%s= only works on numbers and strings, not %s'
                               % (op, tname(tt)), node['line'])
@@ -3941,6 +4148,16 @@ class Compiler:
                                       % (tname(self.ret), tname(ct)), node['line'])
                 if tmp:
                     self.escape(tmp)
+                elif ct == ('string',) and (
+                        node['e']['t'] in ('Field', 'Index')
+                        or (node['e']['t'] == 'Var'
+                            and (node['e']['name'] in self.params
+                                 or node['e']['name'] in self.borrowed))):
+                    # a string we do not own - a parameter, a field, a match
+                    # binding, an element - goes back as a copy, or the caller
+                    # frees what this frame still holds. A local string is ours
+                    # to hand over, and a literal is static, so both go as-is.
+                    c = 'fz_str_copy(%s)' % c
                 elif is_owned(ct) and (
                         (node['e']['t'] == 'Var' and node['e']['name'] in self.params)
                         or node['e']['t'] in ('Field', 'Index')):
@@ -3952,8 +4169,13 @@ class Compiler:
                         cp = self.newtmp('cp')
                         self.emit('%s %s = %s;' % (ctype(ct), cp, dup))
                         c = cp
-                self.flush()
+                # Compute the value BEFORE releasing the temps: the expression
+                # may well be built out of them (`return ok(s.substr(...))`),
+                # and freeing first hands back a dangling pointer. flush() then
+                # frees whatever is left over, which is exactly the ones the
+                # value no longer needs.
                 self.emit('%s __res = %s;' % (ctype(self.ret), c))
+                self.flush()
                 self.result_slot = (self.ret, '__res')
                 self.emit_ensures()
                 self.result_slot = None
@@ -4024,6 +4246,7 @@ class Compiler:
                 for (ft, fn, _), bn in zip(var['fields'], arm['binds']):
                     self.emit('%s v_%s = %s.u.v_%s.%s;' % (ctype(ft), bn, sv, var['name'], fn))
                     inner.put(bn, ft)
+                    self.borrowed.add(bn)     # owned by the choice, not by us
                 self.scopes.append([])
                 for st in arm['body']['body']:
                     self.stmt(st, inner)
@@ -4830,6 +5053,8 @@ class Compiler:
             if f is None and (nm in STDLIB or nm in FSTDLIB):
                 if nm.startswith('gfx_'):
                     GFX_USED.append(nm)
+                if nm.startswith('net_'):
+                    NET_USED.append(nm)
                 spec = STDLIB.get(nm) or FSTDLIB[nm]
                 if len(node['args']) != len(spec['args']):
                     raise FzError("'%s' takes %d argument(s), you gave %d"
@@ -4920,20 +5145,43 @@ class Compiler:
                               width=len(nm),
                               help='the signature is `%s`' % self.sig_of(f))
             argv, mapping = [], {}
+            tps = f.get('tparams') or []
+            seen_types = []
             for a, (pt, pn, _) in zip(node['args'], f['params']):
-                c, t, tmp = self.expr(a, env, None if self.is_trait(pt) else pt)
+                # a trait parameter and a type parameter both refuse to be a
+                # hint: the argument decides, and the hint would be a guess
+                vague = self.is_trait(pt) or has_tvar(pt)
+                c, t, tmp = self.expr(a, env, None if vague else pt)
                 self.need(c, a)
+                seen_types.append(t)
                 if self.is_trait(pt):
                     # a trait parameter: the concrete skeleton picks the instance
                     self.assignable_ctx(pt, t, node['line'], node.get('col', 0))
                     mapping[pt[1]] = t[1]
+                    argv.append((c, tmp))
+                elif has_tvar(pt):
+                    self.unify(pt, t, mapping, node['line'], pn, nm)
                     argv.append((c, tmp))
                 else:
                     if not self.assignable_ctx(pt, t, node['line'], node.get('col', 0)):
                         raise FzError("parameter '%s' of '%s' is %s, not %s"
                                       % (pn, nm, tname(pt), tname(t)), node['line'])
                     argv.append((widen(c, t, pt), tmp))
-            if mapping:
+            if tps:
+                missing = [tp for tp in tps if tp not in mapping]
+                if missing:
+                    raise FzError("cannot tell what '%s' is in the call to '%s'"
+                                  % (missing[0], nm), node['line'],
+                                  col=node.get('col', 0),
+                                  help="nothing in the argument list mentions it",
+                                  notes=['a type parameter is read off the arguments, '
+                                         'so at least one parameter has to use it',
+                                         'for example `%s<T>(T x)` is called with a value'
+                                         % nm])
+                # every parameter now has a concrete type, and unification
+                # already made it match the argument it was read from
+                f = self.instance_of_tparams(f, mapping, node['line'])
+            elif mapping:
                 f = self.instance_of(f, mapping, node['line'])
             call = '%s(%s)' % (f.get('cname', 'fz_' + nm), ', '.join(c for c, _ in argv))
             # parameters are borrowed, not retained: the argument temp
@@ -5105,6 +5353,8 @@ class Auditor:
             return
         scope = self.scopes.pop()
         for name, (ln, used, col) in scope.items():
+            if name.startswith('_'):
+                continue        # a leading underscore says "on purpose"
             if not used:
                 self.note('warn', ln, self.col_of(ln, name, col),
                           "'%s' is declared but never used" % name,
@@ -5137,6 +5387,8 @@ class Auditor:
             if st['t'] in ('Return', 'Break', 'Continue'):
                 dead = True
         for p in (sorted(self.params) if is_body else []):
+            if p.startswith('_'):
+                continue
             self.note('warn', blk['line'], self.col_of(blk['line'], p, 0),
                       "parameter '%s' is never used" % p,
                       help="drop '%s' from the signature, or read it - every caller "
@@ -5327,7 +5579,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.2.0'
+VERSION = '4.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -5345,6 +5597,9 @@ usage: fz FILE [options]
       --tokens        print the token stream and stop
       --ast           print the parse tree and stop
       --gfx           link SDL2 and enable the gfx_* builtins
+      --net           enable the net_* builtins and link the socket layer
+      --debug         build with -g and emit #line markers, so gdb and
+                      sanitizer reports name the .fz file and line
       --audit         report unused locals, dead code and dropped owners
       --explain CODE  explain a diagnostic, e.g. --explain FZ0003
   -W, --no-warn       silence every warning
@@ -5547,6 +5802,10 @@ def main():
                     help='cap the horseback worker pool (default: one per core)')
     ap.add_argument('--gfx', action='store_true',
                     help='link SDL2 and enable the gfx builtins')
+    ap.add_argument('--net', action='store_true',
+                    help='enable the net builtins and link the socket layer')
+    ap.add_argument('--debug', action='store_true',
+                    help='build with -g and emit #line markers naming the .fz source')
     ap.add_argument('--asan', action='store_true',
                     help='build with address/undefined sanitisers')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
@@ -5652,6 +5911,8 @@ def main():
         return 0
 
     # ---- code generation
+    if a.debug:
+        DEBUG_LINES.append(1)       # the emitter checks this while it runs
     try:
         items = expand_uses(items, a.file)
         comp = Compiler(items, a.file)
@@ -5711,6 +5972,10 @@ def main():
     # runtime's fz_fsqrt/fz_fpow call into libm; -O2 used to hide that by
     # dead-stripping them, so any program that actually used them failed to link.
     optflag = '-Os' if a.opt == 's' else '-O' + a.opt
+    if a.debug and a.opt not in ('0', 'g'):
+        # a debug build you cannot set a breakpoint in is a debug build that
+        # lied to you: -O2 inlines the procedure away. Keep the symbols useful.
+        optflag = '-Og'
     # -fwrapv: the language says int is 32-bit two's complement and wraps, but
     # signed overflow is undefined in C, so without this gcc is free to assume
     # it never happens and delete the wrap out from under a hash or an LCG.
@@ -5723,6 +5988,14 @@ def main():
             % (a.file, ', '.join(sorted(set(GFX_USED))), a.file))
         return 1
     gfxflags = ['-DFZ_GFX', '-lSDL2'] if a.gfx else []
+    if NET_USED and not a.net:
+        sys.stderr.write(
+            "fz: %s uses the network builtins (%s) but was not built with --net\n"
+            "    rebuild with:  fz %s --net --run\n"
+            % (a.file, ', '.join(sorted(set(NET_USED))), a.file))
+        return 1
+    netflags = ['-DFZ_NET'] if a.net else []
+    dbgflags = ['-g'] if a.debug else []
     # --asan: address + undefined-behaviour sanitisers, so a heap overflow or a
     # use-after-free is caught at the point it happens instead of corrupting the
     # alloc registry. Debug symbols kept so the report names a line.
@@ -5747,7 +6020,8 @@ def main():
                    '-Wno-unused-parameter', '-Wno-unused-variable',
                    '-Wno-unused-but-set-variable', '-Wno-unused-function',
                    '-I', os.path.dirname(RUNTIME),
-                   '-o', binp, cpath, '-lm'] + gfxflags + asanflags)
+                   '-o', binp, cpath, '-lm'] + gfxflags + netflags
+                  + dbgflags + asanflags)
     r = subprocess.run(ccargs, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write('fz: the C backend refused this\n' + r.stderr)

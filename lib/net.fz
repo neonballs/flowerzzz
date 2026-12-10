@@ -1,0 +1,176 @@
+// lib/net.fz - HTTP over the net_* builtins.
+//
+// use "net.fz";        // and build with --net
+//
+// The builtins are the socket; this file is the HTTP-shaped part on top, so a
+// server is a loop of accept / read / respond rather than a page of string
+// surgery. Nothing here panics: every failure comes back as a Result, because
+// a server that dies on one malformed request is not a server.
+//
+// A whole server:
+//
+//   exists int lfd = net_listen(8080, 32);
+//   if (lfd < 0) { println(net_last_error()); return; }
+//   while (true) {
+//       exists int c = net_accept(lfd);
+//       if (c < 0) { continue; }
+//       net_timeout(c, 5000);
+//       exists string req = or_else(read_request(c, 8192), "");
+//       http_respond(c, 200, "text/plain", "hello\n");
+//       net_close(c);
+//   }
+//
+// Note what is missing from that loop: no try, no catch, no panic handler. A
+// failed accept prints nothing and tries again; a request that never arrives
+// times out and the connection is dropped. The process stays up.
+
+use "result.fz";
+
+// Read one request head (and as much body as arrived with it), up to maxbytes.
+// Returns Err on a closed connection or a timeout, with net_last_error()'s text.
+overt read_request(int fd, int maxbytes) : Result {
+    exists string acc = "";
+    exists int guard = 0;
+    while (acc.len < maxbytes) {
+        exists string part = net_recv(fd, 4096);
+        if (part.len == 0) {
+            if (acc.len == 0) {
+                return err("closed: " + net_last_error());
+            }
+            return ok(acc);
+        }
+        acc += part;
+        if (acc.contains("\r\n\r\n")) {
+            return ok(acc);
+        }
+        guard = guard + 1;
+        if (guard > 64) {
+            return err("request head too long");
+        }
+    }
+    return err("request larger than " + maxbytes + " bytes");
+}
+
+// index_of, but starting at an offset. Written here because the builtin only
+// searches from the beginning and the request line needs the second space.
+overt find_from(string hay, string needle, int from) : int {
+    if (from < 0 || from >= hay.len) { return -1; }
+    exists string tail = hay.substr(from, hay.len);
+    exists int at = tail.index_of(needle);
+    if (at < 0) { return -1; }
+    return at + from;
+}
+
+// The method and target off the first line: "GET /index.html HTTP/1.1"
+overt request_method(string req) : Result {
+    exists int sp = req.index_of(" ");
+    if (sp <= 0) { return err("malformed request line"); }
+    return ok(req.substr(0, sp));
+}
+
+overt request_path(string req) : Result {
+    exists int sp = req.index_of(" ");
+    if (sp <= 0) { return err("malformed request line"); }
+    exists int sp2 = find_from(req, " ", sp + 1);
+    if (sp2 < 0) { return err("malformed request line"); }
+    return ok(req.substr(sp + 1, sp2));
+}
+
+// The value of a header, or Err if it is not there. The name is matched
+// case-sensitively, which is what the RFC says not to do; the callers in this
+// file use the exact spelling their own client sends.
+overt header_value(string req, string name) : Result {
+    exists string key = "\r\n" + name + ":";
+    exists int at = req.index_of(key);
+    if (at < 0) { return err("no header " + name); }
+    exists int start = at + key.len;
+    exists int end = find_from(req, "\r\n", start);
+    if (end < 0) { return err("no header " + name); }
+    exists string raw = req.substr(start, end);
+    return ok(raw.trim());
+}
+
+// Split off the body of a response: everything after the blank line.
+overt body_of(string resp) : string {
+    exists int at = resp.index_of("\r\n\r\n");
+    if (at < 0) { return ""; }
+    return resp.substr(at + 4, resp.len);
+}
+
+// The status code of a response, or -1 if the line is not a status line.
+overt status_of(string resp) : int {
+    if (resp.len < 12) { return -1; }
+    if (!resp.starts_with("HTTP/")) { return -1; }
+    exists int sp = resp.index_of(" ");
+    if (sp < 0 || sp + 4 > resp.len) { return -1; }
+    exists string code = resp.substr(sp + 1, sp + 4);
+    exists int n = 0;
+    exists int i = 0;
+    while (i < 3) {
+        exists int d = code.byte_at(i) - 48;
+        if (d < 0 || d > 9) { return -1; }
+        n = n * 10 + d;
+        i = i + 1;
+    }
+    return n;
+}
+
+overt reason_phrase(int code) : string {
+    if (code == 200) { return "OK"; }
+    if (code == 201) { return "Created"; }
+    if (code == 204) { return "No Content"; }
+    if (code == 301) { return "Moved Permanently"; }
+    if (code == 304) { return "Not Modified"; }
+    if (code == 400) { return "Bad Request"; }
+    if (code == 403) { return "Forbidden"; }
+    if (code == 404) { return "Not Found"; }
+    if (code == 405) { return "Method Not Allowed"; }
+    if (code == 413) { return "Payload Too Large"; }
+    if (code == 500) { return "Internal Server Error"; }
+    if (code == 503) { return "Service Unavailable"; }
+    return "Status";
+}
+
+// Write a complete response. Connection: close is deliberate - the loop closes
+// the socket after this, so there is no keep-alive state to get wrong.
+overt http_respond(int fd, int code, string ctype, string body) : int {
+    exists string head = "HTTP/1.1 " + code + " " + reason_phrase(code) + "\r\n"
+                       + "Content-Type: " + ctype + "\r\n"
+                       + "Content-Length: " + body.len + "\r\n"
+                       + "Connection: close\r\n\r\n";
+    exists int a = net_send(fd, head);
+    if (a < 0) { return -1; }
+    exists int b = net_send(fd, body);
+    if (b < 0) { return -1; }
+    return a + b;
+}
+
+// One request/response round trip against a server, as a client.
+//   match (http_get("example.com", 80, "/")) { Ok(body) => ..., Err(w) => ... }
+overt http_get(string host, int port, string path) : Result {
+    exists int fd = net_connect(host, port);
+    if (fd < 0) { return err(net_last_error()); }
+    net_timeout(fd, 10000);
+    exists string req = "GET " + path + " HTTP/1.1\r\n"
+                      + "Host: " + host + "\r\n"
+                      + "User-Agent: flowerzzz\r\n"
+                      + "Connection: close\r\n\r\n";
+    if (net_send(fd, req) < 0) {
+        exists string w = net_last_error();
+        net_close(fd);
+        return err(w);
+    }
+    exists string acc = "";
+    while (true) {
+        exists string part = net_recv(fd, 8192);
+        if (part.len == 0) { break; }
+        acc += part;
+        if (acc.len > 8 * 1024 * 1024) { break; }
+    }
+    net_close(fd);
+    if (acc.len == 0) { return err("empty response"); }
+    exists int code = status_of(acc);
+    if (code < 0) { return err("not an HTTP response"); }
+    if (code >= 400) { return err("HTTP " + code); }
+    return ok(body_of(acc));
+}

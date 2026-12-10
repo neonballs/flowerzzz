@@ -219,6 +219,11 @@ checkerr e_emptyarr   "cannot tell what type an empty"
 checkerr e_narrow     "exists as int, but you gave it float"
 
 checkclean t_defer $'body\nB\nA\nreturning\ncleanup\nfell through\ncleanup\n0\niter\niter\n2\niter'
+checkclean t_defer_brace $'body 4\nsecond\ninner\nclosed 4\n8'
+checkclean t_strbuild $'ab0ab1ab2ab3\n12'
+checkclean t_generics $'42\nhi\ntrue\n9\n2.5\nvalue 7\nvalue s\n4\np'
+checkerr e_generic_ambig "cannot tell what 'T' is"
+checkerr e_generic_clash "'T' is asked to be int and string" 
 checkclean t_contract $'5\n60'
 checkclean t_use $'8\n49\n25'
 checkclean t_trait $'[7] Rex says woof\n[3] Mog says meow\n[7] Rex says woof'

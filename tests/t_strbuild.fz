@@ -1,0 +1,15 @@
+overt build(int n) : string {
+    exists string s = "";
+    exists int i = 0;
+    while (i < n) {
+        s += "ab";
+        s += i;
+        i = i + 1;
+    }
+    return s;
+}
+
+exists string r = build(4);
+println(r);
+println(r.len);
+free(r);

@@ -1,5 +1,5 @@
 {
- "version": "4.2.0",
+ "version": "4.5.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1411,6 +1411,126 @@
    "returns": "int",
    "args": [
     "int[]"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_accept",
+   "owner": "global",
+   "sig": "int net_accept(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_close",
+   "owner": "global",
+   "sig": "void net_close(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_connect",
+   "owner": "global",
+   "sig": "int net_connect(string, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": [
+    "string",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_last_error",
+   "owner": "global",
+   "sig": "string net_last_error()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "net_listen",
+   "owner": "global",
+   "sig": "int net_listen(int, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": [
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_peer",
+   "owner": "global",
+   "sig": "string net_peer(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "string",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_recv",
+   "owner": "global",
+   "sig": "string net_recv(int, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "string",
+   "args": [
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_send",
+   "owner": "global",
+   "sig": "int net_send(int, string)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": [
+    "int",
+    "string"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "net_timeout",
+   "owner": "global",
+   "sig": "void net_timeout(int, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int"
    ]
   },
   {
@@ -3270,6 +3390,116 @@
   },
   {
    "kind": "procedure",
+   "name": "body_of",
+   "owner": "net",
+   "sig": "string body_of(string resp)",
+   "meaning": "Split off the body of a response: everything after the blank line.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "find_from",
+   "owner": "net",
+   "sig": "int find_from(string hay, string needle, int from)",
+   "meaning": "searches from the beginning and the request line needs the second space.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "header_value",
+   "owner": "net",
+   "sig": "Result header_value(string req, string name)",
+   "meaning": "file use the exact spelling their own client sends.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "http_get",
+   "owner": "net",
+   "sig": "Result http_get(string host, int port, string path)",
+   "meaning": "match (http_get(\"example.com\", 80, \"/\")) { Ok(body) => ..., Err(w) => ... }",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "http_respond",
+   "owner": "net",
+   "sig": "int http_respond(int fd, int code, string ctype, string body)",
+   "meaning": "the socket after this, so there is no keep-alive state to get wrong.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "read_request",
+   "owner": "net",
+   "sig": "Result read_request(int fd, int maxbytes)",
+   "meaning": "Returns Err on a closed connection or a timeout, with net_last_error()'s text.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "reason_phrase",
+   "owner": "net",
+   "sig": "string reason_phrase(int code)",
+   "meaning": "",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "request_method",
+   "owner": "net",
+   "sig": "Result request_method(string req)",
+   "meaning": "The method and target off the first line: \"GET /index.html HTTP/1.1\"",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "request_path",
+   "owner": "net",
+   "sig": "Result request_path(string req)",
+   "meaning": "",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "status_of",
+   "owner": "net",
+   "sig": "int status_of(string resp)",
+   "meaning": "The status code of a response, or -1 if the line is not a status line.",
+   "section": "net",
+   "file": "lib/net.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "dsigmoid",
    "owner": "nnx",
    "sig": "float dsigmoid(float a)",
@@ -3577,6 +3807,83 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "err",
+   "owner": "result",
+   "sig": "Result err(string why)",
+   "meaning": "",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "int_or",
+   "owner": "result",
+   "sig": "int int_or(Result r, int fallback)",
+   "meaning": "which is the difference between a parser and atoi.",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_err",
+   "owner": "result",
+   "sig": "bool is_err(Result r)",
+   "meaning": "",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_ok",
+   "owner": "result",
+   "sig": "bool is_ok(Result r)",
+   "meaning": "",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ok",
+   "owner": "result",
+   "sig": "Result ok(string v)",
+   "meaning": "",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "Result",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "or_else",
+   "owner": "result",
+   "sig": "string or_else(Result r, string fallback)",
+   "meaning": "the value, or the fallback when there is none",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "reason",
+   "owner": "result",
+   "sig": "string reason(Result r)",
+   "meaning": "the reason, or \"\" when it succeeded",
+   "section": "result",
+   "file": "lib/result.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
    "kind": "method",
    "name": "byte_at",
    "owner": "string",
@@ -3823,7 +4130,7 @@
    "kind": "method",
    "name": "substr",
    "owner": "string",
-   "sig": "string s.substr(int from, int len)",
+   "sig": "string s.substr(int from, int end)",
    "meaning": "a slice, from an index and a length",
    "section": "Methods on a string",
    "file": "fz.1",
@@ -4824,6 +5131,14 @@
     "gfx_quit",
     "gfx_width",
     "gfx_height",
+    "net_listen",
+    "net_connect",
+    "net_accept",
+    "net_recv",
+    "net_send",
+    "net_close",
+    "net_timeout",
+    "net_peer",
     "pad_left",
     "pad_right",
     "compare",
@@ -4974,6 +5289,15 @@
     "gfx_width",
     "gfx_height",
     "gfx_end",
+    "net_listen",
+    "net_connect",
+    "net_accept",
+    "net_recv",
+    "net_send",
+    "net_close",
+    "net_timeout",
+    "net_peer",
+    "net_last_error",
     "split",
     "join",
     "replace",
@@ -5229,6 +5553,21 @@
     "join_ints"
    ]
   },
+  "net": {
+   "desc": "library: use \"net.fz\";",
+   "members": [
+    "read_request",
+    "find_from",
+    "request_method",
+    "request_path",
+    "header_value",
+    "body_of",
+    "status_of",
+    "reason_phrase",
+    "http_respond",
+    "http_get"
+   ]
+  },
   "nnx": {
    "desc": "library: use \"nnx.fz\";",
    "members": [
@@ -5270,6 +5609,18 @@
     "chance",
     "sample",
     "uuid"
+   ]
+  },
+  "result": {
+   "desc": "library: use \"result.fz\";",
+   "members": [
+    "ok",
+    "err",
+    "is_ok",
+    "is_err",
+    "or_else",
+    "reason",
+    "int_or"
    ]
   },
   "strx": {

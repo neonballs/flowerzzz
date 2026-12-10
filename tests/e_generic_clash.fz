@@ -1,0 +1,2 @@
+overt pair<T>(T a, T b) : string { return "x"; }
+println(pair(1, "two"));

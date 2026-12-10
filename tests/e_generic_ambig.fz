@@ -1,0 +1,4 @@
+overt make<T>() : T {
+    return 1;
+}
+println(make());

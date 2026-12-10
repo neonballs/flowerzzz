@@ -1,0 +1,93 @@
+// lib/result.fz - a failure you have to look at.
+//
+// use "result.fz";
+//
+// flowerzzz has no exceptions: a bad index or a failed parse calls fz_panic,
+// which prints and exits. That is the right thing for a batch program that
+// cannot continue, and the wrong thing for a server, where one bad request
+// must not take down the other nine hundred.
+//
+// So a fallible procedure returns a Result instead. The caller matches on it,
+// and the compiler will not let a match fall through: both arms are written
+// out. There is no way to reach the value without saying what happens when it
+// is not there.
+//
+//   match (parse_port(text)) {
+//       Ok(n)  => { println("port " + n); }
+//       Err(w) => { println("no: " + w); }
+//   }
+//
+// The payload is a string. Numbers and other values are stringified on the way
+// in; the alternative is a Result<T>, which needs type parameters on choices
+// and is not something this language has yet.
+
+choice Result {
+    Ok(string value);
+    Err(string why);
+}
+
+overt ok(string v) : Result {
+    return Result.Ok(v);
+}
+
+overt err(string why) : Result {
+    return Result.Err(why);
+}
+
+overt is_ok(Result r) : bool {
+    match (r) {
+        Ok(_v) => { return true; }
+        Err(_w) => { return false; }
+    }
+    return false;
+}
+
+overt is_err(Result r) : bool {
+    match (r) {
+        Ok(_v) => { return false; }
+        Err(_w) => { return true; }
+    }
+    return false;
+}
+
+// the value, or the fallback when there is none
+overt or_else(Result r, string fallback) : string {
+    match (r) {
+        Ok(v)  => { return v; }
+        Err(_w) => { return fallback; }
+    }
+    return fallback;
+}
+
+// the reason, or "" when it succeeded
+overt reason(Result r) : string {
+    match (r) {
+        Ok(_v) => { return ""; }
+        Err(w) => { return w; }
+    }
+    return "";
+}
+
+// an integer, or the fallback. Rejects trailing rubbish: "12abc" is an error,
+// which is the difference between a parser and atoi.
+overt int_or(Result r, int fallback) : int {
+    match (r) {
+        Ok(v)  => {
+            if (v.len == 0) { return fallback; }
+            exists int i = 0;
+            exists int sign = 1;
+            exists int n = 0;
+            if (v.byte_at(0) == 45) { sign = -1; i = 1; }
+            if (i >= v.len) { return fallback; }
+            while (i < v.len) {
+                exists int d = v.byte_at(i) - 48;
+                if (d < 0 || d > 9) { return fallback; }
+                n = n * 10 + d;
+                i = i + 1;
+            }
+            return sign * n;
+        }
+        Err(_w) => { return fallback; }
+    }
+    return fallback;
+}

@@ -1,3 +1,72 @@
+## 4.5.0 — type parameters, a debugger that knows your file, and a server that stays up
+
+* **Generics on procedures.** `overt identity<T>(T x) : T { return x; }` is
+  called as `identity(42)` or `identity("hi")` with no call-site syntax: the
+  type arguments are read off the argument types, and one concrete copy of the
+  procedure is generated per distinct set. Each copy is type-checked against its
+  own types, so `biggest(3, 9)` and `biggest(2.5, 1.5)` are separate functions
+  and both are correct. A type parameter that appears in no parameter type is
+  an error rather than a guess (`cannot tell what 'T' is`), and one parameter
+  asked to be two types in the same call is an error too. Type parameters work
+  inside array types (`T[]`) and map types (`map[string, T]`), and a generic
+  procedure may call another generic procedure. Skeletons still cannot be
+  generic; this is procedures only.
+* **`--debug` and `#line`.** The emitter now records the `.fz` file and line of
+  every statement, and `--debug` turns those into `#line` markers in the
+  generated C and adds `-g`. `gdb` reports `fz_boom at /path/to/prog.fz:3`
+  instead of a line of C you never wrote. The optimisation level is clamped to
+  `-Og` in this mode: `-O2` inlines the procedure away and a breakpoint you
+  cannot set is worse than no breakpoint. Without `--debug` the generated C is
+  byte-for-byte what it was, because markers in a file people are meant to read
+  are noise.
+* **`defer` takes one statement without braces.** `defer fclose(f);` is the same
+  as `defer { fclose(f); }`. Both run on every exit from the scope, in reverse
+  order of declaration.
+* **`s += x` grows the buffer in place.** A string now carries a capacity, and
+  `+=` appends into the existing buffer when there is room, doubling when there
+  is not. Building a string in a loop was O(n^2) — every append allocated a
+  fresh buffer and copied both sides — and is now amortised O(n): 60,000
+  appends went from 2.0 s to 0.16 s, and the difference grows with n. The
+  append returns a possibly-different pointer, so it rebinds, and a borrowed
+  string (a literal, or one owned elsewhere) is copied rather than written
+  through.
+* **`--net` and the network builtins.** `net_listen`, `net_connect`,
+  `net_accept`, `net_recv`, `net_send`, `net_close`, `net_timeout`, `net_peer`,
+  `net_last_error`. POSIX sockets, behind `FZ_NET` exactly as the graphics
+  builtins sit behind `FZ_GFX`: a program that never touches them does not link
+  the block, and calling one without `--net` is a compile error that names the
+  builtin and the flag. None of them panic. A refused connection, a reset peer,
+  a timeout, a zero-byte write — all come back as `-1` or `""` and
+  `net_last_error()` says why. `SIGPIPE` is ignored so a write to a closed
+  socket is `EPIPE` you can handle rather than a silent death.
+* **`lib/result.fz`.** A failure you have to look at: `Result` is a choice of
+  `Ok(string)` and `Err(string)`, and a match on it is total, so the value
+  cannot be reached without saying what happens when it is not there. `ok`,
+  `err`, `is_ok`, `is_err`, `or_else`, `reason`, `int_or`. `int_or` rejects
+  trailing rubbish, so `"12abc"` is an error and not twelve.
+* **`lib/net.fz`.** HTTP on top of the builtins: `read_request`,
+  `request_method`, `request_path`, `header_value`, `http_respond`, `http_get`,
+  `status_of`, `body_of`, `reason_phrase`. A server is a loop of accept, read,
+  respond, close, and every step that can fail returns a `Result`.
+* **`substr` is `[from, end)`, and the docs now say so.** The manual described
+  it as `(from, len)` while the runtime and the rest of the language treat the
+  second argument as an end index — `s.substr(a, b)` next to `[a, b)` array
+  slicing in the same page. The signature is unchanged; the documentation was
+  wrong, and code written against the wrong doc silently took a short slice.
+* **A choice owns the strings in its payload.** Constructing a variant copies
+  the string in, and freeing the choice frees it, so a variant can be built from
+  a temporary without either leaking it or sharing a buffer that `+=` may grow
+  underneath it.
+* **Fixed: use-after-free on `return <call with a temporary>`.** The return path
+  released its temporaries *before* assigning the result, so
+  `return ok(s.substr(0, n))` handed back a pointer into freed memory. It showed
+  up as `flowerzzz: out of memory`, because the freed struct's length field
+  became a garbage size to allocate. The value is now computed first and the
+  temporaries released after it.
+* **`_name` silences the unused warning.** A leading underscore says "on
+  purpose", so match bindings and parameters that exist only for the shape of
+  the pattern stop warning.
+
 ## 4.2.0 — three ways round a loop, and horseback as a verb
 
 * **`for` — the loop from C.** `for (exists int i = 0; i < n; i = i + 1) { ... }`

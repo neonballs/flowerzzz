@@ -1,0 +1,11 @@
+overt work(int n) : int {
+    defer println("closed " + n);
+    defer {
+        println("second");
+        println("inner");
+    }
+    println("body " + n);
+    return n * 2;
+}
+
+println(work(4));

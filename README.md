@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.2.0**.
+Current version: **4.5.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -725,6 +725,88 @@ overt deposit(int balance, int amount) : int {
   A nested type shadows a top-level one of the same simple name inside its skeleton, exactly like the standard-library shadowing rule. An `overt` method or field may not expose a nested hermetic type in its signature — that would hand the caller a value it cannot name, so it is a compile error.
 * **Generic methods (3.8.5):** A method may take a `trait` parameter. It is monomorphised per concrete argument skeleton (`Skel_method__Arg`) just like a generic procedure, so `s.step()` inside the body resolves to the real skeleton method. This is what makes a nested trait usable.
 
+## Generics (`4.5.0`)
+
+A procedure may take type parameters between its name and its parameter list.
+They are inferred from the arguments at every call; there is no call-site
+syntax for them.
+
+```flowerzzz
+overt identity<T>(T x) : T {
+    return x;
+}
+
+overt biggest<T>(T a, T b) : T {
+    if (a > b) { return a; }
+    return b;
+}
+
+overt first_of<T>(T[] xs) : T {
+    return xs[0];
+}
+
+println(identity(42));        // int
+println(identity("hi"));      // string
+println(biggest(2.5, 1.5));   // float
+```
+
+One concrete copy of the procedure is generated per distinct set of types, and
+each copy is checked against its own types — so `biggest(3, 9)` and
+`biggest(2.5, 1.5)` are separate functions, both correct, with no boxing and no
+runtime dispatch. A type parameter that appears in no parameter type cannot be
+inferred, and that is a compile error rather than a guess; one parameter may not
+be two types in the same call (`pair(1, "two")`), because `T` means one type per
+call — write `<T, U>` when you mean two.
+
+## Debugging the generated C (`4.5.0`)
+
+`--debug` adds `-g` and emits `#line` markers naming your `.fz` file, so `gdb`
+and the sanitisers report the line you wrote:
+
+```
+$ fz prog.fz --debug -o prog
+$ gdb -batch -ex 'break fz_boom' -ex run -ex bt ./prog
+Breakpoint 1, fz_boom (v_n=4) at /home/you/prog.fz:3
+```
+
+The optimisation level is clamped to `-Og` in this mode, because `-O2` inlines
+the procedure away and a breakpoint you cannot set is worse than none. Without
+the flag the generated C is unchanged.
+
+## Servers (`4.5.0`)
+
+`--net` compiles the socket builtins and `lib/net.fz` wraps them in HTTP.
+Nothing in either panics: a refused connection, a reset peer or a timeout comes
+back as `-1`, `""` or a `Result`, because a server that dies on one malformed
+request is not a server.
+
+```flowerzzz
+use "net.fz";
+
+exists int lfd = net_listen(8080, 32);
+if (lfd < 0) { println(net_last_error()); }
+else {
+    while (true) {
+        exists int c = net_accept(lfd);
+        if (c < 0) { break; }        // see the note below
+        net_timeout(c, 5000);
+        exists Result r = read_request(c, 8192);
+        if (is_ok(r)) {
+            http_respond(c, 200, "text/plain", "hello\n");
+        } else {
+            http_respond(c, 400, "text/plain", "bad request\n");
+        }
+        net_close(c);
+    }
+}
+```
+
+**The accept trap.** A failed `net_accept` returns immediately, so a loop that
+treats it as `continue` never makes progress, never prints anything, and pins a
+core at 100%. Treat a failed accept as a reason to stop, or count failures and
+give up after a few. Check the descriptor from `net_listen` before entering the
+loop at all.
+
 ## Standard Libraries (`lib/`)
 
 All libraries in `lib/` are written in flowerzzz and imported via `use "lib/<name>.fz";`:
@@ -746,14 +828,18 @@ csvx.fz       CSV parser/formatter with quotes and embedded commas
 tablex.fz     box tables from a grid of strings
 jsonx.fz      JSON parser and serialiser over a flat arena
 httpx.fz      HTTP client over curl: GET, POST, headers, status
+result.fz     Result (Ok/Err) for failures a caller must look at
+net.fz        HTTP server and client over the net_* builtins (needs --net)
 gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.2.0
+## What's not in v4.5.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
-* No user-defined generic types (`Box<T>`) or closures.
+* No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
+  exist as of 4.5.0 (`overt identity<T>(T x) : T`); generic skeletons and
+  generic choices do not.
 * Map values cannot be arrays or nested maps.
 * No implicit narrowing conversions or truthiness (`if` and `while` require `bool`).
 

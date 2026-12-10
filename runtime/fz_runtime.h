@@ -194,7 +194,13 @@ static int fz_mod(int a, int b, const char *file, int line) {
 
 /* ---------------- strings ---------------- */
 
-typedef struct FzString { char *data; int len; int owned; } FzString;
+typedef struct FzString {
+    char *data;
+    int len;
+    int owned;
+    int cap;    /* bytes allocated at data, not counting the NUL. 0 = exact.
+                   Only an owned string is ever grown in place. */
+} FzString;
 
 static FzString *fz_str_new(const char *s, int len) {
     FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
@@ -204,6 +210,7 @@ static FzString *fz_str_new(const char *s, int len) {
     r->data = buf;
     r->len = len;
     r->owned = 1;
+    r->cap = len;
     return r;
 }
 
@@ -224,6 +231,38 @@ static FzString *fz_concat_ss(FzString *a, FzString *b) {
     r->data = buf;
     r->len = a->len + b->len;
     r->owned = 1;
+    r->cap = r->len;
+    return r;
+}
+
+/* Append b to a, growing a's buffer in place when it owns one with room.
+   This is what `s += x` compiles to: the old fz_concat_ss allocated a fresh
+   buffer and copied both sides every time, so a loop of N appends was O(N^2).
+   With geometric growth it is amortised O(1) per append, which is what makes
+   building a string in a loop reasonable. The returned pointer may differ from
+   a (a literal or a borrowed string is never written to); callers must rebind. */
+static FzString *fz_str_append(FzString *a, FzString *b) {
+    int need = a->len + b->len;
+    if (a->owned && a->cap >= need) {
+        if (b->len) memcpy(a->data + a->len, b->data, (size_t)b->len);
+        a->len = need;
+        a->data[need] = 0;
+        return a;
+    }
+    int cap = need * 2;
+    if (cap < 32) cap = 32;
+    char *buf = (char *)fz_alloc((size_t)cap + 1, "string.body");
+    if (a->len) memcpy(buf, a->data, (size_t)a->len);
+    if (b->len) memcpy(buf + a->len, b->data, (size_t)b->len);
+    buf[need] = 0;
+    if (a->owned) {
+        fz_untrack(a->data);
+        free(a->data);
+        a->data = buf; a->len = need; a->cap = cap;
+        return a;
+    }
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    r->data = buf; r->len = need; r->owned = 1; r->cap = cap;
     return r;
 }
 
@@ -233,6 +272,9 @@ static FzString *fz_str_of_int(int v) {
     return fz_str_new(t, n);
 }
 
+static FzString *fz_str_append_ss(FzString *a, FzString *b) { return fz_str_append(a, b); }
+static FzString *fz_str_append_si(FzString *a, int b) { FzString *x = fz_str_of_int(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
+static FzString *fz_str_append_sb(FzString *a, int b) { FzString *x = fz_str_new(b ? "true" : "false", b ? 4 : 5); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
 static FzString *fz_concat_si(FzString *a, int b) { FzString *x = fz_str_of_int(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
 static FzString *fz_concat_is(int a, FzString *b) { FzString *x = fz_str_of_int(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
 static FzString *fz_concat_sb(FzString *a, int b) { FzString *x = fz_str_new(b ? "true" : "false", b ? 4 : 5); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
@@ -869,6 +911,9 @@ static FzString *fz_str_of_float(double v) {
 
 static FzString *fz_concat_sf(FzString *a, double b) {
     FzString *x = fz_str_of_float(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r;
+}
+static FzString *fz_str_append_sf(FzString *a, double b) {
+    FzString *x = fz_str_of_float(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r;
 }
 static FzString *fz_concat_fs(double a, FzString *b) {
     FzString *x = fz_str_of_float(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r;
@@ -2248,6 +2293,7 @@ static void fz_println_int64(long long v) {
     pthread_mutex_unlock(&fz_io_lock);
 }
 static FzString *fz_concat_s64(FzString *a, long long b) { FzString *x = fz_str_of_int64(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_str_append_s64(FzString *a, long long b) { FzString *x = fz_str_of_int64(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
 static FzString *fz_concat_64s(long long a, FzString *b) { FzString *x = fz_str_of_int64(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
 
 /* ---------------- int64 arrays ---------------- */
@@ -2728,6 +2774,227 @@ static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int
     fz_cl_ReleaseKernel(k);
     return out;
 }
+
+
+/* ---------------- network (optional, -DFZ_NET) ----------------
+   POSIX sockets only. Plain flowerzzz programs never see this: the block is
+   behind FZ_NET, which the compiler defines only when --net is passed.
+
+   Design rule, and it is the whole reason these are builtins rather than
+   something bolted onto a library: nothing here panics. A refused connection,
+   a reset peer, a timeout, a write of zero bytes - all of them come back as
+   -1 or "" and the program decides. `fz_panic` exits the process, so a server
+   that called it on a bad request would be a server that dies on bad input.
+   net_last_error() says what went wrong without having to guess.
+
+   SIGPIPE is ignored: writing to a socket the peer closed raises SIGPIPE,
+   whose default action is to kill the process silently. Ignoring it turns
+   that into an EPIPE return from send(), which is something you can handle. */
+#ifdef FZ_NET
+
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/time.h>
+#include <signal.h>
+
+static char fz_net_err[256] = "";
+
+static void fz_net_set_err(const char *what) {
+    snprintf(fz_net_err, sizeof fz_net_err, "%s: %s", what, strerror(errno));
+}
+
+static FzString *fz_net_last_error(void) {
+    if (!fz_net_err[0]) return fz_str_new("", 0);
+    return fz_str_new(fz_net_err, (int)strlen(fz_net_err));
+}
+
+static void fz_net_init(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    signal(SIGPIPE, SIG_IGN);
+}
+
+/* 1 = ok, 0 = failed (and fz_net_err is set) */
+static int fz_net_listen(int port, int backlog) {
+    fz_net_init();
+    if (port < 0 || port > 65535) {
+        snprintf(fz_net_err, sizeof fz_net_err, "listen: port %d out of range", port);
+        return -1;
+    }
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    int v6 = (fd >= 0);
+    if (fd < 0) fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { fz_net_set_err("socket"); return -1; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (v6) {
+        int off = 0;
+        /* dual-stack: accept v4-mapped addresses on the v6 socket */
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off);
+        struct sockaddr_in6 a6;
+        memset(&a6, 0, sizeof a6);
+        a6.sin6_family = AF_INET6;
+        a6.sin6_addr = in6addr_any;
+        a6.sin6_port = htons((unsigned short)port);
+        if (bind(fd, (struct sockaddr *)&a6, sizeof a6) != 0) {
+            fz_net_set_err("bind");
+            close(fd);
+            return -1;
+        }
+    } else {
+        struct sockaddr_in a4;
+        memset(&a4, 0, sizeof a4);
+        a4.sin_family = AF_INET;
+        a4.sin_addr.s_addr = htonl(INADDR_ANY);
+        a4.sin_port = htons((unsigned short)port);
+        if (bind(fd, (struct sockaddr *)&a4, sizeof a4) != 0) {
+            fz_net_set_err("bind");
+            close(fd);
+            return -1;
+        }
+    }
+    if (listen(fd, backlog > 0 ? backlog : 16) != 0) {
+        fz_net_set_err("listen");
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int fz_net_connect(FzString *host, int port) {
+    fz_net_init();
+    if (!host) { snprintf(fz_net_err, sizeof fz_net_err, "connect: no host"); return -1; }
+    char hbuf[512];
+    int hn = host->len < (int)sizeof hbuf - 1 ? host->len : (int)sizeof hbuf - 1;
+    memcpy(hbuf, host->data, (size_t)hn);
+    hbuf[hn] = 0;
+    char pbuf[16];
+    snprintf(pbuf, sizeof pbuf, "%d", port);
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    int g = getaddrinfo(hbuf, pbuf, &hints, &res);
+    if (g != 0) {
+        snprintf(fz_net_err, sizeof fz_net_err, "connect: %s", gai_strerror(g));
+        return -1;
+    }
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    if (fd < 0) fz_net_set_err("connect");
+    freeaddrinfo(res);
+    return fd;
+}
+
+static int fz_net_accept(int fd) {
+    fz_net_init();
+    struct sockaddr_storage ss;
+    socklen_t sl = sizeof ss;
+    int c;
+    do {
+        c = accept(fd, (struct sockaddr *)&ss, &sl);
+    } while (c < 0 && errno == EINTR);
+    if (c < 0) { fz_net_set_err("accept"); return -1; }
+    int one = 1;
+    /* the request/response pattern: do not wait for Nagle to fill a segment */
+    setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    return c;
+}
+
+/* Up to maxbytes, one read. Returns "" at end of stream or on error; call
+   net_last_error() to tell those apart (an empty error means a clean EOF). */
+static FzString *fz_net_recv(int fd, int maxbytes) {
+    fz_net_init();
+    if (maxbytes <= 0) return fz_str_new("", 0);
+    if (maxbytes > 1 << 20) maxbytes = 1 << 20;
+    char *buf = (char *)fz_alloc((size_t)maxbytes, "net.buf");
+    ssize_t n;
+    do {
+        n = read(fd, buf, (size_t)maxbytes);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) {
+        fz_net_set_err("recv");
+        fz_untrack(buf); free(buf);
+        return fz_str_new("", 0);
+    }
+    if (n == 0) { fz_net_err[0] = 0; fz_untrack(buf); free(buf); return fz_str_new("", 0); }
+    fz_net_err[0] = 0;
+    FzString *r = fz_str_new(buf, (int)n);
+    fz_untrack(buf); free(buf);
+    return r;
+}
+
+/* Writes the whole string, looping over partial writes. Returns the number of
+   bytes written, or -1 if the peer went away before all of them landed. */
+static int fz_net_send(int fd, FzString *s) {
+    fz_net_init();
+    if (!s) return 0;
+    int sent = 0;
+    while (sent < s->len) {
+        ssize_t n = write(fd, s->data + sent, (size_t)(s->len - sent));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            fz_net_set_err("send");
+            return -1;
+        }
+        if (n == 0) {
+            snprintf(fz_net_err, sizeof fz_net_err, "send: peer closed");
+            return -1;
+        }
+        sent += (int)n;
+    }
+    fz_net_err[0] = 0;
+    return sent;
+}
+
+static void fz_net_close(int fd) {
+    if (fd >= 0) close(fd);
+}
+
+/* A timeout on any blocking call on this socket, in milliseconds. 0 = block
+   forever. This is what stops one silent client from parking a whole server. */
+static void fz_net_timeout(int fd, int ms) {
+    if (fd < 0) return;
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
+
+static FzString *fz_net_peer(int fd) {
+    struct sockaddr_storage ss;
+    socklen_t sl = sizeof ss;
+    if (getpeername(fd, (struct sockaddr *)&ss, &sl) != 0) return fz_str_new("", 0);
+    char host[INET6_ADDRSTRLEN] = "";
+    int port = 0;
+    if (ss.ss_family == AF_INET) {
+        struct sockaddr_in *a = (struct sockaddr_in *)&ss;
+        inet_ntop(AF_INET, &a->sin_addr, host, sizeof host);
+        port = ntohs(a->sin_port);
+    } else if (ss.ss_family == AF_INET6) {
+        struct sockaddr_in6 *a = (struct sockaddr_in6 *)&ss;
+        inet_ntop(AF_INET6, &a->sin6_addr, host, sizeof host);
+        port = ntohs(a->sin6_port);
+    }
+    char out[INET6_ADDRSTRLEN + 12];
+    int n = snprintf(out, sizeof out, "%s:%d", host, port);
+    return fz_str_new(out, n);
+}
+
+#endif /* FZ_NET */
 
 /* a metal[] array frees its elements with fz_freeelem_metal, which needs the
    same shape as every other ptr array element */
