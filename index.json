@@ -1,5 +1,5 @@
 {
- "version": "4.1.0",
+ "version": "4.2.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2502,6 +2502,14 @@
   },
   {
    "kind": "keyword",
+   "name": "for",
+   "owner": "keyword",
+   "sig": "for",
+   "meaning": "the C loop: for (exists int i = 0; i < n; i = i + 1)",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
    "name": "forall",
    "owner": "keyword",
    "sig": "forall",
@@ -2529,7 +2537,7 @@
    "name": "horseback",
    "owner": "keyword",
    "sig": "horseback",
-   "meaning": "send a call to a worker thread and carry on",
+   "meaning": "send a call to a worker thread and carry on; horseback(f, x) returns the handle",
    "where": "man/fz.1"
   },
   {
@@ -2633,7 +2641,7 @@
    "name": "range",
    "owner": "keyword",
    "sig": "range",
-   "meaning": "range(a, b) counts a .. b-1",
+   "meaning": "range(a, b) counts a .. b-1; range(a, b, step) adds a step",
    "where": "man/fz.1"
   },
   {

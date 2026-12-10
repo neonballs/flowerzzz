@@ -1024,8 +1024,11 @@ mutated in place, because nothing is shared behind your back.
 .EX
 if (x > 0) { ... } else { ... }
 while (x < 10) { x = x + 1; }
+for (exists int i = 0; i < 10; i = i + 1) { ... }
 forall item in xs { ... }
-forall i in range(0, 10) { ... }   // 0 .. 9
+forall i in range(0, 10) { ... }    // 0 .. 9
+forall i in range(0, 10, 2) { ... } // 0, 2, 4, 6, 8
+forall i in range(10, 0, -1) { ... }// 10 .. 1
 break;
 continue;
 .EE
@@ -1034,10 +1037,40 @@ continue;
 .B forall
 iterates an array in order, or a
 .B range
-of two ints. The upper bound of a range is exclusive, matching both Python and
-the mental model of "the number of things". The loop variable is a fresh binding
+of ints. The upper bound of a range is exclusive, matching both Python and the
+mental model of "the number of things". The loop variable is a fresh binding
 per iteration and is copied, so assigning to it does not write back into the
 array.
+.PP
+.BI "range( " lo ", " hi " )"
+counts up by one.
+.BI "range( " lo ", " hi ", " step " )"
+adds a step: a positive step counts up while the counter is below
+.IR hi ,
+a negative one counts down while it is above, and a step of 0 aborts at run
+time with the source line. A stepped range is an array like any other, so it can
+be stored, indexed and freed.
+.PP
+.B for
+is the loop from C, for when the counter is doing more work than "walk these
+things". The three slots are
+.IR init "; " cond "; " step ,
+any of which may be left empty:
+.EX
+for (exists int i = 0; i < s.len; i = i + 1) { ... }
+for (; read_more(); ) { ... }
+.EE
+The condition must be a
+.BR bool ,
+and
+.I init
+declares its counter in a scope of its own, so the name does not escape the
+loop. The step runs before the next test, and
+.B continue
+runs the step first, so a
+.B for
+loop cannot spin forever because of a skipped increment. As in C, the condition
+is re-checked at the top of each pass.
 .SH DEFER AND CONTRACTS
 .TP
 .B defer { ... }
@@ -1175,6 +1208,32 @@ ends. The same handle is available as an expression,
 so a
 .B task[]
 can hold jobs that are all still waiting to go.
+.B horseback
+is also a function, in the same spelling as the other task builtins.
+.BI "horseback( " proc ", " args " )"
+builds the job, starts it, and hands back the handle, so the work begins now
+and the result is collected later:
+.EX
+exists task h = horseback(work, 40);
+// ... other work ...
+println(to_string(wait(h)));
+.EE
+.BI "horseback( " t " )"
+takes a task handle instead, and starts a task you built earlier. That is the
+same thing as
+.BR "send_off(t)" ,
+spelled the long way:
+.EX
+exists task h = task work(40);   // built, not started
+horseback(h);                    // started, from here
+.EE
+Used as a statement,
+.BI "horseback( " proc ", " args " );"
+is fire-and-forget, exactly like the keyword form. The procedure must be named,
+not called: write
+.BR "horseback(work, 40)" ,
+not
+.BR "horseback(work(40))" .
 .TS
 lb lb lb
 l l l.

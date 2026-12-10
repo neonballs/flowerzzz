@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.1.0**.
+Current version: **4.2.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -144,9 +144,12 @@ tooling consume to stay in sync with the compiler.
 | declare a variable | `exists` |
 | loop over a collection | `forall x in ...` |
 | counting loop | `forall i in range(a, b)` → `a … b-1` |
+| counting loop with a step | `forall i in range(a, b, step)` |
+| the loop from C | `for (exists int i = 0; i < n; i = i + 1)` |
 | run code on block exit | `defer { ... }` |
-| run a call on a worker thread | `horseback f(x);` |
-| collect its result later | `exists task t = horseback f(x);` … `wait(t)` |
+| run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
+| collect its result later | `exists task t = horseback(f, x);` … `wait(t)` |
+| start a stored task | `horseback(t)` — same as `send_off(t)` |
 | collect many, wait in bulk | `task[] ts = []; ts.push(horseback f(x));` … `wait(t)` |
 | build a task without starting it | `exists task t = f(x);` … `send_off(t)` |
 | ask whether a task has finished | `t.is_done()` |
@@ -396,6 +399,31 @@ Errors and warnings include diagnostic codes (`FZ0001`–`FZ0008`), source spans
 
 Warnings run on every build without blocking compilation (`-W` / `--no-warn` silences them; `--audit` prints a warning count).
 
+## Loops
+
+Three of them, and they do not overlap.
+
+```java
+forall item in xs { ... }                  // walk an array, in order
+forall i in range(0, 10) { ... }           // 0 1 2 3 4 5 6 7 8 9
+forall i in range(0, 10, 2) { ... }        // 0 2 4 6 8
+forall i in range(10, 0, -1) { ... }       // 10 9 8 7 6 5 4 3 2 1
+for (exists int i = 0; i < n; i = i + 1) { ... }
+```
+
+**`range` takes a step (4.2.0).** A third argument is added to the counter each pass. A positive step counts up while the counter is below the bound, a negative one counts down while it is above, and a step of `0` aborts at run time with the source line — there is no way to spin forever. A stepped range is an ordinary `int[]`, so it can be stored, indexed and freed like any other.
+
+**`for` (4.2.0)** is the loop from C, for when the counter is doing more than walking a list. The three slots are `init; cond; step` and any of them may be empty:
+
+```java
+for (exists int i = 0; i < s.len; i = i + 1) { ... }
+for (; read_more(); ) { ... }                       // a while loop, spelled long
+exists int i = 0;
+for (i = 0; i < n; i = i + 1) { ... }               // reuse a counter you own
+```
+
+The condition must be a `bool`. `init` declares its counter in a scope of its own, so the name does not escape the loop — and because every variable in a procedure compiles to one C name, a counter cannot shadow an outer one (the compiler says so instead of letting C fail). The step runs before the next test, and `continue` runs the step first, so a `for` loop cannot spin forever because of a skipped increment.
+
 ## Threads: `horseback`
 
 `horseback` dispatches a user-defined procedure call to a worker thread pool. Size precedence: the `FZ_THREADS` environment variable (runtime) beats a default baked in with `--threads N` (build time), which beats one worker per core. `pool_threads()` reads the count before the pool starts, so a program can size its work to the pool:
@@ -495,6 +523,22 @@ println(to_string(wait(t)));      // 0
 free(t);
 free(pending);                    // waits for and discards the other two
 ```
+
+**`horseback` as a function (4.2.0).** The keyword form sends and forgets. The call form is the same verb spelled the way the other task builtins are spelled, so it can stand where a value stands:
+
+```java
+overt work(int n) : int { return n * n; }
+
+exists task h = horseback(work, 9);   // starts now, handle held
+println("held");                      // this runs while work() does
+println(to_string(wait(h)));          // 81
+
+exists task lazy = task work(4);      // built, not started
+horseback(lazy);                      // start it, later
+println(to_string(wait(lazy)));       // 16
+```
+
+`horseback(proc, args)` builds the job, starts it, and hands back the handle, so the work begins now and the result is collected later. `horseback(t)` takes a handle instead and starts a task you built earlier — the same thing as `send_off(t)`, spelled the long way, for code where "horseback" reads better than "send_off". Used as a statement, `horseback(work, 9);` is fire-and-forget, exactly like the keyword form. The procedure is *named*, not called: `horseback(work, 9)`, never `horseback(work(9))`.
 
 ## The GPU: `blacksmith`
 
@@ -706,7 +750,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.1.0
+## What's not in v4.2.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic types (`Box<T>`) or closures.
@@ -721,7 +765,7 @@ fzfmt.py              source formatter (`fz fmt`)
 fzsearch.py           indexed documentation search (`fz search`)
 fz                    CLI wrapper script
 runtime/fz_runtime.h  C runtime: strings, arrays, maps, thread pool, alloc registry
-examples/             example programs (hello, loops, dog, strings, maps, tour, proof,
+examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
                       blacksmith, threeways, etc.)
 tests/run_tests.sh    test suite
 man/fz.1              compiler manual page

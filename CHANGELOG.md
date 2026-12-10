@@ -1,3 +1,30 @@
+## 4.2.0 — three ways round a loop, and horseback as a verb
+
+* **`for` — the loop from C.** `for (exists int i = 0; i < n; i = i + 1) { ... }`
+  for when the counter does more than walk a list. The three slots are
+  `init; cond; step` and any of them may be empty, so `for (; read_more(); )` is
+  a `while` spelled long. The condition must be a `bool`. The counter lives in a
+  scope of its own, so it does not escape the loop, and because every variable in
+  a procedure compiles to one C name, shadowing an outer name is a compile error
+  with a helpful message rather than a C error. `continue` runs the step before
+  the next test, so a `for` loop cannot spin forever from a skipped increment.
+  `break` and `defer` unwind exactly as they do in `forall`.
+* **`range(a, b, step)`.** A third argument is added to the counter each pass. A
+  positive step counts up while the counter is below the bound; a negative step
+  counts down while it is above; a step of `0` aborts at run time with the source
+  line. The result is an ordinary `int[]`, so a stepped range can be stored,
+  indexed and freed. `range(a, b)` is unchanged and still counts by one.
+* **`horseback` is a function as well as a keyword.** `horseback(proc, args)`
+  builds the job, starts it, and returns the handle — the work begins now and the
+  result is collected later, which is the keyword form plus the handle.
+  `horseback(t)` starts a task you built earlier, the same thing as `send_off(t)`.
+  As a statement, `horseback(proc, args);` is fire-and-forget, exactly like
+  `horseback proc(args);`. The procedure is named, not called:
+  `horseback(work, 9)`, never `horseback(work(9))`.
+* **New tests.** `t_for`, `t_forstep`, `t_horsefn` — 174 passing.
+* **Docs.** `man fz` gains the `for` loop, the stepped `range` and the function
+  form of `horseback`; `fz search` indexes `for` and the new signatures.
+
 ## 4.1.0 — tasks you hold
 
 `horseback` meant two things at once: build the job and start it. Those are now

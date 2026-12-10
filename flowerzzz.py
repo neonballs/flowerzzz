@@ -336,7 +336,7 @@ def format_warning(msg, line=0, col=0, fname=None, fallback_file=None,
 # ---------------------------------------------------------------- lexer
 KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'overt', 'hermetic',
-    'if', 'else', 'while', 'return', 'new', 'free', 'true', 'false',
+    'if', 'else', 'while', 'for', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'int64', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
     'map', 'horseback', 'task', 'wait', 'metal',
@@ -847,6 +847,10 @@ class Parser:
                     'line': line, 'ncol': _ncol}
         if v == 'horseback':
             self.adv()
+            if self.at('('):
+                args = self.parse_args()
+                self.expect(';')
+                return {'t': 'HorsebackCallStmt', 'args': args, 'line': line}
             e = self.parse_expr()
             self.expect(';')
             if e['t'] != 'Call':
@@ -860,6 +864,40 @@ class Parser:
             it = self.parse_expr()
             body = self.parse_block()
             return {'t': 'Forall', 'name': nm, 'iter': it, 'body': body, 'line': line}
+        if v == 'for':
+            # a traditional loop: for (exists int i = 0; i < 10; i = i + 1) { }
+            # any of the three slots may be left empty, as in C.
+            self.adv()
+            self.expect('(')
+            init = None
+            if self.at(';'):
+                self.adv()
+            else:
+                if self.at('exists'):
+                    self.adv()
+                    ty = self.parse_type()
+                    if self.tok()[0] != 'ID':
+                        self.err('a loop counter needs a name after the type')
+                    nm = self.adv()[1]
+                    ini = None
+                    if self.at('='):
+                        self.adv(); ini = self.parse_expr()
+                    init = {'t': 'Exists', 'type': ty, 'name': nm, 'init': ini,
+                            'line': line, 'ncol': self.col()}
+                else:
+                    init = self.parse_assign()
+                self.expect(';')
+            cond = None
+            if not self.at(';'):
+                cond = self.parse_expr()
+            self.expect(';')
+            step = None
+            if not self.at(')'):
+                step = self.parse_assign()
+            self.expect(')')
+            body = self.parse_block()
+            return {'t': 'For', 'init': init, 'cond': cond, 'step': step,
+                    'body': body, 'line': line}
         if v == 'while':
             self.adv(); self.expect('(')
             cond = self.parse_expr(); self.expect(')')
@@ -999,6 +1037,9 @@ class Parser:
             return {'t': 'Call', 'name': 'wait', 'args': [a], 'line': line}
         if t[0] == 'KW' and t[1] == 'horseback':
             self.adv()
+            if self.at('('):
+                return {'t': 'HorsebackCall', 'args': self.parse_args(),
+                        'line': line, 'col': col}
             e = self.parse_postfix()
             if e['t'] != 'Call':
                 self.err('horseback needs a procedure call, like horseback work(x)')
@@ -1622,6 +1663,8 @@ class Compiler:
         self.moved = {}          # var name -> line it was handed to a container
         self.params = set()
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
+        self.loop_kinds = []
+        self.for_labels = []
         self.iter_names = []
         self.scopes = []        # stack of deferred blocks, innermost last
         self.loop_depths = []   # scope-stack depth at each enclosing loop
@@ -2362,6 +2405,54 @@ class Compiler:
         if tt[2] != 'FzTaskH':
             raise FzError('wait needs a task variable: wait(t)', ln)
         return self.wait_handle(tt, c)
+
+    def horseback_parts(self, node, env):
+        """Split horseback(...) into either a job to build or a task to send.
+
+        horseback(work, x)  -> a Call node for work(x)
+        horseback(t)        -> the task expression t
+        """
+        args, ln = node['args'], node['line']
+        if not args:
+            raise FzError('horseback needs a procedure or a task', ln,
+                          label='nothing to send',
+                          help='horseback(work, x) builds and starts work(x); '
+                               'horseback(t) starts a task you stored earlier')
+        a0 = args[0]
+        if a0.get('t') == 'Var':
+            nm = a0['name']
+            if nm in self.fn:
+                return ({'t': 'Call', 'name': nm, 'args': args[1:], 'line': ln}, None)
+            if len(args) == 1:
+                slot = env.get(nm)
+                if slot is not None and slot[0][0] == 'task':
+                    return (None, a0)
+                raise FzError("'%s' is not a procedure or a task" % nm, ln,
+                              help='name a procedure, or pass a task handle')
+        raise FzError('horseback(...) wants a procedure name first', ln,
+                      help='horseback(work, x) - the name, not a call')
+
+    def horseback_fn(self, node, env):
+        """horseback(...) as a value.  A procedure name starts the job here and
+        hands back the handle, so it can be stored and waited on later; a task
+        handle is simply started."""
+        call, tsk = self.horseback_parts(node, env)
+        if tsk is not None:
+            return self.expr({'t': 'Call', 'name': 'send_off',
+                              'args': [tsk], 'line': node['line']}, env)
+        lines, tt, tv = self.build_job(call, node, env, detached=False)
+        for ln in lines:
+            self.emit(ln)
+        rt, jn = tt[1], tt[2]
+        h = self.newtmp('task')
+        self.emit('FzTaskH *%s = fz_task_handle(%s, '
+                  '(void *(*)(void *))%s_gwait, (void (*)(void *))%s_gdrop, '
+                  '(void (*)(void *, const char *, int))%s_gsend, '
+                  '(int (*)(void *))%s_gdone);'
+                  % (h, tv, jn, jn, jn, jn))
+        ht = ('task', rt, 'FzTaskH')
+        self.add_temp(h, ht)
+        return (h, ht, h)
 
     def wait_any(self, node, env):
         """wait_any(tasks) or wait_any(a, b, ...): block until one of them has
@@ -3137,6 +3228,8 @@ class Compiler:
         parameters have already been substituted with the concrete skeleton."""
         out = []
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
+        self.loop_kinds = []
+        self.for_labels = []
         self.moved = {}
         self.params = {nm for _, nm, _ in m['params']}
         env = Env(cls=n)
@@ -3183,6 +3276,8 @@ class Compiler:
 
         # constructor
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, (n, s), 0
+        self.loop_kinds = []
+        self.for_labels = []
         self.moved = {}
         env = Env(cls=n)
         env.vars['my'] = (('class', n), 'my')
@@ -3281,6 +3376,8 @@ class Compiler:
 
     def fn_body(self, f):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
+        self.loop_kinds = []
+        self.for_labels = []
         self.moved = {}
         self.params = {nm for _, nm, _ in f['params']}
         self.ensures = []
@@ -3306,6 +3403,8 @@ class Compiler:
 
     def main_body(self):
         self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, None, 0
+        self.loop_kinds = []
+        self.for_labels = []
         self.moved = {}
         self.old_map = {}
         env = Env()
@@ -3401,6 +3500,26 @@ class Compiler:
                     raise FzError("a task needs a job: exists task t = work(x);  "
                                   "(it does not start until send_off(t) or wait(t))",
                                   node['line'])
+                if init.get('t') == 'HorsebackCall':
+                    # horseback(work, x) starts at once and hands back the
+                    # handle; horseback(t) hands back the task it was given.
+                    call, tsk = self.horseback_parts(init, env)
+                    if tsk is None:
+                        lines, tt, tv = self.build_job(call, node, env,
+                                                       detached=False, launch=True)
+                        for ln in lines:
+                            self.emit(ln)
+                        self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                    else:
+                        c, tt, _ = self.expr(tsk, env)
+                        self.need(c, tsk)
+                        if tt[0] != 'task':
+                            raise FzError("horseback(...) needs a procedure or a task",
+                                          init['line'])
+                        self.emit('%s v_%s = %s;' % (ctype(tt), node['name'], c))
+                    env.put(node['name'], tt)
+                    self.flush()
+                    return
                 builds = init.get('t') in ('TaskExpr', 'HorsebackExpr') or (
                     init.get('t') == 'Call' and init.get('name') in self.fn)
                 if builds:
@@ -3476,6 +3595,18 @@ class Compiler:
             lines, tt, tv = self.build_job(node['call'], node, env, detached=True)
             for ln in lines:
                 self.emit(ln)
+
+        elif k == 'HorsebackCallStmt':
+            # `horseback(work, x);` as a statement is fire-and-forget, exactly
+            # like `horseback work(x);`.  `horseback(t);` starts a stored task.
+            call, tsk = self.horseback_parts(node, env)
+            if tsk is not None:
+                c, t, _ = self.expr({'t': 'Call', 'name': 'send_off',
+                                     'args': [tsk], 'line': node['line']}, env)
+            else:
+                lines, tt, tv = self.build_job(call, node, env, detached=True)
+                for ln in lines:
+                    self.emit(ln)
 
         elif k == 'Assign':
             # the target's type is known first, so an empty [] on the right of
@@ -3695,11 +3826,71 @@ class Compiler:
             self.flush()
             self.emit('if (!%s) break;' % tv)
             self.loops += 1
+            self.loop_kinds.append('while')
             self.loop_depths.append(len(self.scopes))
             self.block(node['body'], env)
             self.loop_depths.pop()
+            self.loop_kinds.pop()
             self.loops -= 1
             self.ind -= 1; self.emit('}')
+
+        elif k == 'For':
+            # for (init; cond; step) body.  Emitted as an infinite loop with
+            # the condition checked at the top, because the condition may need
+            # statements of its own (a call, a length read).  `continue` jumps
+            # to a label placed just before the step, so it behaves like C's.
+            lbl = self.newtmp('step')
+            inner = Env(env)
+            ini = node['init']
+            if ini is not None and ini['t'] == 'Exists' and env.get(ini['name']) is not None:
+                # the counter lives in a scope of its own, but every variable
+                # in a procedure compiles to one C name, so shadowing an outer
+                # name would be a redefinition in C
+                raise FzError("the loop counter '%s' is already declared"
+                              % ini['name'], ini['line'],
+                              col=ini.get('ncol') or 0,
+                              label='already in scope',
+                              width=len(ini['name']),
+                              help='give it a new name, or reuse the old one: '
+                                   '`for (i = 0; i < n; i = i + 1)`')
+            self.scopes.append([])
+            # a C block of its own, so two loops may each declare `i`
+            self.emit('{'); self.ind += 1
+            if node['init'] is not None:
+                self.stmt(node['init'], inner)
+            self.emit('for (;;) {')
+            self.ind += 1
+            if node['cond'] is not None:
+                c, ct, tmp = self.expr(node['cond'], inner)
+                self.need(c, node['cond'])
+                if ct != ('bool',):
+                    raise FzError("for needs a bool condition, got %s" % tname(ct),
+                                  node['cond']['line'],
+                                  label='%s, not bool' % tname(ct),
+                                  help='compare it: `for (exists int i = 0; i < 10; i = i + 1)`')
+                tv = self.newtmp('c')
+                self.emit('int %s = %s;' % (tv, c))
+                if tmp: self.flush()
+                self.emit('if (!%s) break;' % tv)
+            self.loops += 1
+            self.loop_kinds.append('for')
+            self.for_labels.append(lbl)
+            self.loop_depths.append(len(self.scopes))
+            self.block(node['body'], inner)
+            self.loop_depths.pop()
+            self.for_labels.pop()
+            self.loop_kinds.pop()
+            self.loops -= 1
+            self.ind -= 1
+            self.emit('%s: ;' % lbl)
+            self.ind += 1
+            if node['step'] is not None:
+                self.stmt(node['step'], inner)
+            self.ind -= 1
+            self.emit('}')
+            self.ind -= 1
+            self.emit('}')
+            self.emit_defers(self.scopes.pop())
 
         elif k == 'Forall':
             c, ct, tmp = self.expr(node['iter'], env)
@@ -3717,12 +3908,14 @@ class Compiler:
             self.emit('%s v_%s = %s%s->d[%s];' % (ctype(elem), node['name'], elem_cast(elem), itv, idx))
             inner = Env(env); inner.put(node['name'], elem)
             self.loops += 1
+            self.loop_kinds.append('forall')
             src = node['iter']
             self.iter_names.append(src['name'] if src['t'] == 'Var' else None)
             self.loop_depths.append(len(self.scopes))
             self.block(node['body'], inner)
             self.loop_depths.pop()
             self.iter_names.pop()
+            self.loop_kinds.pop()
             self.loops -= 1
             self.ind -= 1; self.emit('}')
             if tmp: self.emit(free_stmt(itv, ct))
@@ -3774,7 +3967,11 @@ class Compiler:
         elif k == 'Continue':
             if self.loops == 0: raise FzError('continue outside a loop', node['line'])
             self.unwind_defers(self.loop_depths[-1])
-            self.emit('continue;')
+            if self.loop_kinds and self.loop_kinds[-1] == 'for':
+                # a plain `continue` would skip the step and spin forever
+                self.emit('goto %s;' % self.for_labels[-1])
+            else:
+                self.emit('continue;')
         elif k == 'Ensure':
             # a postcondition: registered here, checked at every exit
             if not self.release:
@@ -3959,6 +4156,9 @@ class Compiler:
                 raise self.no_name(node['name'], node['line'], env,
                                    col=node.get('col', 0))
             return (slot[1], slot[0], None)
+
+        if k == 'HorsebackCall':
+            return self.horseback_fn(node, env)
 
         if k in ('HorsebackExpr', 'TaskExpr'):
             # `horseback f(x)` used as a value is a captured job that starts at
@@ -4509,6 +4709,8 @@ class Compiler:
                     self.emit('%s_send(%s, %s, %d);' % (tt[2], c, cstr(src), ln))
                     return (None, ('void',), None)
                 return ('%s_done(%s)' % (tt[2], c), ('bool',), None)
+            if nm == 'horseback':
+                return self.horseback_fn(node, env)
             if nm == 'wait_any':
                 return self.wait_any(node, env)
             if nm == 'args':
@@ -4598,15 +4800,25 @@ class Compiler:
                 if tmp: self.escape(tmp)
                 return (None, ('void',), None)
             if nm == 'range':
-                if len(node['args']) != 2:
-                    raise FzError('range takes a start and a stop', node['line'])
+                if len(node['args']) not in (2, 3):
+                    raise FzError('range takes a start, a stop, and an optional step',
+                                  node['line'],
+                                  help='range(0, 10) or range(0, 10, 2) or range(10, 0, -1)')
                 lo, lt, _ = self.expr(node['args'][0], env)
                 hi, ht, _ = self.expr(node['args'][1], env)
                 self.need(lo, node['args'][0]); self.need(hi, node['args'][1])
                 if lt != ('int',) or ht != ('int',):
                     raise FzError('range takes two ints', node['line'])
                 tv = self.newtmp('r')
-                self.emit('FzIntArr *%s = fz_range(%s, %s);' % (tv, lo, hi))
+                if len(node['args']) == 3:
+                    st, stt, _ = self.expr(node['args'][2], env)
+                    self.need(st, node['args'][2])
+                    if stt != ('int',):
+                        raise FzError('the range step must be an int', node['line'])
+                    self.emit('FzIntArr *%s = fz_range3(%s, %s, %s, __FILE__, __LINE__);'
+                              % (tv, lo, hi, st))
+                else:
+                    self.emit('FzIntArr *%s = fz_range(%s, %s);' % (tv, lo, hi))
                 at = ('array', ('int',))
                 self.add_temp(tv, at)
                 return (tv, at, tv)
@@ -5115,7 +5327,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.1.0'
+VERSION = '4.2.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

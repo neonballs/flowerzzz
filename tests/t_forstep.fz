@@ -1,0 +1,14 @@
+overt main() {
+	// a stepped range, up and down
+	forall i in range(0, 10, 3) { print(to_string(i) + " "); }
+	println("");
+	forall i in range(5, 0, -2) { print(to_string(i) + " "); }
+	println("");
+	// a plain range still counts by one
+	forall i in range(0, 3) { print(to_string(i) + " "); }
+	println("");
+	// a stepped range is an ordinary array: it can be stored and freed
+	exists int[] xs = range(1, 10, 4);
+	println(to_string(xs.len) + ":" + to_string(xs[0]) + "," + to_string(xs[2]));
+	free(xs);
+}

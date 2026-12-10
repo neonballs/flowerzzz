@@ -1,0 +1,16 @@
+overt work(int n) : int { return n * n; }
+
+overt main() {
+	// horseback as a function: starts now, handle held
+	exists task h = horseback(work, 9);
+	println("held");
+	println(to_string(wait(h)));
+	// horseback(t) starts a task that was built and stored
+	exists task lazy = task work(4);
+	println(to_string(lazy.is_done()));
+	horseback(lazy);
+	println(to_string(wait(lazy)));
+	// statement form is fire-and-forget
+	horseback(work, 1);
+	println("done");
+}

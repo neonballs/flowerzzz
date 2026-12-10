@@ -1,9 +1,9 @@
-# flowerzzz slim 4.1.0
+# flowerzzz slim 4.2.0
 
 One executable. Compiler, formatter and search in a single file, with no
 Python installation required on the target machine.
 
-This is the same code as the full flowerzzz 4.1.0 release — nothing was
+This is the same code as the full flowerzzz 4.2.0 release — nothing was
 rewritten. The compiler (`flowerzzz.py`), formatter (`fzfmt.py`) and search
 (`fzsearch.py`) are packaged into one ELF binary by PyInstaller, which embeds
 a CPython interpreter and the standard library it needs. You do not install
@@ -21,7 +21,28 @@ Also bundled, and found automatically at runtime: the C runtime header
 (`fz_runtime.h`), all 18 standard libraries (`use "mathx.fz"` and friends work
 by bare name), the search index, and the two man pages.
 
-## Tasks you hold (4.1.0)
+## Loops (4.2.0)
+
+Three loops, and they do not overlap:
+
+```java
+forall item in xs { ... }                 // walk an array
+forall i in range(0, 10) { ... }          // 0 .. 9
+forall i in range(0, 10, 2) { ... }       // 0 2 4 6 8
+forall i in range(10, 0, -1) { ... }      // 10 .. 1
+for (exists int i = 0; i < n; i = i + 1) { ... }
+```
+
+`range` takes a step as a third argument: positive counts up while the counter
+is below the bound, negative counts down while it is above, and `0` aborts at
+run time with the source line. A stepped range is an ordinary `int[]`.
+
+`for` is the loop from C. The slots are `init; cond; step` and any may be empty
+(`for (; read_more(); )` is a `while` spelled long). The condition must be a
+`bool`; the counter is scoped to the loop and cannot shadow an outer name; and
+`continue` runs the step first, so a skipped increment cannot spin forever.
+
+## Tasks you hold (4.2.0)
 
 `horseback` sends a job immediately. Dropping the keyword builds the job and
 starts nothing, so a fan-out can be planned before any core is spent:
@@ -49,7 +70,14 @@ fz-slim jobs.fz --run
 
 `wait_any` reports whichever job finished first, `-1` once the array is
 drained. `t.is_done()` peeks without blocking, and `wait(t)` starts an unsent
-task before blocking on it. Full details in `man fz` under HORSE.
+task before blocking on it.
+
+`horseback` is a function too, spelled like the other task builtins:
+`horseback(proc, args)` builds the job, starts it and hands back the handle, so
+the work begins now and is collected later; `horseback(t)` starts a task you
+built earlier, the same thing as `send_off(t)`. As a statement,
+`horseback(proc, args);` is fire-and-forget. Full details in `man fz` under
+HORSE.
 
 ## Install
 
@@ -106,10 +134,10 @@ the formatter or the search tool.
 
 Built and tested on Arch Linux, x86-64, Python 3.14:
 
-* `fz-slim -v` -> `flowerzzz 4.1.0`
+* `fz-slim -v` -> `flowerzzz 4.2.0`
 * compiles and runs `examples/dog.fz`
 * `fz-slim fmt` reformats a file identically to the script version
-* `fz-slim search --audit` -> `69 builtins, 298 library procedures, 242 names
+* `fz-slim search --audit` -> `69 builtins, 299 library procedures, 242 names
   in the man pages — clean`, with `HOME` empty and no source tree present
 * `use "mathx.fz"` resolves from the bundle, `gcd(84, 30)` -> `6`
 * `ldd` shows no `libpython`: only libc, libz, libdl, libpthread

@@ -342,6 +342,15 @@ static FzIntArr *fz_range(int lo, int hi) {
     return r;
 }
 
+/* range(lo, hi, step): step may be negative to count down; 0 is an error */
+static FzIntArr *fz_range3(int lo, int hi, int step, const char *f, int ln) {
+    if (step == 0) fz_panic("range step cannot be 0", f, ln);
+    FzIntArr *r = fz_intarr_new();
+    if (step > 0) { for (int i = lo; i < hi; i += step) fz_intarr_push(r, i); }
+    else          { for (int i = lo; i > hi; i += step) fz_intarr_push(r, i); }
+    return r;
+}
+
 
 /* ---------------- string procedures ---------------- */
 

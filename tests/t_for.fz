@@ -1,0 +1,25 @@
+overt main() {
+	// the C loop: counter, test, step
+	for (exists int i = 0; i < 4; i = i + 1) { print(to_string(i) + " "); }
+	println("");
+	// empty init, walking something that already exists
+	exists int t = 0;
+	for (; t < 3; t = t + 1) { }
+	println("t=" + to_string(t));
+	// break leaves early
+	for (exists int i = 0; i < 100; i = i + 1) {
+		if (i == 2) { break; }
+		print(to_string(i) + ",");
+	}
+	println("");
+	// continue must run the step, or the loop would spin forever
+	for (exists int i = 0; i < 5; i = i + 1) {
+		if (i == 1 || i == 3) { continue; }
+		print(to_string(i) + " ");
+	}
+	println("");
+	// an existing variable can be reused instead of declared
+	exists int k = 7;
+	for (k = 0; k < 2; k = k + 1) { }
+	println("k=" + to_string(k));
+}

@@ -441,6 +441,15 @@ Honest list of the ugly parts, so you do not have to find them yourself.
   loop. It catches the obvious case and nothing cleverer - `free(alias)` where
   `alias` is another name for the same array still slips through, because the
   compiler does not track aliases.
+- **`for` emits an infinite loop and a `goto`.** The condition of a `for` may
+  need statements of its own (a call, a `.len` read), and C's own `for` head can
+  only hold an expression, so the loop is written as `for (;;) { <cond code>; if
+  (!c) break; <body>; <label>:; <step> }`. The label exists so `continue` can
+  jump *to the step* rather than past it - a plain `continue;` would skip the
+  increment and spin forever. `break` and `defer` are unchanged. The whole loop
+  is wrapped in a C block of its own so two sibling loops may each declare `i`;
+  within one procedure a variable compiles to one C name, so a counter may not
+  shadow an outer variable, and the checker says so instead of letting gcc fail.
 - **`==` on skeletons compares pointers.** Two `Dog`s with identical fields are
   not equal. There is no structural equality and no `equals` hook.
 - **Array element assignment re-checks bounds and re-evaluates `->d`.** Correct,
