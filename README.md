@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.7.7**.
+Current version: **4.8.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1001,12 +1001,53 @@ Anything you write can become a library every project can `use`, without
 touching the install tree.
 
 ```
-fz pkg add mymath.fz            # install (validates it parses first)
+fz pkg add mymath.fz            # install (validates parse and docs first)
 fz pkg add mymath.fz --name m   # install under a different name
 fz pkg list                     # name, line count, description
+fz pkg help mymath              # its docs and public API
+fz pkg help                     # every library, one line each
 fz pkg remove mymath            # delete it
 fz pkg path                     # where they live
 ```
+
+### Every library documents itself
+
+`fz pkg add` will not install a library that does not explain itself. A library
+must open with a `//` header of at least two lines: a summary, then how to use
+it. This is the same text `fz pkg help` prints, so the help can never drift from
+what the author wrote — there is no second copy to fall out of date.
+
+```fz
+// mymath.fz - integer helpers the builtins do not cover.
+//
+// use "mymath.fz";
+// Everything returns a value; nothing here needs freeing.
+```
+
+Then:
+
+```
+$ fz pkg help mymath
+mymath  [user]
+========================================
+
+  mymath.fz - integer helpers the builtins do not cover.
+
+  use "mymath.fz";
+  Everything returns a value; nothing here needs freeing.
+
+PUBLIC API
+  overt gcd(int a, int b) : int
+  overt lcm(int a, int b) : int
+
+source: ~/.local/share/fz/packages/mymath.fz
+use:    use "mymath.fz";
+```
+
+Installing a file with no header, or with a single line, is refused with the
+reason and a template to copy. Every shipped library in `lib/` passes this gate,
+and a test enforces that it stays true — so a new library cannot arrive
+undocumented.
 
 Installed into `~/.local/share/fz/packages/` (or `$FZ_PKG_DIR`), which is **not**
 part of the install tree. `make install`, `make uninstall`, a fresh clone and a
@@ -1049,7 +1090,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v4.7.7
+## What's not in v4.8.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

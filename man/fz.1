@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.7.7" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.8.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -2080,6 +2080,8 @@ to an object file.
 .br
 .BI "fz pkg list"
 .br
+.BI "fz pkg help " "[NAME]"
+.br
 .BI "fz pkg remove " NAME
 .br
 .BI "fz pkg path"
@@ -2132,6 +2134,42 @@ is imported with
 .SS list
 Prints name, line count and the first comment line of each package.
 It does not parse anything, so it stays fast however many are installed.
+.SS help
+.BI "fz pkg help " NAME
+prints a library's documentation header verbatim, followed by its public API -
+every top-level
+.B overt
+or
+.B hermetic
+procedure and type, with its signature.
+.B help
+and
+.B info
+are accepted as synonyms for
+.BR help .
+With no
+.BR NAME ,
+it lists every library, shipped and installed, with its one-line summary and
+which side it comes from.
+.PP
+The text it prints is the file's own leading
+.B //
+comment block, not a separate description that could fall out of date. There
+is exactly one copy of a library's documentation and it lives in the library.
+.SS The documentation gate
+.B add
+refuses a library that does not document itself. A library must open with a
+.B //
+comment block of at least two lines: a summary, then how to use it. A file with
+no header, or with a single line, is rejected with the reason and a template to
+copy. The intent is that nobody can add a library that leaves the next reader
+guessing, and that
+.B fz pkg help
+always has something to print.
+.PP
+Every library shipped in
+.I lib/
+passes this gate, and a test fails the build if one stops passing it.
 .SS export and import
 .B export
 writes every package into a zip at the top level, plus a

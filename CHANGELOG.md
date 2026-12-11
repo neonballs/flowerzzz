@@ -1,3 +1,31 @@
+## 4.8.0 — every package documents itself, and `fz pkg help`
+
+* **`fz pkg help NAME`** (aliases `show`, `info`) prints a library's
+  documentation header verbatim, then its public API — every top-level `overt`
+  or `hermetic` procedure and type, with its signature. With no `NAME` it lists
+  every library, shipped and installed, with a one-line summary and which side
+  it comes from. The text it prints is the file's own leading `//` block, so
+  the help cannot drift from what the author wrote; there is one copy.
+
+* **The documentation gate.** `fz pkg add` now refuses a library that does not
+  document itself. A library must open with a `//` comment block of at least
+  two lines — a summary, then how to use it. A file with no header, or with a
+  single line, is rejected with the reason and a template to copy. Nobody can
+  add a library that leaves the next reader guessing, and `fz pkg help` always
+  has something to print.
+
+* **Every shipped library passes the gate**, and a test fails the build if one
+  stops passing it, so a new library cannot arrive undocumented. All 20 libs in
+  `lib/` were checked.
+
+* **`fz pkg` reaches the launcher.** The installed launcher on PATH was older
+  than the one in the repo and had no `pkg` dispatch, so `fz pkg list` reported
+  `no such file 'pkg'`. The source launcher already had the dispatch; this
+  release ships it, and `make install` is what puts it on PATH.
+
+Six new `fz pkg` tests (17 in that file), 214 in the main suite, 31 diagnostics.
+Docs in README and `man fz`.
+
 ## 4.7.7 — the assignment-copy trap, documented
 
 Documentation-only release. No compiler or runtime behaviour changed.

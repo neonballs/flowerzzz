@@ -5618,7 +5618,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.7.7'
+VERSION = '4.8.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -5626,7 +5626,7 @@ usage: fz FILE [options]
        fz fmt [--check|--diff] [--tabs|--spaces N] FILE...
        fz build [TARGET...] [--clean|--list] [-- FLAGS...]
        fz search QUERY [--audit]
-       fz pkg add|list|remove|path|export|import ...
+       fz pkg add|list|help|remove|path|export|import ...
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
       --threads N     bake a default pool size into the binary (env FZ_THREADS

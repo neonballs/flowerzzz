@@ -14,7 +14,7 @@ export FZ_PKG_DIR="$tmp/pkgs"
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-printf '// pkglib - doubling helper for the test suite.\n\novert twice(int x) : int {\n\treturn x * 2;\n}\n' > "$tmp/pkglib.fz"
+printf '// pkglib - doubling helper for the test suite.\n//\n// use "pkglib.fz";\n// Returns a value; nothing to free.\n\novert twice(int x) : int {\n\treturn x * 2;\n}\n' > "$tmp/pkglib.fz"
 printf '// bad - deliberately unparseable.\n\novert oops(int x : int {\n\treturn x;\n}\n' > "$tmp/bad.fz"
 
 # ---- add installs and reports
@@ -117,6 +117,64 @@ if [ "$FZ_PKG_DIR" = "$tmp/pkgs" ] && ! printf '%s' "$FZ_PKG_DIR" | grep -q 'sha
     ok "package dir is independent of the install tree"
 else
     bad "package dir is independent of the install tree" "$FZ_PKG_DIR"
+fi
+
+# ---- add refuses a library that does not document itself
+printf 'overt quiet(int x) : int {\n\treturn x;\n}\n' > "$tmp/quiet.fz"
+out=$(python3 fzpkg.py add "$tmp/quiet.fz" 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'is undocumented, refusing to install'; then
+    ok "undocumented library is refused"
+else
+    bad "undocumented library is refused" "rc=$rc $out"
+fi
+
+# ---- a one-line header is not enough
+printf '// thin - too little.\n\novert thin(int x) : int {\n\treturn x;\n}\n' > "$tmp/thin.fz"
+out=$(python3 fzpkg.py add "$tmp/thin.fz" 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'at least 2 are required'; then
+    ok "one-line header is refused"
+else
+    bad "one-line header is refused" "rc=$rc $out"
+fi
+
+# ---- help NAME prints the doc header and the public API
+out=$(python3 fzpkg.py help pkglib 2>&1); rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q 'doubling helper' \
+   && printf '%s' "$out" | grep -q 'PUBLIC API' \
+   && printf '%s' "$out" | grep -q 'overt twice(int x) : int'; then
+    ok "help NAME shows docs and API"
+else
+    bad "help NAME shows docs and API" "$out"
+fi
+
+# ---- help with no argument lists the libraries
+out=$(python3 fzpkg.py help 2>&1); rc=$?
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q 'pkglib' \
+   && printf '%s' "$out" | grep -q 'fz pkg help NAME'; then
+    ok "help with no argument lists libraries"
+else
+    bad "help with no argument lists libraries" "$out"
+fi
+
+# ---- help on an unknown name is a clean error, not a traceback
+out=$(python3 fzpkg.py help nosuchlib 2>&1); rc=$?
+if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "no library named 'nosuchlib'"; then
+    ok "help on unknown name errors cleanly"
+else
+    bad "help on unknown name errors cleanly" "rc=$rc $out"
+fi
+
+# ---- every shipped library documents itself
+undoc=$(python3 -c "
+import sys, glob; sys.path.insert(0, '.')
+import fzpkg
+bad = [f for f in sorted(glob.glob('lib/*.fz')) if fzpkg.doc_problems(f)]
+print(' '.join(bad))
+")
+if [ -z "$undoc" ]; then
+    ok "every shipped library is documented"
+else
+    bad "every shipped library is documented" "undocumented: $undoc"
 fi
 
 echo "  $pass passed, $fail failed"

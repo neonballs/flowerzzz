@@ -27,6 +27,7 @@ shadow of the standard library is a bug you find three projects later. Use
 import hashlib
 import importlib.util
 import os
+import re
 import sys
 import zipfile
 from datetime import datetime
@@ -128,6 +129,166 @@ def die(msg, code=1):
     sys.exit(code)
 
 
+MIN_DOC_LINES = 2
+
+
+def doc_block(path):
+    """The leading // comment block of a library, as a list of text lines.
+
+    A library documents itself at the top of the file. This is the single
+    source of truth for `fz pkg help`, `fz pkg list`, and the install gate,
+    so what a user reads in help is exactly what the author wrote.
+    """
+    out = []
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            for line in fh:
+                st = line.strip()
+                if st.startswith('//'):
+                    body = st[2:]
+                    if body.startswith(' '):
+                        body = body[1:]
+                    out.append(body.rstrip())
+                elif st == '' and not out:
+                    continue
+                elif st == '' and out:
+                    out.append('')
+                    continue
+                else:
+                    break
+    except OSError:
+        pass
+    while out and out[-1] == '':
+        out.pop()
+    return out
+
+
+def doc_problems(path):
+    """Why this file fails the documentation gate, or [] if it passes."""
+    block = doc_block(path)
+    probs = []
+    if not block:
+        probs.append('no leading // comment block - the first lines of the file '
+                     'must document it')
+        return probs
+    text = [l for l in block if l.strip()]
+    if len(text) < MIN_DOC_LINES:
+        probs.append('header has %d line(s); at least %d are required '
+                     '(a summary plus a note on how to use it)'
+                     % (len(text), MIN_DOC_LINES))
+    return probs
+
+
+PUBLIC_RE = re.compile(
+    r'^[ \t]*(overt|hermetic)[ \t]+'
+    r'(?:(skeleton|choice|trait)[ \t]+)?'
+    r'(\w+)'
+    r'(?:[ \t]*<[^>]*>)?'
+    r'[ \t]*(\([^)]*\))?'
+    r'[ \t]*(?::[ \t]*([^\{\n]+))?',
+    re.M,
+)
+
+
+def public_api(path):
+    """Top-level public declarations, as (kind, name, signature) triples."""
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            src = fh.read()
+    except OSError:
+        return []
+    # Drop the doc header and any line comments so prose never matches.
+    out = []
+    for m in PUBLIC_RE.finditer(src):
+        vis, kind, name, params, ret = m.groups()
+        if name in ('main',):
+            continue
+        if kind:
+            sig = '%s %s %s' % (vis, kind, name)
+        elif params is not None:
+            sig = '%s %s%s' % (vis, name, ' '.join(params.split()))
+            if ret:
+                sig += ' : ' + ' '.join(ret.split())
+        else:
+            sig = '%s %s' % (vis, name)
+        out.append(sig)
+    # De-duplicate, preserving order (one entry per distinct signature).
+    seen, uniq = set(), []
+    for sig in out:
+        if sig not in seen:
+            seen.add(sig)
+            uniq.append(sig)
+    return uniq
+
+
+def resolve_lib(name):
+    """Find a library by name: installed first, then shipped. Returns a path."""
+    if name.endswith('.fz'):
+        name = name[:-3]
+    cand = os.path.join(pkg_dir(), name + '.fz')
+    if os.path.isfile(cand):
+        return cand, 'user'
+    roots = [os.path.join(HERE, 'lib')]
+    cp = compiler_path()
+    if cp:
+        roots.append(os.path.join(os.path.dirname(cp), 'lib'))
+    for r in roots:
+        c = os.path.join(r, name + '.fz')
+        if os.path.isfile(c):
+            return c, 'shipped'
+    return None, None
+
+
+def cmd_help(argv):
+    if argv and argv[0].startswith('-') and argv[0] not in ('-h', '--help'):
+        die('unknown option %s' % argv[0])
+    if not argv or argv[0] in ('-h', '--help'):
+        print('usage: fz pkg help NAME')
+        print()
+        print('Prints a library\'s documentation and its public API.')
+        print('Without NAME, lists every library and its summary.')
+        print()
+        names = sorted(set(shipped_names()) | set(installed()))
+        if names:
+            print('libraries:')
+            for n in names:
+                path, origin = resolve_lib(n)
+                d = first_doc_line(path) if path else ''
+                print('  %-12s %-8s %s' % (n, origin, d))
+        return 0
+
+    name = argv[0]
+    path, origin = resolve_lib(name)
+    if not path:
+        die("no library named '%s'.\n"
+            "        See what is available:  fz pkg help" % name)
+
+    block = doc_block(path)
+    api = public_api(path)
+
+    summary = first_doc_line(path, name) or '(no summary)'
+    print('%s  [%s]' % (name, origin))
+    print('=' * max(len(name) + len(origin) + 4, 40))
+    print()
+    if block:
+        for line in block:
+            print(('  ' + line).rstrip())
+    else:
+        print('  (this library has no documentation header)')
+    print()
+    if api:
+        print('PUBLIC API')
+        for sig in api:
+            print('  ' + sig)
+    else:
+        print('PUBLIC API')
+        print('  (no public declarations found)')
+    print()
+    print('source: %s' % path)
+    print('use:    use "%s.fz";' % name)
+    return 0
+
+
 def cmd_add(argv):
     name_override = None
     files = []
@@ -175,6 +336,21 @@ def cmd_add(argv):
         validate_parse(src)
     except Exception as e:  # noqa: BLE001 - report the parser's message verbatim
         die('%s does not parse, refusing to install:\n%s' % (src, e))
+
+    probs = doc_problems(src)
+    if probs:
+        die('%s is undocumented, refusing to install:\n'
+            '        - %s\n'
+            '\n'
+            '        A library must document itself at the top of the file so\n'
+            '        `fz pkg help %s` can explain it. Start the file with:\n'
+            '\n'
+            '          // %s.fz - one line saying what this does.\n'
+            '          //\n'
+            '          // use "%s.fz";\n'
+            '          // A paragraph on when to reach for it and what it\n'
+            '          // returns. Mention anything the caller must free.\n'
+            % (src, '; '.join(probs), name, name, name))
 
     os.makedirs(dest_dir, exist_ok=True)
     with open(src, 'rb') as r, open(dest, 'wb') as w:
@@ -298,19 +474,33 @@ def cmd_import(argv):
 COMMANDS = {
     'add': cmd_add, 'list': cmd_list, 'remove': cmd_remove, 'rm': cmd_remove,
     'path': cmd_path, 'export': cmd_export, 'import': cmd_import,
+    'help': cmd_help, 'show': cmd_help, 'info': cmd_help,
 }
 
 
 def main(argv):
-    if not argv or argv[0] in ('-h', '--help', 'help'):
+    # `help` with no argument prints the command list; `help NAME` and
+    # `help --list` reach cmd_help so a library's own docs can be shown.
+    if not argv or argv[0] in ('-h', '--help'):
         print(__doc__.strip())
+        return 0
+    if argv[0] == 'help' and len(argv) == 1:
+        print(__doc__.strip())
+        print()
+        names = sorted(set(shipped_names()) | set(installed()))
+        if names:
+            print('libraries (fz pkg help NAME for details):')
+            for n in names:
+                path, origin = resolve_lib(n)
+                d = first_doc_line(path) if path else ''
+                print('  %-12s %-8s %s' % (n, origin, d))
         return 0
     cmd = argv[0]
     fn = COMMANDS.get(cmd)
     if not fn:
-        die('unknown command %r (try: add, list, remove, path, export, import)' % cmd)
-    fn(argv[1:])
-    return 0
+        die('unknown command %r (try: add, list, remove, path, export, import, '
+            'help)' % cmd)
+    return fn(argv[1:]) or 0
 
 
 if __name__ == '__main__':
