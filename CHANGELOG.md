@@ -1,3 +1,17 @@
+## 4.6.1 — documentation fix
+
+* **`fz build` was missing from `man fz.1`.** It shipped in the README and in
+  `fz --help` but had no manual page section, which is where a user looks. Adds
+  `.SH BUILDING` — the manifest format, `include` and `flags`, `--clean`,
+  `--list` and `--`, per-target failure isolation, the shared-entry rejection,
+  and the note that a shared library is re-parsed once per target because
+  there is no `fz -c`.
+* **SYNOPSIS** now lists `fz fmt` and `fz build`; it listed neither.
+* README quick-start gains the two `fz build` lines.
+
+No compiler or runtime change. `fz search --audit` is clean (79 builtins, 314
+library procedures, 252 man names); 193 tests pass.
+
 ## 4.6.0 — many binaries, and a thread that can nap
 
 * **`fz build`: one project, many executables.** A `flowerzzz.toml` with a
