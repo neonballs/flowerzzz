@@ -1,0 +1,8 @@
+// flush(): "READY" must be readable from the pipe before the program exits,
+// even though print() alone would leave it buffered for the whole sleep.
+overt main() {
+    print("READY");
+    flush();
+    sleep(700);
+    println("");
+}

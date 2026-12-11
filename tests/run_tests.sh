@@ -505,6 +505,24 @@ else
   echo "  FAIL  t_sleep_horse"; echo "        got: $(printf '%s' "$_hout" | tr '\n' '|') in ${_hms}ms"; fail=$((fail+1))
 fi
 
+# flush(): buffered stdout must be readable mid-run, not only at exit
+echo
+_fbin=/tmp/fz_flush_bin.$$
+_fout=/tmp/fz_flush_out.$$
+python3 flowerzzz.py --no-warn tests/t_flush.fz -o "$_fbin" >/dev/null 2>&1
+"$_fbin" > "$_fout" 2>/dev/null &
+_fpid=$!
+sleep 0.3
+_fseen=$(cat "$_fout" 2>/dev/null)
+wait $_fpid
+_ftail=$(cat "$_fout" 2>/dev/null)
+if [ "$_fseen" = "READY" ] && [ "$_ftail" = "READY" ]; then
+  echo "  PASS  t_flush (READY visible 300ms into a 700ms run)"; pass=$((pass+1))
+else
+  echo "  FAIL  t_flush"; echo "        mid-run: '$_fseen'  final: '$_ftail'"; fail=$((fail+1))
+fi
+rm -f "$_fbin" "$_fout" "$_fbin.c"
+
 # fz build: one project, many executables
 echo
 _bd=$(bash tests/t_build.sh 2>&1)

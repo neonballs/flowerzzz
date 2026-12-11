@@ -1,5 +1,5 @@
 {
- "version": "4.6.1",
+ "version": "4.7.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1085,6 +1085,17 @@
    "args": [
     "float"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "flush",
+   "owner": "global",
+   "sig": "void flush()",
+   "meaning": "push buffered stdout out now",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -5326,6 +5337,7 @@
     "max_of",
     "read_line",
     "read_int",
+    "flush",
     "exec",
     "status",
     "exit",

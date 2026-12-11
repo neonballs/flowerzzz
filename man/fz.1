@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.6.1" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.7.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -631,9 +631,32 @@ println(" done");        // loading... done
 .EE
 .RE
 .PP
-Nothing is flushed until the program ends or the buffer fills, so a bare
 .B print
-with no following newline may not appear on a terminal that line-buffers.
+does not flush, so a bare
+.B print
+with no following newline may not appear on a terminal that line-buffers, and
+a prompt written before
+.B read_line
+can stay in the buffer while the program sits blocked waiting for input.
+.B flush()
+takes no arguments, returns nothing, and pushes anything buffered on standard
+output out immediately:
+.PP
+.RS 4
+.EX
+print("name: ");
+flush();                // on screen before we block, even on a pipe
+exists string s = read_line();
+println("hello " + s);
+free(s);
+.EE
+.RE
+.PP
+.B println
+already flushes; you only need
+.B flush()
+after a bare
+.BR print .
 .SS Input
 .TS
 lb lb lb

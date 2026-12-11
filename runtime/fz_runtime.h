@@ -883,6 +883,16 @@ static void fz_print_float(double v) {
     pthread_mutex_lock(&fz_io_lock); printf("%.15g", v); pthread_mutex_unlock(&fz_io_lock);
 }
 
+/* flush() - push anything buffered on stdout out to the terminal now.
+   print() does not flush, so a prompt written with no newline can sit in the
+   buffer behind a blocking read. Call this before read_line() if you want the
+   prompt on screen first. */
+static void fz_flush(void) {
+    pthread_mutex_lock(&fz_io_lock);
+    fflush(stdout);
+    pthread_mutex_unlock(&fz_io_lock);
+}
+
 /* println() - print() followed by a newline */
 static void fz_println_str(FzString *s) {
     if (!s) fz_panic("println() was given a null string", "?", 0);

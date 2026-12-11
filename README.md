@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.6.1**.
+Current version: **4.7.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -262,6 +262,24 @@ free(d);
 `to_string` must take no arguments, return `string`, and be `overt`. Calling `print` or `println` on a skeleton frees the temporary string returned by `to_string`; calling `to_string(d)` directly transfers ownership of the returned string to you.
 
 `free(x)` on a skeleton recursively frees its `string`, array, `map`, and nested skeleton fields.
+
+`print` does not flush. A prompt written with no trailing newline can sit in the
+buffer while the program blocks in `read_line()`, and on a piped or redirected
+stdout it may not appear at all until the program exits. `flush()` pushes
+whatever is buffered on stdout out immediately:
+
+```java
+overt main() {
+    print("name: ");
+    flush();                        // the prompt is on screen before we block
+    exists string s = read_line();
+    println("hello " + s);
+    free(s);
+}
+```
+
+`flush()` takes no arguments and returns nothing. `println` already flushes for
+you; you only need `flush()` after a bare `print` that must be visible now.
 
 ## Maps (`map[K, V]`)
 
@@ -889,7 +907,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.6.1
+## What's not in v4.7.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

@@ -1346,6 +1346,7 @@ DOC = {
     ('global', 'round_at'): 'round to n decimal places, still a float',
     ('global', 'print'): 'write, no newline; frees the string it is given',
     ('global', 'println'): 'write with a newline; frees the string it is given',
+    ('global', 'flush'): 'push buffered stdout out now',
     ('global', 'free'): 'release a value and everything it owns',
 
     ('string', 'substr'): 'a slice, from an index and a length',
@@ -1504,6 +1505,7 @@ STDLIB = {
 
     'read_line':{'args': [], 'ret': ('string',), 'tmpl': 'fz_read_line()'},
     'read_int': {'args': [], 'ret': ('int',), 'tmpl': 'fz_read_int()'},
+    'flush':    {'args': [], 'ret': ('void',), 'tmpl': 'fz_flush()'},
 
     # ---- process and file ----
     # exec runs the command through /bin/sh and hands back stdout+stderr merged.
@@ -5582,7 +5584,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.6.1'
+VERSION = '4.7.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

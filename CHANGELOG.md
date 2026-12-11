@@ -1,3 +1,13 @@
+## 4.7.0 — flush()
+
+* **`flush()`.** A builtin, no arguments, returns nothing: pushes anything
+  buffered on stdout out immediately. `print` never flushed, so `print("name: ")`
+  followed by `read_line()` could sit invisible in the buffer while the program
+  blocked, and on a piped stdout nothing appeared until exit. Now the prompt is
+  on screen before the read. `println` already flushed and still does; this is
+  for the bare-`print` case. Documented in `man fz.1` under Output, in the
+  README next to `print`, and listed by `fz --vocab` for fzide completion.
+
 ## 4.6.1 — documentation fix
 
 * **`fz build` was missing from `man fz.1`.** It shipped in the README and in
