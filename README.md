@@ -18,6 +18,8 @@ fz examples/dog.fz --ast          # dump the parse tree
 fz examples/dog.fz                # compile, print the binary path
 fz fmt examples/dog.fz            # format to the house style
 fz search split                   # look up a builtin without opening the man page
+fz build                          # build every [target] in flowerzzz.toml -> ./bin
+fz build server -- --release      # one target, extra flags forwarded
 ```
 
 **Documentation:** `man fz` for the compiler, `man fzlib` for the libraries,

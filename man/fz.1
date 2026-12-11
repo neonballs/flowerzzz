@@ -11,6 +11,14 @@ fz \- compile flowerzzz programs to plain C
 .RB [ \-\-tokens | \-\-ast ]
 .br
 .B fz
+.BR fmt " [" \-\-check | \-\-diff "] [" \-\-tabs | \-\-spaces
+.IR N "] " file " ..."
+.br
+.B fz
+.BR build " [" target " ...] [" \-\-clean | \-\-list "]"
+.RB [ "\-\- flags ..."]
+.br
+.B fz
 .BR \-h | \-v
 .SH DESCRIPTION
 .B fz
@@ -1835,6 +1843,83 @@ opens up; and
 is spaced only outside a comment, so
 .B /* 21 */
 survives intact.
+.SH BUILDING
+.TP
+.BI "fz build [" "target" " ...] [" "\-\-clean" "|" "\-\-list" "] [" "\-\-" "flags" " ...]"
+Compiles every
+.B [target]
+in a
+.B flowerzzz.toml
+found in the current directory.
+.PP
+.B use
+splices source into a single translation unit with one
+.BR main() ,
+so a project that ships several programs cannot be one compile. Each target is
+compiled
+.I independently
+instead: its own
+.B use
+tree, its own type-check, its own binary in
+.IR ./bin/<target> .
+Nothing is linked between targets, and no two binaries share memory at run
+time. They are separate programs that happen to be built by one command.
+.PP
+The manifest:
+.PP
+.EX
+[project]
+name    = "greeter"
+out     = "bin"
+include = ["lib", "src"]
+
+[target.hello]
+entry = "src/hello.fz"
+
+[target.server]
+entry = "src/server.fz"
+flags = ["--release", "--opt", "3"]
+.EE
+.PP
+.B include
+adds
+.B use
+search roots, searched in order before the built-in ones, so a plain
+.B use "shared.fz"
+finds the file without a hand-written
+.BR "../lib/shared.fz" .
+.B flags
+takes any flag from
+.BR OPTIONS ,
+per target. Flags after
+.B --
+on the command line are appended to every target.
+.PP
+.B "fz build"
+with no arguments builds all targets;
+.B "fz build NAME"
+builds one;
+.B --clean
+removes the output directory first;
+.B --list
+prints the targets and their entries without compiling.
+.PP
+A target that fails to compile does not stop the others, and the build still
+exits non-zero so CI catches it. Two targets naming the same
+.B entry
+are rejected rather than allowed to collide on
+.BR main() :
+each binary needs exactly one.
+.PP
+Each target is a subprocess through the same
+.B fz FILE -o OUT
+path a person would type, so per-target compiler state cannot leak between
+targets and a build cannot change how any single file compiles.
+.BR
+Note that a library shared by several targets is re-parsed once per target
+rather than compiled once; there is no
+.B fz -c
+to an object file.
 .SH LIMITATIONS
 No inheritance; compose instead. Generics are on procedures, not on types: a
 procedure may take type parameters, a skeleton may not, and there is no
