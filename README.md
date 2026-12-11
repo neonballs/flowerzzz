@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.7.5**.
+Current version: **4.7.6**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -327,6 +327,23 @@ takes a `float`, `int64`, or `string` and yields an `int`; from `int64` it wraps
 like a C `int` (5000000000 → 705032704). `to_float(x)` widens either integer
 width to `double`. `int`→`int64` also happens automatically; the only conversions
 you must write out are the ones that *narrow*.
+
+### String escapes
+
+Five escapes: `\n`, `\t`, `\r`, `\"`, `\\`, `\0`. Plus `\xNN` for an
+arbitrary byte:
+
+```java
+println("\x41\x42\x43");     // ABC
+println("\xC3\xA9");          // é — its two UTF-8 bytes
+println(to_string("\x00\x00".len));  // 2 — NUL is data, not a terminator
+```
+
+`\xNN` is **one byte, not one code point**. `\xff` is the single byte 0xFF,
+not the two bytes of U+00FF; write multi-byte characters as their UTF-8 bytes.
+A lone byte that isn't valid UTF-8 is allowed and preserved exactly through
+compilation. It needs exactly two hex digits — `"\x4"` is an error, and so is
+`"\xZZ"`.
 
 ## Strings
 
@@ -961,7 +978,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v4.7.5
+## What's not in v4.7.6
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

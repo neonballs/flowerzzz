@@ -1,0 +1,10 @@
+// hex escapes: \xNN is one byte, not one code point
+
+overt main() {
+	println("\x41\x42\x43");
+	println("A=\x41 tab[\x09]done");
+	println(to_string("\x00\x00\x00".len));
+	println("utf8 \xC3\xA9 ok");
+	println("[\x22] [\x5C]");
+	println("no escape: \x6E\x6F");
+}

@@ -1,3 +1,31 @@
+## 4.7.6 — hex escapes in string literals
+
+* **`\xNN` in string literals.** Exactly two hex digits, upper or lower case:
+  `"\x41\x42\x43"` is `ABC`. It inserts **one byte, not one code point**, so
+  `\xff` is the single byte 0xFF rather than the two bytes of U+00FF, and
+  multi-byte characters are written as their UTF-8 bytes (`"\xC3\xA9"` is `é`).
+  That follows from strings being byte strings: `FzString` carries a length, so
+  an embedded `\x00` is data and not a terminator — `"\x00\x00".len` is 2.
+
+* **Bytes survive compilation exactly.** A byte introduced by `\xNN` may not be
+  valid UTF-8 on its own; the lexer carries it as a lone surrogate and the
+  emitter encodes with `surrogateescape`, so `"\xff"` reaches the program as the
+  single byte 0xFF with no substitution or mojibake. New `sbytes()` helper in the
+  compiler, used by both `cstr()` and the literal-length calculation.
+
+* **Errors are lexer errors, not semantic ones.** `"\x4"`, `"\xZZ"` and a
+  trailing `"\x"` all report `FZ0001: expected two hex digits after \x, like
+  \x41`. `\x123` is read as `\x12` followed by `3`, the same greedy behaviour
+  as C.
+
+* **`fz fmt` leaves them alone.** The formatter reproduces the escape text
+  byte-for-byte rather than decoding to a raw byte in the source, and stays
+  idempotent (`fmt --check` clean after a format).
+
+* **Tests.** New `tests/t_hexesc.fz` (ASCII, tab, embedded NUL length, UTF-8
+  pair, quote and backslash via `\x`, all-escape output) plus `e_hexshort` and
+  `e_hexbad`. 208 passing.
+
 ## 4.7.5 — user libraries: `fz pkg`
 
 * **`fz pkg` — a package manager for your own libraries.** Six commands:

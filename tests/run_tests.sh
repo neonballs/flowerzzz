@@ -187,9 +187,12 @@ checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
 checkclean t_mathlib2 $'1\n0\n9\n100\n0'
 check t_i64     $'1000000000000000000\n1000000000000000001\n9223372036854775807\n2147483648\n2000000000000000000\n2500000000000000000\n0\n1000000000000000007\n-2147483649\n500000000000000000\nv=1000000000000000000'
 check t_i64arr  $'3\n1000000000\n3000000000\n6000000000\n2000000000\n1000000000\n3000000000\ntrue\n1000000000\n6000000000\n3000000000\n3'
+check t_hexesc  $'ABC\nA=A tab[\t]done\n3\nutf8 \xc3\xa9 ok\n["] [\\]\nno escape: no'
 check t_conv    $'705032704\n42\n3\n-3\n9000000000000000000\n4e+18\n2469135780246\ntrue'
 
 checkerr e_hermetic   "hermetic"
+checkerr e_hexshort   "expected two hex digits after"
+checkerr e_hexbad     "expected two hex digits after"
 checkerr e_i64lit     "does not fit in int64"
 checkerr e_i64conv    "needs an int, int64, float or string"
 # visibility is mandatory and it says what it means

@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.7.5" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.7.6" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -855,6 +855,46 @@ and a literal too large for 32 bits is an
 .B int64
 on its own.
 .PP
+.SS String literals and escapes
+A string literal is enclosed in double quotes and is a sequence of bytes, not of
+characters: it carries its length, so a NUL byte inside one is not a terminator.
+Five escapes are recognised:
+.BR \en ,
+.BR \et ,
+.BR \er ,
+.B \e" ,
+.B \e\e ,
+and
+.BR \e0 .
+.PP
+.BI \ex NN
+inserts one byte with the hexadecimal value
+.IR NN ,
+which must be exactly two hex digits, upper or lower case.
+Because the value is a byte rather than a code point,
+.B \exff
+is the single byte 0xFF and not the two bytes of U+00FF. Write multi-byte
+characters as their UTF-8 bytes:
+.B \exC3\exA9
+is
+.IR é .
+A single byte that is not valid UTF-8 on its own is allowed and is preserved
+exactly through compilation, so
+.B \exff
+reaches the program as 0xFF.
+.PP
+.nf
+"ABC"                  // ABC
+"\ex41\ex42\ex43"        // ABC
+"\ex00\ex00".len         // 2 - NUL is data, not a terminator
+"\exC3\exA9"             // é, two bytes
+"quote: \ex22"          // quote: "
+"\ex4"                   // error: needs exactly two hex digits
+.fi
+.PP
+Any other character after a backslash is an
+.B "unknown escape"
+error.
 .SS Assignment and Increment
 Plain
 .B =

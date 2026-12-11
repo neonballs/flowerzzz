@@ -391,6 +391,16 @@ def lex(src, fname):
                 if ch == '\\':
                     if i + 1 >= n: raise FzError('unterminated string literal', line)
                     e = src[i + 1]
+                    if e == 'x':
+                        h = src[i + 2:i + 4]
+                        if len(h) != 2 or any(d not in '0123456789abcdefABCDEF' for d in h):
+                            raise FzError('expected two hex digits after \\x, like \\x41', line)
+                        # One byte, not one code point: strings are byte strings
+                        # (FzString carries a length), so \xff is the single byte
+                        # 0xFF and \x41 is 'A'. surrogateescape keeps the byte
+                        # intact through the str representation and back out.
+                        buf.append(bytes([int(h, 16)]).decode('utf-8', 'surrogateescape'))
+                        i += 4; continue
                     esc = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '0': '\0'}
                     if e not in esc: raise FzError('unknown escape \\' + e, line)
                     buf.append(esc[e]); i += 2; continue
@@ -1684,9 +1694,18 @@ def free_stmt(name, t):
     return '/* nothing to free */'
 
 
+def sbytes(s):
+    """The literal bytes of a string value.
+
+    Plain UTF-8, except that bytes introduced by a \\xNN escape are carried as
+    lone surrogates (see the lexer) and must come back out as the same byte.
+    """
+    return s.encode('utf-8', 'surrogateescape')
+
+
 def cstr(s):
     out = ['"']
-    for b in s.encode('utf-8'):
+    for b in sbytes(s):
         c = chr(b)
         if c in '"\\': out.append('\\' + c)
         elif c == '\n': out.append('\\n')
@@ -3218,7 +3237,7 @@ class Compiler:
         head.append('')
         for s, name in self.lits:
             head.append('static FzString %s = { (char *)%s, %d, 0, 0 };'
-                        % (name, cstr(s), len(s.encode('utf-8'))))
+                        % (name, cstr(s), len(sbytes(s))))
         head.append('')
         head.extend(self.fwd_decls())
         for c in self.ch.values(): head.extend(self.choice_struct(c))
@@ -5599,7 +5618,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.7.5'
+VERSION = '4.7.6'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
