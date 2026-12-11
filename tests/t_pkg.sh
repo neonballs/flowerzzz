@@ -164,6 +164,42 @@ else
     bad "help on unknown name errors cleanly" "rc=$rc $out"
 fi
 
+# ---- help nests skeleton members under their skeleton
+cat > "$tmp/nest.fz" <<'NESTEOF'
+// nest - nesting fixture.
+//
+// use "nest.fz";
+// Nothing to free.
+overt top_a(int x) : int { return x; }
+overt skeleton Box {
+	hermetic string label;
+	overt Box(string l) {
+		exists string brace = "} {";
+		free(brace);
+	}
+	overt fill(int n) : void {
+		forall i in range(0, n) {
+			if (i > 0) { println("x"); }
+		}
+	}
+}
+overt top_b() : void { println("b"); }
+NESTEOF
+python3 fzpkg.py add "$tmp/nest.fz" >/dev/null 2>&1
+out=$(python3 fzpkg.py help nest 2>&1); rc=$?
+# top-level declarations flush left, members indented, braces in strings ignored
+if [ $rc -eq 0 ] \
+   && printf '%s' "$out" | grep -qx '  overt top_a(int x) : int' \
+   && printf '%s' "$out" | grep -qx '  overt skeleton Box' \
+   && printf '%s' "$out" | grep -qx '      hermetic string label' \
+   && printf '%s' "$out" | grep -qx '      overt fill(int n) : void' \
+   && printf '%s' "$out" | grep -qx '  overt top_b() : void'; then
+    ok "help nests members under their skeleton"
+else
+    bad "help nests members under their skeleton" "$out"
+fi
+python3 fzpkg.py remove nest >/dev/null 2>&1
+
 # ---- every shipped library documents itself
 undoc=$(python3 -c "
 import sys, glob; sys.path.insert(0, '.')

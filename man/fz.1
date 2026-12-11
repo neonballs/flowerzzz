@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.8.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.8.1" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -2130,7 +2130,7 @@ to install under a different name.
 The file stem is the module name:
 .IR foo.fz
 is imported with
-.BR "use \"foo.fz\";" .
+.BR "use \(dqfoo.fz\(dq;" .
 .SS list
 Prints name, line count and the first comment line of each package.
 It does not parse anything, so it stays fast however many are installed.
@@ -2142,6 +2142,19 @@ every top-level
 or
 .B hermetic
 procedure and type, with its signature.
+.PP
+Members of a
+.BR skeleton ,
+.B choice
+or
+.B trait
+are indented two spaces per level under their type, so a reader can see which
+procedures and fields belong to which type rather than reading one flat list.
+Nesting follows the source: a declaration counts as a member when it sits
+directly inside the type's braces, and a type declared inside a type indents
+again. Braces and
+.B //
+comments inside string literals do not affect the depth.
 .B help
 and
 .B info

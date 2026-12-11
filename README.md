@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.8.0**.
+Current version: **4.8.1**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1044,6 +1044,28 @@ source: ~/.local/share/fz/packages/mymath.fz
 use:    use "mymath.fz";
 ```
 
+Members of a skeleton, choice or trait are indented under it, so you can see at
+a glance which procedures and fields belong to which type:
+
+```
+$ fz pkg help logic
+logic  [shipped]
+...
+PUBLIC API
+  overt skeleton Form
+      overt int[] k
+      overt int[] a
+      overt int n
+      overt Form()
+      overt atom(int kind, int x, int y) : int
+      overt conj(int f, int g) : int
+      ...
+  overt valid(int f) : bool
+```
+
+Nesting follows the source, not a heuristic: a member is anything declared
+directly inside the type's braces, and a type inside a type indents again.
+
 Installing a file with no header, or with a single line, is refused with the
 reason and a template to copy. Every shipped library in `lib/` passes this gate,
 and a test enforces that it stays true — so a new library cannot arrive
@@ -1090,7 +1112,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v4.8.0
+## What's not in v4.8.1
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

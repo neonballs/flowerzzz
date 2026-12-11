@@ -1,3 +1,28 @@
+## 4.8.1 — `fz pkg help` nests members under their type
+
+* **The public API is now nested, not flat.** `fz pkg help` indents two spaces
+  per level, so a skeleton's procedures and fields sit under the skeleton and
+  you can see what belongs to what. Previously `logic` printed `overt conj`
+  and `overt skeleton Form` at the same level, which made ownership unclear.
+
+* **Nesting follows the source.** The scanner tracks brace depth and container
+  stack rather than matching a pattern per line, so a declaration counts as a
+  member only when it sits directly inside the type's braces. A type declared
+  inside a type indents again. Braces and `//` inside string literals are
+  stripped before counting, so `exists string s = "} {";` cannot corrupt the
+  depth.
+
+* **Field names are shown.** `hermetic string label;` used to print as
+  `hermetic string`, losing the name; it now prints in full. Array fields keep
+  their brackets: `hermetic int[] vals`.
+
+* **`man fz` roff fix.** The `fz pkg add` paragraph ended with `use` and then
+  nothing — the sentence was truncated because `\"` inside a quoted `.BR`
+  argument starts a roff comment. Replaced with `\(dq`, so `use "foo.fz";`
+  renders. Pre-existing, found while documenting this section.
+
+18 `fz pkg` tests (1 new, covering nesting), 215 main suite, 31 diagnostics.
+
 ## 4.8.0 — every package documents itself, and `fz pkg help`
 
 * **`fz pkg help NAME`** (aliases `show`, `info`) prints a library's

@@ -184,41 +184,105 @@ PUBLIC_RE = re.compile(
     r'(?:(skeleton|choice|trait)[ \t]+)?'
     r'(\w+)'
     r'(?:[ \t]*<[^>]*>)?'
+    r'(?:[ \t]*(\[\]))?'
     r'[ \t]*(\([^)]*\))?'
-    r'[ \t]*(?::[ \t]*([^\{\n]+))?',
-    re.M,
+    r'[ \t]*(?::[ \t]*([^\{\n;]+))?'
+    r'[ \t]*(\w+)?',
 )
+
+CONTAINER_KINDS = ('skeleton', 'choice', 'trait')
+
+
+def _strip_code(line):
+    """Drop string literals and a trailing // comment, so braces in either
+    cannot throw off the depth count."""
+    out = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if line[i] == '\\':
+                    i += 2
+                    continue
+                if line[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            out.append(' ')
+            continue
+        if ch == '/' and i + 1 < n and line[i + 1] == '/':
+            break
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def _sig(vis, kind, name, arr, params, ret, field):
+    if kind:
+        return '%s %s %s' % (vis, kind, name)
+    if params is not None:
+        text = '%s %s%s' % (vis, name, ' '.join(params.split()))
+        if ret:
+            text += ' : ' + ' '.join(ret.split())
+        return text
+    # A field: `hermetic string label;` - type, then the name.
+    text = '%s %s%s' % (vis, name, arr or '')
+    if field:
+        text += ' ' + field
+    return text
 
 
 def public_api(path):
-    """Top-level public declarations, as (kind, name, signature) triples."""
+    """Public declarations, nested by containment.
+
+    Returns a list of (depth, text) pairs. Depth 0 is file scope; a member of
+    a skeleton, choice or trait is depth 1, and so on. This is what lets
+    `fz pkg help` show which procedures and fields belong to which type
+    instead of flattening them into one list.
+    """
     try:
         with open(path, 'r', encoding='utf-8', errors='replace') as fh:
-            src = fh.read()
+            lines = fh.readlines()
     except OSError:
         return []
-    # Drop the doc header and any line comments so prose never matches.
+
     out = []
-    for m in PUBLIC_RE.finditer(src):
-        vis, kind, name, params, ret = m.groups()
-        if name in ('main',):
-            continue
-        if kind:
-            sig = '%s %s %s' % (vis, kind, name)
-        elif params is not None:
-            sig = '%s %s%s' % (vis, name, ' '.join(params.split()))
-            if ret:
-                sig += ' : ' + ' '.join(ret.split())
-        else:
-            sig = '%s %s' % (vis, name)
-        out.append(sig)
-    # De-duplicate, preserving order (one entry per distinct signature).
-    seen, uniq = set(), []
-    for sig in out:
-        if sig not in seen:
-            seen.add(sig)
-            uniq.append(sig)
-    return uniq
+    seen = set()
+    depth = 0
+    # Each entry: [name, depth_of_body] where depth_of_body is the brace depth
+    # a declaration must sit at to count as a direct member of this container.
+    stack = []
+
+    for raw in lines:
+        code = _strip_code(raw)
+        at = depth
+        stripped = code.strip()
+
+        m = PUBLIC_RE.match(code)
+        if m:
+            vis, kind, name, arr, params, ret, field = m.groups()
+            member_depth = stack[-1][1] if stack else 0
+            if at == member_depth and name != 'main':
+                text = _sig(vis, kind, name, arr, params, ret, field)
+                key = (len(stack), text)
+                if key not in seen:
+                    seen.add(key)
+                    out.append((len(stack), text))
+                if kind in CONTAINER_KINDS:
+                    # Body begins one level in from here.
+                    stack.append([name, at + 1])
+
+        # Update depth, popping containers whose body has closed.
+        opens = code.count('{')
+        closes = code.count('}')
+        depth += opens - closes
+        while stack and depth < stack[-1][1]:
+            stack.pop()
+
+    return out
 
 
 def resolve_lib(name):
@@ -276,13 +340,11 @@ def cmd_help(argv):
     else:
         print('  (this library has no documentation header)')
     print()
-    if api:
-        print('PUBLIC API')
-        for sig in api:
-            print('  ' + sig)
-    else:
-        print('PUBLIC API')
+    print('PUBLIC API')
+    if not api:
         print('  (no public declarations found)')
+    for lvl, text in api:
+        print('  ' + '    ' * lvl + text)
     print()
     print('source: %s' % path)
     print('use:    use "%s.fz";' % name)
