@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.2.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.6.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -370,6 +370,7 @@ read_file	string read_file(path)	whole file; aborts if unreadable
 write_file	int write_file(path, text)	bytes written, or \-1
 args	string[] args()	the arguments, owned; no program name
 pool_threads	int pool_threads()	size of the horseback worker pool
+sleep	void sleep(int ms)	park the calling thread for ms milliseconds
 .TE
 .PP
 .B exec
@@ -671,6 +672,39 @@ which rejects trailing rubbish, so
 .B "12abc"
 is an error rather than twelve.
 .SS Networking
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+net_listen	int net_listen(int port, int backlog)	listening fd, or \-1
+net_connect	int net_connect(string host, int port)	connected fd, or \-1
+net_accept	int net_accept(int fd)	accepted connection fd, or \-1
+net_recv	string net_recv(int fd, int max)	up to max bytes, owned; "" on close/error
+net_send	int net_send(int fd, string data)	bytes written, or \-1
+net_close	void net_close(int fd)	close a socket
+net_timeout	void net_timeout(int fd, int ms)	set send/recv timeout in milliseconds
+net_peer	string net_peer(int fd)	"ip:port" of the other end, owned
+net_last_error	string net_last_error()	reason the last net_* call failed, owned
+.TE
+.PP
+All of these require
+.BR \-\-net ;
+a program that never calls one does not link the block, and calling one without
+the flag is a compile error that names the builtin and the flag. None of them
+panic: a refused connection, a reset peer, a timeout or a zero-byte write comes
+back as
+.B \-1
+or
+.BR "" ,
+and
+.B net_last_error()
+says why.
+.B SIGPIPE
+is ignored, so a write to a closed socket is an
+.B EPIPE
+you can handle rather than a silent death.
+.PP
 .B lib/net.fz
 is HTTP on top of the
 .B net_*
@@ -1267,6 +1301,20 @@ never starts a second thread. Call
 .B pool_threads()
 to read the size before the first
 .BR horseback .
+.PP
+.B sleep(ms)
+parks the calling thread for
+.I ms
+milliseconds and nobody else: on the main thread the program waits, but inside
+a
+.B horseback
+body only that worker naps while the rest of the pool keeps working. Three jobs
+that each call
+.B sleep(500)
+therefore finish in about half a second. It re-enters if a signal interrupts
+the nap, so it never returns early;
+.B sleep(0)
+yields once rather than blocking. Negative values are treated as zero.
 .PP
 Arguments are deep-copied into the job, so a job never reads a value the caller
 still owns, and two jobs never see the same object. That removes the need for

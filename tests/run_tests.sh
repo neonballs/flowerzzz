@@ -480,6 +480,38 @@ else
   echo "  SKIP  cc_tcc_matches_gcc (tcc not installed)"
 fi
 
+# sleep(ms): parks the calling thread for the requested time, returns after
+echo
+_s0=$(date +%s%N)
+_sout=$(python3 flowerzzz.py --no-warn tests/t_sleep.fz --run 2>/dev/null)
+_s1=$(date +%s%N)
+_ms=$(( (_s1-_s0)/1000000 ))
+if [ "$_sout" = $'before\nafter\nzero' ] && [ "$_ms" -ge 250 ] && [ "$_ms" -lt 3000 ]; then
+  echo "  PASS  t_sleep (${_ms}ms for a 250ms sleep)"; pass=$((pass+1))
+else
+  echo "  FAIL  t_sleep"; echo "        got: $(printf '%s' "$_sout" | tr '\n' '|') in ${_ms}ms"; fail=$((fail+1))
+fi
+
+# sleep inside horseback parks only that worker: 3x400ms naps overlap
+echo
+_h0=$(date +%s%N)
+_hout=$(python3 flowerzzz.py --no-warn tests/t_sleep_horse.fz --run 2>/dev/null)
+_h1=$(date +%s%N)
+_hms=$(( (_h1-_h0)/1000000 ))
+_hexp=$(printf 'q0\nq1\nq2\nq3\nn0\nn1\nn2\nn3')
+if [ "$_hout" = "$_hexp" ] && [ "$_hms" -lt 1400 ]; then
+  echo "  PASS  t_sleep_horse (4 naps in ${_hms}ms, not 2000)"; pass=$((pass+1))
+else
+  echo "  FAIL  t_sleep_horse"; echo "        got: $(printf '%s' "$_hout" | tr '\n' '|') in ${_hms}ms"; fail=$((fail+1))
+fi
+
+# fz build: one project, many executables
+echo
+_bd=$(bash tests/t_build.sh 2>&1)
+printf '%s\n' "$_bd" | grep -v ' passed, ' | sed 's/^/ /'
+pass=$((pass + $(printf '%s' "$_bd" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
+fail=$((fail + $(printf '%s' "$_bd" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
+
 # the diagnostics suite: message text, carets, help lines, warnings
 echo
 _diag=$(bash tests/run_diag.sh 2>&1)

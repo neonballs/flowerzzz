@@ -35,6 +35,9 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <errno.h>
+#include <sched.h>
+#include <time.h>
 
 /* ---------------- locks ----------------
    stdout is global and touched from more than one thread, so a println from a
@@ -2122,6 +2125,30 @@ static void fz_pool_shutdown(void) {
    size its work before the first horseback. */
 static int fz_pool_threads(void) {
     return fz_pool_started ? fz_pool_n : fz_thread_want();
+}
+
+/* fz_sleep — suspend the *calling* thread for ms milliseconds.
+
+   This is the main thread, or a horseback worker, or a task: whoever calls it
+   goes to sleep and nobody else does. The worker pool keeps running its other
+   jobs while one worker naps, which is the whole point — a sleep inside a
+   horseback body parks that one thread and leaves the rest of the pool
+   spinning. nanosleep is used rather than usleep so sub-millisecond rounding
+   and EINTR are handled: a signal that interrupts the nap re-enters with the
+   remaining time instead of returning early. A negative or zero ms returns
+   immediately (yield once, so a tight sleep(0) loop still lets other threads
+   in). */
+static void fz_sleep(long ms) {
+    if (ms <= 0) {
+        sched_yield();
+        return;
+    }
+    struct timespec ts;
+    ts.tv_sec  = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+        /* interrupted by a signal: ts now holds the time left, go again */
+    }
 }
 
 

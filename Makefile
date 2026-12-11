@@ -47,6 +47,7 @@ install:
 	install -m 0644 runtime/fz_runtime.h  $(DESTDIR)$(DATADIR)/fz_runtime.h
 	install -m 0644 fzsearch.py           $(DESTDIR)$(DATADIR)/fzsearch.py
 	install -m 0644 fzfmt.py              $(DESTDIR)$(DATADIR)/fzfmt.py
+	install -m 0644 fzbuild.py            $(DESTDIR)$(DATADIR)/fzbuild.py
 	$(PYTHON) tools/mkindex.py            $(DESTDIR)$(DATADIR)/index.json
 	install -d $(DESTDIR)$(BINDIR)
 	install -m 0755 fz                   $(DESTDIR)$(BINDIR)/fz

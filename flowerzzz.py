@@ -16,7 +16,8 @@ def use_roots(base):
     the compiler (the repo layout), beside the installed data dir, and finally
     anything named in $FZPATH.
     """
-    roots = [base, HERE, os.path.join(HERE, 'lib')]
+    roots = [base] + [os.path.abspath(d) for d in INCLUDE_DIRS] \
+            + [HERE, os.path.join(HERE, 'lib')]
     env = os.environ.get('FZPATH')
     if env:
         roots.extend(p for p in env.split(os.pathsep) if p)
@@ -1416,6 +1417,7 @@ DOC = {
 }
 
 # set when the program calls any gfx_* builtin; --gfx is then required
+INCLUDE_DIRS = []          # extra `use` search roots, set by --include
 GFX_USED = []
 
 # set when the program calls any net_* builtin; --net is then required
@@ -1436,6 +1438,7 @@ STDLIB = {
     'random':   {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_random(%s, %s)'},
     'seed':     {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_seed(%s)'},
     'pool_threads': {'args': [], 'ret': ('int',), 'tmpl': 'fz_pool_threads()'},
+    'sleep':    {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_sleep((long)(%s))'},
 
     # ---- graphics (only compiled with --gfx; see runtime FZ_GFX block) ----
     # The canvas is an int handle, 1 on success / 0 on failure. SDL is chosen
@@ -5579,12 +5582,13 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.5.0'
+VERSION = '4.6.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
 usage: fz FILE [options]
        fz fmt [--check|--diff] [--tabs|--spaces N] FILE...
+       fz build [TARGET...] [--clean|--list] [-- FLAGS...]
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
       --threads N     bake a default pool size into the binary (env FZ_THREADS
@@ -5608,6 +5612,7 @@ usage: fz FILE [options]
       --asan          build with address/UB sanitisers (debugging)
       --cc CC         C compiler to use (default: $FZ_CC, else gcc)
       --tcc           shorthand for --cc tcc; links fast, does not optimise
+      --include DIR   add DIR to the `use` search path (repeatable)
   -h, --help          this text
   -v, --version       version
 
@@ -5781,6 +5786,10 @@ def main():
         import fzfmt
         return fzfmt.main(argv[1:])
 
+    if argv[0] == 'build':
+        import fzbuild
+        return fzbuild.main(argv[1:])
+
     ap = argparse.ArgumentParser(prog='fz', add_help=False)
     ap.add_argument('file', nargs='?')
     ap.add_argument('-o', '--output')
@@ -5797,6 +5806,8 @@ def main():
                     help='explain a diagnostic code, e.g. --explain FZ0002')
     ap.add_argument('--vocab', action='store_true',
                     help='print the language vocabulary (keywords, types, builtins, libs) as JSON and exit')
+    ap.add_argument('--include', action='append', default=[], metavar='DIR',
+                    help='add DIR to the `use` search path (repeatable)')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
     ap.add_argument('--threads', type=int, default=0,
                     help='cap the horseback worker pool (default: one per core)')
@@ -5826,6 +5837,8 @@ def main():
         _progargs = _raw[_k + 1:]
         _raw = _raw[:_k]
     a, _extras = ap.parse_known_args(_raw)
+    del INCLUDE_DIRS[:]
+    INCLUDE_DIRS.extend(a.include)
     progargs = _extras + _progargs
     # --threads is baked into the generated C as FZ_DEFAULT_THREADS (see
     # codegen). We do NOT export FZ_THREADS here: that would let the build-time

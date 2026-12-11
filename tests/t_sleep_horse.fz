@@ -1,0 +1,27 @@
+// four workers nap concurrently: total wall time is ~one nap, not four,
+// and the quick jobs finish while the naps are still asleep.
+overt nap(int id) : int {
+    sleep(500);
+    return id;
+}
+overt quick(int id) : int {
+    return id;
+}
+exists task[] naps = [];
+exists int i = 0;
+while (i < 4) {
+    naps.push(horseback nap(i));
+    i = i + 1;
+}
+i = 0;
+while (i < 4) {
+    exists task q = horseback quick(i);
+    println("q" + wait(q));
+    i = i + 1;
+}
+i = 0;
+while (i < 4) {
+    println("n" + wait(naps[i]));
+    i = i + 1;
+}
+free(naps);

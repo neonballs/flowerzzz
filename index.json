@@ -1,5 +1,5 @@
 {
- "version": "4.5.0",
+ "version": "4.6.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1418,9 +1418,9 @@
    "name": "net_accept",
    "owner": "global",
    "sig": "int net_accept(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "accepted connection fd, or -1",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "int",
    "args": [
     "int"
@@ -1431,9 +1431,9 @@
    "name": "net_close",
    "owner": "global",
    "sig": "void net_close(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "close a socket",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int"
@@ -1444,9 +1444,9 @@
    "name": "net_connect",
    "owner": "global",
    "sig": "int net_connect(string, int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "connected fd, or -1",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "int",
    "args": [
     "string",
@@ -1458,9 +1458,9 @@
    "name": "net_last_error",
    "owner": "global",
    "sig": "string net_last_error()",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "reason the last net_* call failed, owned",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "string",
    "args": []
   },
@@ -1469,9 +1469,9 @@
    "name": "net_listen",
    "owner": "global",
    "sig": "int net_listen(int, int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "listening fd, or -1",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "int",
    "args": [
     "int",
@@ -1483,9 +1483,9 @@
    "name": "net_peer",
    "owner": "global",
    "sig": "string net_peer(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "\"ip:port\" of the other end, owned",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "string",
    "args": [
     "int"
@@ -1496,9 +1496,9 @@
    "name": "net_recv",
    "owner": "global",
    "sig": "string net_recv(int, int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "up to max bytes, owned; \"\" on close/error",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "string",
    "args": [
     "int",
@@ -1510,9 +1510,9 @@
    "name": "net_send",
    "owner": "global",
    "sig": "int net_send(int, string)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "bytes written, or -1",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "int",
    "args": [
     "int",
@@ -1524,9 +1524,9 @@
    "name": "net_timeout",
    "owner": "global",
    "sig": "void net_timeout(int, int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "set send/recv timeout in milliseconds",
+   "section": "Networking",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int",
@@ -1737,6 +1737,19 @@
    "section": "Mathematics",
    "file": "fz.1",
    "returns": "int",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "sleep",
+   "owner": "global",
+   "sig": "void sleep(int)",
+   "meaning": "park the calling thread for ms milliseconds",
+   "section": "Process and files",
+   "file": "fz.1",
+   "returns": "void",
    "args": [
     "int"
    ]
@@ -5120,6 +5133,7 @@
     "random",
     "seed",
     "pool_threads",
+    "sleep",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",
@@ -5276,6 +5290,7 @@
     "random",
     "seed",
     "pool_threads",
+    "sleep",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",

@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.5.0**.
+Current version: **4.6.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -378,7 +378,16 @@ write_file(path, text) -> int  // bytes written, or -1
 
 // Threads
 pool_threads() -> int          // size of the horseback worker pool (env > --threads > nproc)
+sleep(ms) -> void              // park the CALLING thread for ms milliseconds
 ```
+
+`sleep(ms)` suspends only the thread that calls it. On the main thread the
+program waits; inside a `horseback` body one worker naps while every other
+worker keeps running its queue — so three jobs that each `sleep(500)` finish in
+about half a second, not one and a half. It uses `nanosleep` and re-enters if a
+signal interrupts it, so it never returns early. `sleep(0)` yields once instead
+of blocking, which keeps a `while (1) { sleep(0); ... }` loop from starving the
+pool. Negative values are treated as zero.
 
 Optional SDL2 graphics builtins (`gfx_begin`, `gfx_clear`, `gfx_rect`, `gfx_pixel`, `gfx_line`, `gfx_present`, `gfx_now`, `gfx_delay`, `gfx_key`, `gfx_quit`, `gfx_width`, `gfx_height`, `gfx_end`) are enabled when compiling with `--gfx`.
 
@@ -539,6 +548,50 @@ println(to_string(wait(lazy)));       // 16
 ```
 
 `horseback(proc, args)` builds the job, starts it, and hands back the handle, so the work begins now and the result is collected later. `horseback(t)` takes a handle instead and starts a task you built earlier — the same thing as `send_off(t)`, spelled the long way, for code where "horseback" reads better than "send_off". Used as a statement, `horseback(work, 9);` is fire-and-forget, exactly like the keyword form. The procedure is *named*, not called: `horseback(work, 9)`, never `horseback(work(9))`.
+
+## One project, many executables — `fz build`
+
+`use` splices source into a single translation unit with one `main()`, so a
+project that ships several programs (a server, a CLI, a tool) can't be one
+compile. `fz build` reads a `flowerzzz.toml` and compiles each `[target]`
+**independently**: its own `use` tree, its own type-check, its own binary.
+Nothing is linked between targets, and no two binaries share memory at run
+time — they are separate programs built by one command.
+
+```toml
+[project]
+name    = "greeter"
+out     = "bin"                 # binaries land in ./bin/<target>
+include = ["lib", "src"]        # extra `use` roots, searched in order
+
+[target.hello]
+entry = "src/hello.fz"
+
+[target.counter]
+entry = "src/counter.fz"
+
+[target.server]
+entry = "src/server.fz"
+flags = ["--release", "--opt", "3"]   # per-target compiler flags
+```
+
+```bash
+fz build                 # build every target into ./bin
+fz build server          # just one
+fz build --clean         # wipe ./bin first
+fz build --list          # show targets and entries
+fz build -- --net        # forward flags to every target
+```
+
+- `include` removes the `use "../lib/x.fz"` path juggling: a plain
+  `use "shared.fz"` searches each include dir in order before the defaults.
+- `flags` takes any normal `fz` flag (`--release`, `--opt N`, `--net`, `--gfx`,
+  `--threads N`, ...). Flags after `--` on the command line are appended to
+  every target.
+- Each target must have its own `entry`: two targets pointing at the same file
+  are rejected, because each binary needs exactly one `main()`.
+- A target that fails to compile does not stop the others; the build still
+  exits non-zero so CI catches it.
 
 ## The GPU: `blacksmith`
 
@@ -834,7 +887,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.5.0
+## What's not in v4.6.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
@@ -842,6 +895,9 @@ nnx.fz        tiny neural network: neurons, layers, backprop
   generic choices do not.
 * Map values cannot be arrays or nested maps.
 * No implicit narrowing conversions or truthiness (`if` and `while` require `bool`).
+* No true separate compilation (`fz -c` to `.o` and link): `fz build` compiles
+  each target from source independently, so a shared library is re-parsed per
+  target rather than compiled once. Fine at current project sizes.
 
 ## Repository Layout
 

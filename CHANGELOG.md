@@ -1,3 +1,23 @@
+## 4.6.0 — many binaries, and a thread that can nap
+
+* **`fz build`: one project, many executables.** A `flowerzzz.toml` with a
+  `[project]` table and one `[target.*]` per binary. Each target compiles
+  independently — its own `use` tree, its own type-check, its own binary in
+  `./bin/<target>` — so a server, a CLI and a tool no longer have to be one
+  compile or share memory at run time. `include = [...]` adds `use` search
+  roots (no more `use "../lib/x.fz"`), `flags = [...]` passes any compiler flag
+  per target, `fz build NAME` builds one, `--clean` wipes first, `--list` shows
+  targets, and `-- --flag` forwards to every target. A broken target fails the
+  build without stopping the others; two targets sharing an entry file are
+  rejected (each binary needs exactly one `main()`). New flag `--include DIR`
+  (repeatable) exposes the search roots to a plain `fz file.fz` compile too.
+* **`sleep(ms) -> void`.** Parks the *calling* thread for `ms` milliseconds and
+  nobody else. On the main thread the program waits; inside a `horseback` body
+  one worker naps while the rest of the pool keeps working, so N jobs that each
+  `sleep(500)` finish in ~0.5s instead of 0.5×N. Backed by `nanosleep` with
+  EINTR re-entry (never returns early); `sleep(0)` yields once; negatives are
+  zero. Shows up in `fz --vocab`, so `fzide` completes it automatically.
+
 ## 4.5.0 — type parameters, a debugger that knows your file, and a server that stays up
 
 * **Generics on procedures.** `overt identity<T>(T x) : T { return x; }` is
