@@ -8,6 +8,20 @@ import sys, os, re, argparse, subprocess, difflib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+def user_pkg_dir():
+    """Where `fz pkg` installs user libraries.
+
+    Deliberately outside the install tree: `make uninstall` is rm -rf DATADIR,
+    so a package stored beside the shipped libs would not survive it. $FZ_PKG_DIR
+    overrides, then $XDG_DATA_HOME, then ~/.local/share. Mirrors fzpkg.py.
+    """
+    env = os.environ.get('FZ_PKG_DIR')
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+    return os.path.join(data, 'fz', 'packages')
+
+
 def use_roots(base):
     """directories searched for a `use` target, in order.
 
@@ -17,7 +31,8 @@ def use_roots(base):
     anything named in $FZPATH.
     """
     roots = [base] + [os.path.abspath(d) for d in INCLUDE_DIRS] \
-            + [HERE, os.path.join(HERE, 'lib')]
+            + [HERE, os.path.join(HERE, 'lib')] \
+            + [user_pkg_dir()]
     env = os.environ.get('FZPATH')
     if env:
         roots.extend(p for p in env.split(os.pathsep) if p)
@@ -5584,13 +5599,15 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '4.7.0'
+VERSION = '4.7.5'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
 usage: fz FILE [options]
        fz fmt [--check|--diff] [--tabs|--spaces N] FILE...
        fz build [TARGET...] [--clean|--list] [-- FLAGS...]
+       fz search QUERY [--audit]
+       fz pkg add|list|remove|path|export|import ...
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
       --threads N     bake a default pool size into the binary (env FZ_THREADS

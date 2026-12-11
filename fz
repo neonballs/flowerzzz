@@ -17,6 +17,21 @@ find_py() {
     return 1
 }
 
+# `fz pkg` manages user libraries. Same sibling-script rule as `fz search`.
+if [ "$1" = "pkg" ]; then
+    shift
+    for cand in \
+        "$here/fzpkg.py" \
+        "$here/../share/flowerzzz/fzpkg.py" \
+        "$here/../lib/flowerzzz/fzpkg.py"
+    do
+        [ -f "$cand" ] && exec python3 "$cand" "$@"
+    done
+    echo "fz pkg: cannot locate fzpkg.py near $here" >&2
+    echo "fz pkg: reinstall with 'make install'" >&2
+    exit 1
+fi
+
 # `fz search` looks up the language instead of compiling a file. It lives in a
 # sibling script so the compiler stays one file.
 if [ "$1" = "search" ]; then

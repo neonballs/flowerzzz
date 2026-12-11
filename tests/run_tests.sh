@@ -530,6 +530,13 @@ printf '%s\n' "$_bd" | grep -v ' passed, ' | sed 's/^/ /'
 pass=$((pass + $(printf '%s' "$_bd" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
 fail=$((fail + $(printf '%s' "$_bd" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
 
+# fz pkg: install/list/remove/export/import of user libraries
+echo
+_pkg=$(bash tests/t_pkg.sh 2>&1)
+printf '%s\n' "$_pkg" | grep -v ' passed, ' | sed 's/^/ /'
+pass=$((pass + $(printf '%s' "$_pkg" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
+fail=$((fail + $(printf '%s' "$_pkg" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
+
 # the diagnostics suite: message text, carets, help lines, warnings
 echo
 _diag=$(bash tests/run_diag.sh 2>&1)

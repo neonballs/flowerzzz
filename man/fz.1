@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.7.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.7.5" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -18,6 +18,17 @@ fz \- compile flowerzzz programs to plain C
 .BR build " [" target " ...] [" \-\-clean | \-\-list "]"
 .RB [ "\-\- flags ..."]
 .br
+.B fz
+.BR pkg " add " FILE ".fz [\-\-name " NAME "]"
+.br
+.B fz
+.BR pkg " " list " | " path
+.br
+.B fz
+.BR pkg " " remove " " NAME
+.br
+.B fz
+.BR pkg " " export " [" OUT ".zip] | " import " " ZIP
 .B fz
 .BR \-h | \-v
 .SH DESCRIPTION
@@ -615,6 +626,14 @@ Underneath: open addressing with linear probing, power-of-two capacity, growing
 at a load factor of 0.7. Numeric keys and values ride in a long inside the slot,
 so there is no boxing on the common path.
 .SS Output
+.TS
+tab(	);
+l l l.
+print	void print(any)	write one value, no newline
+println	void println(any)	write one value and a newline
+flush	void flush()	force buffered output out now
+.TE
+.PP
 .B print(x)
 writes one value to standard output with no trailing newline. It takes an int,
 a bool, a string, a float, or a skeleton that defines
@@ -1943,6 +1962,72 @@ Note that a library shared by several targets is re-parsed once per target
 rather than compiled once; there is no
 .B fz -c
 to an object file.
+.SH USER LIBRARIES: fz pkg
+.BI "fz pkg add " "FILE.fz " "[\-\-name " NAME "]"
+.br
+.BI "fz pkg list"
+.br
+.BI "fz pkg remove " NAME
+.br
+.BI "fz pkg path"
+.br
+.BI "fz pkg export " "[OUT.zip]"
+.br
+.BI "fz pkg import " ZIP
+.PP
+Installs a library you wrote so every project can
+.B use
+it, without touching the installation.
+Packages are copied into
+.B $FZ_PKG_DIR
+if set, otherwise
+.BR ${XDG_DATA_HOME:-~/.local/share}/fz/packages .
+Packages are plain
+.I .fz
+files.
+.PP
+That directory is deliberately outside the install tree.
+.B make uninstall
+is
+.BR "rm \-rf $(DATADIR)" ,
+so a package stored beside the shipped libraries would be destroyed by it.
+Nothing in the build or install targets reads or writes the package
+directory.
+.PP
+.B use
+searches, in order: the including file's own directory, the shipped
+.IR lib/ ,
+the package directory, then
+.BR $FZPATH .
+A project that ships its own copy of a library therefore keeps it, and a local
+file always wins over an installed package of the same name.
+.SS add
+Validates the file with the real parser before copying it, so a library with a
+syntax error is refused at install time rather than surfacing later as a
+confusing failure in some other project.
+Two conditions are hard errors:
+a name that collides with a library shipped in
+.IR lib/ ,
+and a name that is already installed.
+Use
+.B \-\-name
+to install under a different name.
+The file stem is the module name:
+.IR foo.fz
+is imported with
+.BR "use \"foo.fz\";" .
+.SS list
+Prints name, line count and the first comment line of each package.
+It does not parse anything, so it stays fast however many are installed.
+.SS export and import
+.B export
+writes every package into a zip at the top level, plus a
+.I MANIFEST.txt
+holding a timestamp, a count and a short SHA-256 per package.
+.B import
+restores such a zip: it skips packages already installed or colliding with a
+shipped name, and validates each file before keeping it, so re-running an
+import is safe and exits zero.
 .SH LIMITATIONS
 No inheritance; compose instead. Generics are on procedures, not on types: a
 procedure may take type parameters, a skeleton may not, and there is no

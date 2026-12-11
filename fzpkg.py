@@ -1,0 +1,317 @@
+"""fz pkg - the flowerzzz user-library manager.
+
+    fz pkg add FILE.fz [--name NAME]   install a library into the user lib dir
+    fz pkg list                        what is installed
+    fz pkg remove NAME                 delete one
+    fz pkg path                        print the directory
+    fz pkg export [OUT.zip]            bundle every user lib into a zip
+    fz pkg import ZIP                  restore a bundle
+
+WHERE PACKAGES LIVE. Not in the install tree. `make uninstall` is
+`rm -rf $(DATADIR)`, so anything stored beside the shipped libraries would be
+destroyed by an uninstall and could be clobbered by a future install step that
+decides to clean up. Packages live in
+
+    $FZ_PKG_DIR, else ${XDG_DATA_HOME:-~/.local/share}/fz/packages
+
+which no install or uninstall target ever touches. flowerzzz.py's use_roots()
+puts that directory on the search path right after HERE/lib, so
+`use "mylib.fz"` finds <dir>/mylib.fz with no flags and no FZPATH.
+
+NAMES. The file stem is the module name: foo.fz is `use "foo.fz"`. A package whose
+name collides with a shipped library (lib/*.fz) is refused, because a silent
+shadow of the standard library is a bug you find three projects later. Use
+--name to install it under a different name instead.
+"""
+
+import hashlib
+import importlib.util
+import os
+import sys
+import zipfile
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def pkg_dir():
+    env = os.environ.get('FZ_PKG_DIR')
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+    return os.path.join(data, 'fz', 'packages')
+
+
+def compiler_path():
+    for cand in (os.path.join(HERE, 'flowerzzz.py'),
+                 os.path.join(HERE, '..', 'share', 'flowerzzz', 'flowerzzz.py'),
+                 os.path.join(HERE, '..', 'lib', 'flowerzzz', 'flowerzzz.py')):
+        if os.path.isfile(cand):
+            return os.path.abspath(cand)
+    return None
+
+
+def shipped_names():
+    """Stems of the libraries that ship with fz, from every install root."""
+    names = set()
+    roots = [os.path.join(HERE, 'lib')]
+    cp = compiler_path()
+    if cp:
+        roots.append(os.path.join(os.path.dirname(cp), 'lib'))
+    for r in roots:
+        if os.path.isdir(r):
+            for f in os.listdir(r):
+                if f.endswith('.fz'):
+                    names.add(f[:-3])
+    return names
+
+
+def installed():
+    d = pkg_dir()
+    if not os.path.isdir(d):
+        return []
+    return sorted(f[:-3] for f in os.listdir(d)
+                  if f.endswith('.fz') and os.path.isfile(os.path.join(d, f)))
+
+
+def validate_parse(path):
+    """Parse the file. Raises on a syntax error; does NOT require main().
+
+    `fz --check` cannot be used here: a library is a module, it has no main, and
+    --check exits 1 for that. Parsing alone is the right gate for a library and
+    it is what catches the typo before the file is installed.
+    """
+    cp = compiler_path()
+    if not cp:
+        return  # cannot validate; the caller warns
+    spec = importlib.util.spec_from_file_location('fz_compiler', cp)
+    mod = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(mod)
+    with open(path, 'r', encoding='utf-8') as fh:
+        src = fh.read()
+    toks = mod.lex(src, path)
+    mod.Parser(toks, path).parse_program()
+
+
+def first_doc_line(path, stem=''):
+    """First // line that is not a bare shebang or blank - used by `list`.
+
+    Strips the two conventions the repo uses: "lib/foo.fz - text" and
+    "foo - text", so the column shows the description and not the name twice.
+    """
+    try:
+        with open(path, 'r', encoding='utf-8') as fh:
+            for _ in range(12):
+                line = fh.readline()
+                if not line:
+                    break
+                s = line.strip()
+                if s.startswith('//'):
+                    body = s[2:].strip()
+                    # skip the "lib/name.fz - " and "name - " conventions
+                    if ' - ' in body:
+                        head = body.split(' - ', 1)[0].strip()
+                        if head.endswith('.fz') or (stem and head == stem):
+                            body = body.split(' - ', 1)[1].strip()
+                    if body:
+                        return body
+                elif s:
+                    break
+    except OSError:
+        pass
+    return ''
+
+
+def die(msg, code=1):
+    sys.stderr.write('fz pkg: %s\n' % msg)
+    sys.exit(code)
+
+
+def cmd_add(argv):
+    name_override = None
+    files = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ('--name', '-n'):
+            if i + 1 >= len(argv):
+                die('--name needs a value')
+            name_override = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith('-'):
+            die('unknown option %s' % a)
+        files.append(a)
+        i += 1
+
+    if len(files) != 1:
+        die('usage: fz pkg add FILE.fz [--name NAME]')
+    src = files[0]
+    if not os.path.isfile(src):
+        die('no such file: %s' % src)
+    if not src.endswith('.fz'):
+        die('%s is not a .fz file' % src)
+
+    name = name_override or os.path.basename(src)[:-3]
+    if not name or not all(c.isalnum() or c == '_' for c in name):
+        die('bad package name %r - letters, digits and _ only' % name)
+    if name != name.lower():
+        sys.stderr.write('fz pkg: warning: %r has capitals; use statements are case-sensitive\n' % name)
+
+    shipped = shipped_names()
+    if name in shipped:
+        die("'%s' collides with a library that ships with fz (lib/%s.fz).\n"
+            "        Install it under another name:  fz pkg add %s --name %s_custom"
+            % (name, name, src, name))
+
+    dest_dir = pkg_dir()
+    dest = os.path.join(dest_dir, name + '.fz')
+    if os.path.exists(dest):
+        die("'%s' is already installed at %s\n"
+            "        Remove it first:  fz pkg remove %s" % (name, dest, name))
+
+    try:
+        validate_parse(src)
+    except Exception as e:  # noqa: BLE001 - report the parser's message verbatim
+        die('%s does not parse, refusing to install:\n%s' % (src, e))
+
+    os.makedirs(dest_dir, exist_ok=True)
+    with open(src, 'rb') as r, open(dest, 'wb') as w:
+        w.write(r.read())
+
+    lines = sum(1 for _ in open(dest, 'r', encoding='utf-8', errors='replace'))
+    print('installed %s  (%d lines)  ->  %s' % (name, lines, dest))
+    print('use it with:   use "%s.fz";' % name)
+
+
+def cmd_list(argv):
+    if argv:
+        die('usage: fz pkg list')
+    names = installed()
+    d = pkg_dir()
+    if not names:
+        print('no user packages installed.')
+        print('directory: %s' % d)
+        return
+    shipped = shipped_names()
+    width = max(len(n) for n in names)
+    print('%-*s  %6s  %s' % (width, 'NAME', 'LINES', 'DESCRIPTION'))
+    for n in names:
+        p = os.path.join(d, n + '.fz')
+        try:
+            lines = sum(1 for _ in open(p, 'r', encoding='utf-8', errors='replace'))
+        except OSError:
+            lines = 0
+        note = first_doc_line(p, n)[:58]
+        if n in shipped:
+            note = '(shadows shipped library) ' + note
+        print('%-*s  %6d  %s' % (width, n, lines, note))
+    print('\n%d package%s in %s' % (len(names), '' if len(names) == 1 else 's', d))
+
+
+def cmd_remove(argv):
+    if len(argv) != 1:
+        die('usage: fz pkg remove NAME')
+    name = argv[0]
+    if name.endswith('.fz'):
+        name = name[:-3]
+    p = os.path.join(pkg_dir(), name + '.fz')
+    if not os.path.exists(p):
+        die("'%s' is not installed (see: fz pkg list)" % name)
+    os.remove(p)
+    print('removed %s' % name)
+
+
+def cmd_path(argv):
+    if argv:
+        die('usage: fz pkg path')
+    print(pkg_dir())
+
+
+def cmd_export(argv):
+    out = argv[0] if argv else 'fz-packages-%s.zip' % datetime.now().strftime('%Y%m%d')
+    names = installed()
+    if not names:
+        die('nothing to export - no user packages installed')
+    d = pkg_dir()
+    manifest = ['# fz user packages', 'exported: %s' % datetime.now().isoformat(timespec='seconds'),
+                'packages: %d' % len(names), '']
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n in names:
+            p = os.path.join(d, n + '.fz')
+            z.write(p, n + '.fz')
+            with open(p, 'rb') as fh:
+                digest = hashlib.sha256(fh.read()).hexdigest()[:16]
+            manifest.append('%s  %s' % (n, digest))
+        z.writestr('MANIFEST.txt', '\n'.join(manifest) + '\n')
+    print('exported %d package%s to %s' % (len(names), '' if len(names) == 1 else 's', out))
+    print('restore with:  fz pkg import %s' % out)
+
+
+def cmd_import(argv):
+    if len(argv) != 1:
+        die('usage: fz pkg import ZIP')
+    zpath = argv[0]
+    if not os.path.isfile(zpath):
+        die('no such file: %s' % zpath)
+    d = pkg_dir()
+    shipped = shipped_names()
+    added, skipped = [], []
+    with zipfile.ZipFile(zpath) as z:
+        members = [m for m in z.namelist()
+                   if m.endswith('.fz') and '/' not in m and not m.startswith('.')]
+        if not members:
+            die('%s contains no .fz files at the top level' % zpath)
+        os.makedirs(d, exist_ok=True)
+        for m in sorted(members):
+            name = m[:-3]
+            if name in shipped:
+                skipped.append('%s (collides with shipped library)' % name)
+                continue
+            dest = os.path.join(d, name + '.fz')
+            if os.path.exists(dest):
+                skipped.append('%s (already installed)' % name)
+                continue
+            with z.open(m) as r, open(dest, 'wb') as w:
+                w.write(r.read())
+            try:
+                validate_parse(dest)
+                added.append(name)
+            except Exception as e:  # noqa: BLE001
+                os.remove(dest)
+                skipped.append('%s (does not parse: %s)' % (name, e))
+    for n in added:
+        print('installed %s' % n)
+    for s in skipped:
+        print('skipped %s' % s)
+    if not added:
+        # Idempotent restore: if everything was already present, that is success,
+        # not failure. Only a run that left nothing usable exits nonzero.
+        if any('already installed' in s for s in skipped) and \
+                len(skipped) == len([s for s in skipped if 'already installed' in s]):
+            print('nothing to do - all packages already installed')
+            return
+        die('nothing imported', 1)
+
+
+COMMANDS = {
+    'add': cmd_add, 'list': cmd_list, 'remove': cmd_remove, 'rm': cmd_remove,
+    'path': cmd_path, 'export': cmd_export, 'import': cmd_import,
+}
+
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help', 'help'):
+        print(__doc__.strip())
+        return 0
+    cmd = argv[0]
+    fn = COMMANDS.get(cmd)
+    if not fn:
+        die('unknown command %r (try: add, list, remove, path, export, import)' % cmd)
+    fn(argv[1:])
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

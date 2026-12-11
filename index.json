@@ -1,5 +1,5 @@
 {
- "version": "4.7.0",
+ "version": "4.7.5",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1092,8 +1092,8 @@
    "owner": "global",
    "sig": "void flush()",
    "meaning": "push buffered stdout out now",
-   "section": "",
-   "file": "",
+   "section": "Output",
+   "file": "fz.1",
    "returns": "void",
    "args": []
   },

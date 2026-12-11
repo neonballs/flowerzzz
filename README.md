@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.7.0**.
+Current version: **4.7.5**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -907,7 +907,61 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
-## What's not in v4.7.0
+## Your own libraries: `fz pkg`
+
+Anything you write can become a library every project can `use`, without
+touching the install tree.
+
+```
+fz pkg add mymath.fz            # install (validates it parses first)
+fz pkg add mymath.fz --name m   # install under a different name
+fz pkg list                     # name, line count, description
+fz pkg remove mymath            # delete it
+fz pkg path                     # where they live
+```
+
+Installed into `~/.local/share/fz/packages/` (or `$FZ_PKG_DIR`), which is **not**
+part of the install tree. `make install`, `make uninstall`, a fresh clone and a
+tarball extract all leave it alone — `make uninstall` is `rm -rf $(DATADIR)`, so
+a package stored beside the shipped libraries would not survive it. That is the
+whole reason for the separate directory.
+
+`use` finds them with no flags:
+
+```java
+use "mymath.fz";
+
+overt main() {
+	println(to_string(twice(21)));
+}
+```
+
+Search order is: the including file's own directory, then the shipped `lib/`,
+then your packages, then `$FZPATH`. So a project that ships its own copy of
+`mymath.fz` keeps it — a local file always wins over an installed package.
+
+Two things are hard errors, not warnings:
+
+* a name that **collides with a shipped library** — silently shadowing
+  `pathx` would be a bug you find three projects later. Use `--name` instead.
+* a file that **does not parse** — validated with the real parser on install,
+  so a broken library never gets far enough to produce a confusing `use` error
+  in some other project.
+
+### Moving your libraries to another machine
+
+```
+fz pkg export                  # fz-packages-YYYYMMDD.zip in the current dir
+fz pkg export mine.zip         # or a name you pick
+fz pkg import mine.zip         # restore on the other machine
+```
+
+The zip holds every `.fz` at the top level plus a `MANIFEST.txt` with a
+timestamp, a count and a short SHA-256 per package. `import` skips anything
+already installed or colliding with a shipped name, and validates each file
+before keeping it — so re-running it is safe.
+
+## What's not in v4.7.5
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

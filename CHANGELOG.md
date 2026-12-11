@@ -1,3 +1,45 @@
+## 4.7.5 — user libraries: `fz pkg`
+
+* **`fz pkg` — a package manager for your own libraries.** Six commands:
+  `add FILE.fz [--name NAME]`, `list`, `remove NAME`, `path`, `export [OUT.zip]`,
+  `import ZIP`. Packages are installed into `$FZ_PKG_DIR` or
+  `${XDG_DATA_HOME:-~/.local/share}/fz/packages`, and `use_roots()` in the
+  compiler puts that directory on the search path right after `HERE/lib`, so
+  `use "mylib.fz"` resolves with no flags and no `FZPATH`. Documented in
+  `man fz.1` under USER LIBRARIES and in the README.
+
+* **Packages survive upgrades by construction, not by luck.** The directory is
+  outside the install tree, so `make install`, `make uninstall`, a fresh clone
+  and a tarball extract all leave it untouched. This matters because
+  `make uninstall` is `rm -rf $(DATADIR)` — anything stored beside the shipped
+  libraries would not have survived it. The install target copies `fzpkg.py` but
+  never reads or writes the package directory.
+
+* **Collisions are hard errors.** Adding a package whose name matches a library
+  shipped in `lib/` is refused (silently shadowing `pathx` is a bug you find
+  three projects later); `--name` installs it under a different name. Adding one
+  that is already installed is refused too.
+
+* **Installs are validated with the real parser.** `add` and `import` parse the
+  file before keeping it, so a library with a syntax error fails at install time
+  instead of surfacing as a confusing `use` failure in an unrelated project.
+  Note this is a parse, not `fz --check`: a library is a module with no `main`,
+  and `--check` exits 1 on those.
+
+* **`fz pkg export` / `import` for moving libraries between machines.** `export`
+  writes every package plus a `MANIFEST.txt` (timestamp, count, short SHA-256
+  per package) into a zip in the current directory; `import` restores it,
+  skipping anything already installed or colliding with a shipped name, so
+  re-running is safe and exits zero.
+
+* **`list` stays fast.** It reports name, line count and first comment line and
+  deliberately does not parse anything.
+
+* **Tests.** New `tests/t_pkg.sh`, 11 cases (install, duplicate refusal, shipped
+  collision, unparseable refusal, listing, `use` resolution, local-file
+  precedence, export, remove, import idempotency, install-tree independence).
+  205 passing overall.
+
 ## 4.7.0 — flush()
 
 * **`flush()`.** A builtin, no arguments, returns nothing: pushes anything
