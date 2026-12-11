@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 4.7.6" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 4.7.7" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1721,6 +1721,79 @@ fz: 4 leaked allocation(s) - you forgot free():
 No report means no leaks. This is the entire memory model: there is no hidden
 ownership, no reference counting, and no question about whether a function took
 your pointer. If the report is empty, you were correct.
+.SS The assignment-copy trap
+Assignment between owned strings and arrays
+.B copies
+rather than moves. That is the safe default, but it strands a temporary you
+assign
+.I from
+and never name again:
+.PP
+.RS 4
+.EX
+exists string acc = "";
+forall i in range(0, 20) {
+    exists string piece = "x" + to_string(i);
+    exists string next  = acc + piece;   // owned temporary
+    free(acc);
+    free(piece);
+    acc = next;                          // COPIES next; next is orphaned
+}
+println(acc);
+free(acc);
+.EE
+.RE
+.PP
+The runtime reports two entries per iteration - the
+.B string
+struct and its
+.B string.body
+buffer - for forty leaks in all:
+.PP
+.RS 4
+.EX
+fz: 40 leaked allocation(s) - you forgot free():
+  string.body at 0x5600b2afd0d0
+  string at 0x5600b2afd090
+  ...
+.EE
+.RE
+.PP
+This is the most common cause of a large leak report from a loop that appears to
+free everything. The fix is to append in place:
+.PP
+.RS 4
+.EX
+exists string acc = "";
+forall i in range(0, 20) {
+    exists string piece = "x" + to_string(i);
+    acc += piece;      // grown in acc's own buffer, no temporary
+    free(piece);
+}
+println(acc);
+free(acc);
+.EE
+.RE
+.PP
+.B +=
+appends into the existing buffer instead of building a new string, so there is
+no temporary to strand, and it is amortised constant time rather than quadratic.
+The rule generalises: to hand an owned temporary to another variable, mutate in
+place with
+.B +=
+or consume it directly in the expression that uses it. Reserve assignment for
+values you intend to keep under both names.
+.PP
+Because a string literal is compile-time
+.B static
+data rather than a heap allocation, it carries an
+.B owned
+flag of zero and
+.B free
+on it returns immediately. A variable that starts as a literal and is only
+sometimes replaced with an owned value may therefore be freed unconditionally;
+.B free
+is simply a no-op in the literal case.
 .SH DIAGNOSTICS
 Every diagnostic carries a code, a location, a caret on the token at fault, and
 then the advice: lines prefixed

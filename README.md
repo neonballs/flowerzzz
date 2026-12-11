@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **4.7.6**.
+Current version: **4.7.7**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -373,10 +373,81 @@ flowerzzz: 4 leaked allocation(s) - you forgot free():
   int[] at 0x5600b2afd010
 ```
 
-**Copy vs. Move:**
-* Assigning or inserting an owned `string` or primitive array copies it, leaving the original variable valid.
-* Assigning or inserting a `skeleton` moves ownership; freeing the original variable afterward produces a compile-time error (`FZ0003`/`FZ0006`).
+### Copy vs. Move
+
+* Assigning or inserting an owned `string` or primitive array **copies** it, leaving the original variable valid.
+* Assigning or inserting a `skeleton` **moves** ownership; freeing the original variable afterward produces a compile-time error (`FZ0003`/`FZ0006`).
 * Returning a borrowed parameter, field, or element returns a deep copy when copyable.
+
+Copying is the safe default, but it has one sharp edge that is easy to fall into.
+
+#### The assignment-copy trap
+
+Because `a = b` **copies** rather than moves, a temporary that you assign *into* something
+is not transferred — it is duplicated, and the temporary is left orphaned with no name
+to `free()`:
+
+```fz
+exists string acc = "";
+forall i in range(0, 20) {
+    exists string piece = "x" + to_string(i);   // owned temporary
+    exists string next  = acc + piece;          // owned temporary (2 allocations)
+    free(acc);
+    free(piece);
+    acc = next;                                 // COPIES next — next is now orphaned
+}
+println(acc);
+free(acc);
+```
+
+`next` is never freed, and after the loop ends you have no reference to it. The runtime
+reports **two entries per iteration** — the `string` struct and its `string.body` buffer:
+
+```
+flowerzzz: 40 leaked allocation(s) - you forgot free():
+  string.body at 0x55c1...   <- one pair per loop iteration
+  string at 0x55c1...
+  ...
+```
+
+This is the single most common cause of a large leak report from a loop that "looks
+like it frees everything".
+
+**Fix: append in place with `+=`.** It grows the existing buffer instead of building a
+new string, so there is no temporary to orphan — and it is amortised O(1) per append
+rather than O(n), which matters for long strings:
+
+```fz
+exists string acc = "";
+forall i in range(0, 20) {
+    exists string piece = "x" + to_string(i);
+    acc += piece;          // appended into acc's own buffer, no temp
+    free(piece);
+}
+println(acc);
+free(acc);
+```
+
+The same rule applies to any owned value: **if you want to hand a temporary to another
+variable, do not assign — mutate in place (`+=`) or use the value directly in the
+expression that consumes it.** Assignment is for values you intend to keep using at
+both names.
+
+#### Freeing a literal is a no-op
+
+String literals are compile-time `static` data, not heap allocations, so they carry an
+`owned` flag of `0` and `free()` on one returns immediately. This is why a variable that
+*starts* as a literal and is only sometimes replaced with an owned value can be freed
+unconditionally:
+
+```fz
+exists string ch = " ";      // points at static data, owned = 0
+if (j % 3 == 1) { ch = "o"; }   // owned copy, owned = 1
+free(ch);                    // frees only in the second case; harmless otherwise
+```
+
+That is correct and idiomatic — just do not rely on `free()` to catch a mistake there,
+because it silently does nothing when the value is still a literal.
 
 ## Standard Library
 
@@ -978,7 +1049,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v4.7.6
+## What's not in v4.7.7
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

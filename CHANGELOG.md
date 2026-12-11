@@ -1,3 +1,26 @@
+## 4.7.7 — the assignment-copy trap, documented
+
+Documentation-only release. No compiler or runtime behaviour changed.
+
+* **README: "Copy vs. Move" expanded into a real explanation.** The section
+  previously stated that assignment copies and then stopped, which is exactly
+  the sentence a reader nods at before writing the bug. It now shows the failing
+  loop, the 40-entry leak report it produces, and the `+=` fix.
+
+* **`man fz` gains "The assignment-copy trap".** Same content in the MEMORY
+  section: `a = b` copies, so a temporary assigned *from* is stranded with no
+  name left to free it. Two tracked allocations per iteration — the `string`
+  struct and its `string.body` buffer. Append in place with `+=` instead, which
+  also turns quadratic concatenation into amortised constant time.
+
+* **Freeing a literal is documented as a no-op.** Literals are `static` data
+  with `owned == 0`, so `free()` returns immediately. A variable that starts as
+  a literal and is only sometimes replaced with an owned value may be freed
+  unconditionally — correct, but `free()` will not catch a mistake there.
+
+Both examples in the new text were compiled and run; the 40-leak figure and the
+clean exit are real program output, not illustrative.
+
 ## 4.7.6 — hex escapes in string literals
 
 * **`\xNN` in string literals.** Exactly two hex digits, upper or lower case:
