@@ -301,6 +301,9 @@ checksetclean t_horseback_abandon $'not waiting\nnoisy'
 # tasks collected in a task[] array and waited later, in order
 checkclean t_taskarr $'14\n4'
 checkclean t_taskarr_str $'hi\nhi\nhi\ndone'
+# a task[][] - pushing a refined task[] into an outer array must bind the
+# outer element's result type too, or wait() sees a void task
+checkclean t_taskarr2d $'6\n126'
 checkerr e_taskarr_mix "task of string"
 # a task built by a plain call does not start until it is sent off
 checkclean t_task_lazy $'built\nfalse\n42\n54\nfalse\ndone'

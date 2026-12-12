@@ -1930,6 +1930,8 @@ static int fz_task_handle_done(FzTaskH *h) {
 
 /* the element freer for a FzPtrArr used as task[] */
 static void fz_freeelem_task(void *p) { fz_task_handle_drop((FzTaskH *)p); }
+/* the element freer for a FzArrArr whose elements are task[] (task[][]) */
+static void fz_ptrarr_freeelem_task(void *p) { fz_ptrarr_free((FzPtrArr *)p, fz_freeelem_task); }
 
 /* ---------------- horseback: a shared work queue ----------------
    `horseback f(x);` submits f(x) to this queue and carries on. The queue is
@@ -2682,6 +2684,8 @@ static void fz_metal_free(FzMetal *m) {
     fz_untrack(m); free(m);
 }
 static void fz_freeelem_metal(void *p) { fz_metal_free((FzMetal *)p); }
+/* the element freer for a FzArrArr whose elements are metal[] (metal[][]) */
+static void fz_ptrarr_freeelem_metal(void *p) { fz_ptrarr_free((FzPtrArr *)p, fz_freeelem_metal); }
 static int fz_metal_len(FzMetal *m) { return m ? (int)m->n : 0; }
 static const char *fz_metal_device(void) {
     fz_cl_boot();

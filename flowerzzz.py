@@ -1277,7 +1277,10 @@ def tname(t):
 
 def ctype(t):
     if t[0] == 'metal': return 'FzMetal *'
-    if t[0] == 'task': return t[2] + ' *'
+    # a task handle is always the same C object no matter what the task
+    # returns - t[2] is only the handle's C name, and a bare `task[]` or
+    # `task[][]` element never gets one filled in, so default it
+    if t[0] == 'task': return (t[2] or 'FzTaskH') + ' *'
     if t[0] == 'map': return 'FzMap *'
     if t[0] == 'array':
         e = t[1]
@@ -1317,6 +1320,8 @@ def elem_free_fn(t):
     if e[0] == 'class': return 'fz_freeelem_%s' % e[1]
     inner = e[1] if e[0] == 'array' else e
     if inner[0] == 'class': return 'fz_ptrarr_freeelem_%s' % inner[1]
+    if inner[0] == 'task': return 'fz_ptrarr_freeelem_task'
+    if inner[0] == 'metal': return 'fz_ptrarr_freeelem_metal'
     if inner[0] == 'array': return 'fz_arrarr_freeelem'
     return {'int': 'fz_intarr_freeelem', 'int64': 'fz_i64arr_freeelem',
             'string': 'fz_strarr_freeelem', 'bool': 'fz_boolarr_freeelem',
@@ -2102,6 +2107,29 @@ class Compiler:
             self.mark_moved(node, ln, 'an array')
         return c, ct
 
+    @staticmethod
+    def bind_task_result(t, vt):
+        """Fill in an unbound task result type from a concrete value.
+
+        `exists task[] tasks = []` declares a task whose result is void, and
+        only a later `tasks.push(horseback f(x))` says what it really returns.
+        `task[][]` needs the same refinement one level down: pushing a refined
+        `task[]` into a `task[][]` must bind the outer element too, or the
+        inner `forall` hands back a void task and `wait` has nothing to give.
+        Returns the refined type, or None if nothing was learned."""
+        if not (isinstance(t, tuple) and isinstance(vt, tuple)):
+            return None
+        if len(t) < 2 or len(vt) < 2 or t[0] != vt[0]:
+            return None
+        if t[0] == 'task':
+            if t[1] == ('void',) and vt[1] != ('void',):
+                return ('task', vt[1]) + tuple(vt[2:])
+            return None
+        if t[0] == 'array':
+            r = Compiler.bind_task_result(t[1], vt[1])
+            return ('array', r) if r is not None else None
+        return None
+
     def refine_task_array(self, env, arrnode, vt):
         """When a task[] was declared with the unbound result type (`task[]`,
         result void) and a concrete task is pushed into it, bind the array's
@@ -2110,7 +2138,7 @@ class Compiler:
         later `forall t in tasks { wait(t) }` know what wait returns."""
         if not (isinstance(arrnode, dict) and arrnode.get('t') == 'Var'):
             return
-        if not (isinstance(vt, tuple) and vt[0] == 'task'):
+        if not (isinstance(vt, tuple) and vt[0] in ('task', 'array')):
             return
         holder = env
         while holder is not None and arrnode['name'] not in holder.vars:
@@ -2120,9 +2148,9 @@ class Compiler:
         t, cn = holder.vars[arrnode['name']]
         if t[0] != 'array':
             return
-        et = t[1]
-        if et[0] == 'task' and et[1] == ('void',):
-            holder.vars[arrnode['name']] = (('array', vt), cn)
+        r = self.bind_task_result(t[1], vt)
+        if r is not None:
+            holder.vars[arrnode['name']] = (('array', r), cn)
 
     @staticmethod
     def is_var(e):
@@ -5780,7 +5808,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.0.0'
+VERSION = '5.0.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

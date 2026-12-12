@@ -1,0 +1,32 @@
+// regression: a task[][] (an array of task arrays) used to crash the code
+// generator twice over - the element type had no C name and the result type
+// was never refined through the outer array, so wait() came back void.
+overt work(int x) : int {
+	return x * 2;
+}
+
+exists task[][] groups = [];
+exists int[] results = [];
+
+forall g in range (0, 3) {
+	exists task[] row = [];
+	forall i in range (0, 2) {
+		row.push(horseback work(g * 10 + i));
+	}
+	groups.push(row);
+}
+
+forall g in groups {
+	forall t in g {
+		results.push(wait (t));
+	}
+}
+
+exists int total = 0;
+forall r in results {
+	total = total + r;
+}
+println(results.len);
+println(total);
+free(results);
+free(groups);

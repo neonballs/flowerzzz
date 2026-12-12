@@ -1,3 +1,26 @@
+## 5.0.1 — arrays of tasks, nested
+
+Three code-generation holes that only showed up once a task array held another
+task array. `exists task[][] taskss = [];` was unrepresentable: `elem_free_fn()`
+had a case for a bare `task` element and a case for a nested array of scalars,
+but nothing for an array whose elements are tasks, so freeing the outer array
+raised `KeyError: 'task'` in the compiler itself. `metal[][]` fell through the
+same hole and is fixed by the same two runtime helpers.
+
+Nested `forall` over a `task[][]` then declared its loop variable as a nameless
+pointer — ` * v_t2 = ...` — because `ctype()` built a task's C type out of the
+optional third slot of the type tuple, which is only filled in when the task
+comes from a `horseback` expression. A task handle is `FzTaskH *` whatever it
+returns, so that slot now defaults.
+
+Last, `refine_task_array()` learned a `task[]`'s result type from
+`tasks.push(horseback f(x))` but gave up when the pushed value was itself an
+array, so a `task[][]` stayed `task of void` and `wait()` returned nothing.
+The new `Compiler.bind_task_result()` walks `array` → `array` → `task` and
+fills in the unbound result type at any depth.
+
+Regression test: `tests/t_taskarr2d.fz`. Suite is 222 passing.
+
 ## 5.0.0 — try/catch, 128-bit integers, and a real conversion ladder
 
 The first major version since 1.0. Three things that were missing and are not
