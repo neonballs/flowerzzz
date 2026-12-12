@@ -384,6 +384,11 @@ checkerr e_nested_novis "needs hermetic"
 checkerr e_nested_scope "there exists no 'C' here"
 checkerr e_nested_leak_method "exposes hermetic trait"
 
+# freeing the rows of a nested array and then the container: push stores a copy,
+# so the container owns its rows too. This used to abort with "free(): invalid
+# pointer"; the free must now be idempotent and leak-free.
+checkclean nested_arr_free "$(printf 'string rows freed, then container\nint rows freed, then container\na repeated free is a no-op')"
+
 # ---- formatter: byte-exact against a fixture, idempotent, string-safe
 fmtstyle() {
   local tmp rc

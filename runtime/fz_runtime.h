@@ -134,6 +134,41 @@ static void fz_untrack(void *p) {
     __atomic_sub_fetch(&fz_live, 1, __ATOMIC_RELAXED);
 }
 
+/* Is p a block we allocated, and is it still alive? Check only - the block
+   stays tracked. Used by the container frees, which have to walk their
+   children before letting go of themselves. */
+static int fz_is_live(void *p) {
+    if (!p) return 0;
+    FzAllocBucket *b = fz_bucket_for(p);
+    int found = 0;
+    pthread_mutex_lock(&b->lock);
+    for (FzAlloc *a = b->head; a; a = a->next) {
+        if (a->ptr == p) { found = 1; break; }
+    }
+    pthread_mutex_unlock(&b->lock);
+    return found;
+}
+
+/* Free p, but only if we still own it. Returns 1 if the block really was
+   released, 0 if the pointer was never ours or has already gone.
+
+   This guard is what makes freeing the rows of a nested array safe. `g.push(row)`
+   stores a copy, so the container owns its own rows - which means
+   `forall r in g { free(r); }` followed by `free(g)` asks for the same blocks
+   twice. Before this guard the second request went straight to glibc and
+   aborted the process with "free(): invalid pointer". Now the second free is
+   a quiet no-op, and fz_live still balances because the first one decremented
+   it. */
+static int fz_release(void *p) {
+    if (!p) return 0;
+    FzAlloc *dead = fz_untrack_node(p);
+    if (!dead) return 0;
+    free(dead);
+    __atomic_sub_fetch(&fz_live, 1, __ATOMIC_RELAXED);
+    free(p);
+    return 1;
+}
+
 /* realloc may move the block, and the new address hashes to a different
    bucket, so the node has to be unlinked from one and linked into the other.
    The two locks are never held at the same time - that is the whole point of
@@ -247,10 +282,9 @@ static FzString *fz_str_new(const char *s, int len) {
 
 static void fz_str_free(FzString *s) {
     if (!s || !s->owned) return;
-    fz_untrack(s->data);
-    free(s->data);
-    fz_untrack(s);
-    free(s);
+    char *body = s->data;          /* read it while s is still alive */
+    if (!fz_release(s)) return;    /* already freed: a no-op */
+    fz_release(body);
 }
 
 static FzString *fz_concat_ss(FzString *a, FzString *b) {
@@ -353,8 +387,9 @@ static int fz_intarr_pop(FzIntArr *a) {
 }
 static void fz_intarr_free(FzIntArr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    int *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 
 static FzBoolArr *fz_boolarr_new(void) {
@@ -373,8 +408,9 @@ static int fz_boolarr_pop(FzBoolArr *a) {
 }
 static void fz_boolarr_free(FzBoolArr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    int *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 
 static FzStrArr *fz_strarr_new(void) {
@@ -392,10 +428,11 @@ static FzString *fz_strarr_pop(FzStrArr *a) {
     return a->d[--a->len];
 }
 static void fz_strarr_free(FzStrArr *a) {
-    if (!a) return;
+    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
     for (int i = 0; i < a->len; i++) fz_str_free(a->d[i]);
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    FzString **d = a->d;
+    fz_release(a);
+    fz_release(d);
 }
 
 /* --- process arguments ------------------------------------------------ */
@@ -683,10 +720,11 @@ static int fz_ptrarr_find(FzPtrArr *a, void *v) {
 }
 /* freeing a skeleton[] frees every skeleton in it */
 static void fz_ptrarr_free(FzPtrArr *a, void (*elem_free)(void *)) {
-    if (!a) return;
+    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
     if (elem_free) for (int i = 0; i < a->len; i++) elem_free(a->d[i]);
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    void **d = a->d;
+    fz_release(a);
+    fz_release(d);
 }
 
 /* ================= standard library ================= */
@@ -1073,8 +1111,9 @@ static double fz_floatarr_pop(FzFloatArr *a) {
 }
 static void fz_floatarr_free(FzFloatArr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    double *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 
 static double fz_floatarr_get(FzFloatArr *a, int i, const char *f, int ln) {
@@ -1286,10 +1325,11 @@ static int fz_arrarr_find(FzArrArr *a, void *v) {
 }
 /* freeing a nested array frees every child array, recursively */
 static void fz_arrarr_free(FzArrArr *a) {
-    if (!a) return;
+    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
     if (a->elem_free) for (int i = 0; i < a->len; i++) a->elem_free(a->d[i]);
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    void **d = a->d;
+    fz_release(a);
+    fz_release(d);
 }
 
 /* ---------------- hashmap ---------------- */
@@ -1503,10 +1543,11 @@ static void fz_map_clear(FzMap *m) {
 }
 
 static void fz_map_free(FzMap *m) {
-    if (!m) return;
+    if (!m || !fz_is_live(m)) return;   /* already freed: a no-op */
     fz_map_clear(m);
-    fz_untrack(m->slots); free(m->slots);
-    fz_untrack(m); free(m);
+    FzMapSlot *slots = m->slots;
+    fz_release(m);
+    fz_release(slots);
 }
 
 /* ---- keys() and values() ---- */
@@ -2382,8 +2423,9 @@ static long long fz_i64arr_pop(FzI64Arr *a) {
 }
 static void fz_i64arr_free(FzI64Arr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    long long *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 static void fz_i64arr_insert(FzI64Arr *a, int i, long long v, const char *f, int ln) {
     if (i < 0 || i > a->len) {
@@ -2679,9 +2721,9 @@ static FzMetal *fz_metal_new(size_t n, int elem) {
     return r;
 }
 static void fz_metal_free(FzMetal *m) {
-    if (!m) return;
+    if (!m || !fz_is_live(m)) return;   /* already freed: a no-op */
     if (m->mem) fz_cl_ReleaseMem((fz_cl_mem)m->mem);
-    fz_untrack(m); free(m);
+    fz_release(m);
 }
 static void fz_freeelem_metal(void *p) { fz_metal_free((FzMetal *)p); }
 /* the element freer for a FzArrArr whose elements are metal[] (metal[][]) */
@@ -3189,8 +3231,9 @@ static fz_i128 fz_i128arr_pop(FzI128Arr *a) {
 }
 static void fz_i128arr_free(FzI128Arr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    fz_i128 *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 static void fz_i128arr_insert(FzI128Arr *a, int i, fz_i128 v, const char *f, int ln) {
     if (i < 0 || i > a->len) {
@@ -3307,8 +3350,9 @@ static long double fz_f128arr_pop(FzF128Arr *a) {
 }
 static void fz_f128arr_free(FzF128Arr *a) {
     if (!a) return;
-    fz_untrack(a->d); free(a->d);
-    fz_untrack(a); free(a);
+    long double *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
 }
 static void fz_f128arr_insert(FzF128Arr *a, int i, long double v, const char *f, int ln) {
     if (i < 0 || i > a->len) {

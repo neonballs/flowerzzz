@@ -1,0 +1,27 @@
+// Freeing the rows of a nested array and then the container used to abort with
+// "free(): invalid pointer", because push stores a copy and the container owns
+// its own rows. Both orders, and a repeated free, must now be quiet and leak-free.
+
+exists string[][] g = [];
+exists int y = 0;
+while (y < 4) {
+        exists string[] row = [];
+        row.push("a");
+        row.push("b");
+        g.push(row);
+        free(row);
+        y = y + 1;
+}
+forall r in g { free(r); }
+free(g);
+println("string rows freed, then container");
+
+exists int[][] m = [[1, 2], [3, 4]];
+forall row in m { free(row); }
+free(m);
+println("int rows freed, then container");
+
+exists int[] xs = [1, 2, 3];
+free(xs);
+free(xs);
+println("a repeated free is a no-op");

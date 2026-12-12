@@ -1,3 +1,27 @@
+## 5.1.1 — freeing the rows of a nested array is safe
+
+`free(row)` inside `forall` over a `T[][]` aborted the process:
+
+```
+free(): invalid pointer
+```
+
+`push` stores a copy, so the container owns its own rows. Freeing a row and
+then freeing the container asked for the same block twice, and the second
+request went straight to glibc. The tracker knew the pointer was gone — it
+just was not consulted.
+
+Every `*_free` now goes through `fz_release`, which removes the block from the
+live set and frees it only if it is still there, plus `fz_is_live` for the
+container frees that must walk their children before letting go of themselves.
+A second free is a no-op, `fz_live` still balances, and `free(x); free(x);` is
+no longer a way to crash the runtime.
+
+Flattening to `T[]` with `y * w + x` was the old workaround. It still works, and
+it is still faster, but it is no longer required for correctness.
+
+Covered by `tests/nested_arr_free.fz`.
+
 ## 5.1.0 — horseback(task) on a task you stored
 
 `send_off(t)` starts a parked job but returns nothing, so there was no way to
