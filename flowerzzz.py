@@ -2698,8 +2698,17 @@ class Compiler:
         handle is simply started."""
         call, tsk = self.horseback_parts(node, env)
         if tsk is not None:
-            return self.expr({'t': 'Call', 'name': 'send_off',
-                              'args': [tsk], 'line': node['line']}, env)
+            # horseback(t) on a task you stored earlier: start it and hand the
+            # same handle straight back, so it can be pushed, assigned or
+            # returned in one expression. send_off(t) stays a statement.
+            c, tt, _ = self.expr(tsk, env)
+            self.need(c, tsk)
+            src, ln = self.srcname(), node['line']
+            if tt[2] == 'FzTaskH':
+                self.emit('fz_task_handle_send(%s, %s, %d);' % (c, cstr(src), ln))
+            else:
+                self.emit('%s_send(%s, %s, %d);' % (tt[2], c, cstr(src), ln))
+            return (c, tt, None)
         lines, tt, tv = self.build_job(call, node, env, detached=False)
         for ln in lines:
             self.emit(ln)
@@ -5840,7 +5849,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.0.2'
+VERSION = '5.1.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

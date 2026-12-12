@@ -1,3 +1,28 @@
+## 5.1.0 — horseback(task) on a task you stored
+
+`send_off(t)` starts a parked job but returns nothing, so there was no way to
+send a task and keep hold of it in one expression — the pattern you need when a
+pool of jobs is built up front and then fed into a queue:
+
+```java
+exists task www = work(i);
+tasksf.push(www);                  // park it
+...
+qtasks.push(horseback(www));       // start it, keep the handle
+```
+
+`horseback` already accepted a task as its argument (it is the same argument
+`send_off` takes); it just evaluated to void. It now starts the job and yields
+the same handle, typed the same way, so the result can be pushed, assigned or
+returned. `horseback work(x)` is unchanged and still yields a fresh handle.
+
+`send_off(t)` remains a statement — use `horseback(t)` when you want the value
+back. Note that sending the same task twice is still an error ("task was already
+sent off"), and `horseback` on a task that `horseback f(x)` already started will
+trip it.
+
+Regression test: `tests/t_horseback_task.fz`.
+
 ## 5.0.2 — a task variable in a task[]
 
 `refine_task_array()` refined a `task[]`'s element type to the concrete job

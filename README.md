@@ -635,6 +635,21 @@ free(jobs);                                   // waits for and discards anything
 
 All tasks in one array must share a result type (`task[]` holding `int` jobs is a distinct type from one holding `string` jobs), so `wait` is fully typed. Waiting through the array marks that handle consumed; freeing the array afterwards only frees the wrappers, never a task twice. Freeing a `task[]` that still holds unwaited jobs blocks until they finish, then discards their results.
 
+**Storing a job, then sending it later (5.1.0).** `exists task t = f(x)` builds the job but does not start it, so a whole pool can be built up front. `send_off(t)` starts one and returns nothing; `horseback(t)` starts one and gives you the handle back, which is what you want when the job is going into a queue:
+
+```java
+exists task www = work(i);
+tasksf.push(www);                  // parked, not running
+
+exists task[] running = [];
+while (tasksf.len != 0) {
+    exists task next = tasksf.pop();
+    running.push(horseback(next));  // start it, keep the handle
+}
+```
+
+`horseback work(x)` still builds and starts a fresh job in one step. Sending the same task twice aborts with "task was already sent off" — which includes `horseback` on something `horseback f(x)` already started.
+
 **A task[] holds handles, whatever you push into it (5.0.2).** `horseback f(x)` and `task f(x)` are already handles. A task *variable* — `exists task t = f(x)` — is a concrete job, and pushing it boxes it into the same uniform handle, so the two forms mix freely:
 
 ```java

@@ -1,0 +1,31 @@
+// horseback(t) on a stored task starts it and yields the same handle, so a
+// job can be built, parked, then sent and kept in one expression.
+overt sq(int i) : int { return i * i; }
+
+overt main() : void {
+	exists task[] q = [];
+	for (exists int i = 1; i <= 4; i = i + 1) {
+		exists task w = sq(i);
+		q.push(horseback(w));          // send and keep
+	}
+	exists int64 total = 0;
+	exists int n = 0;
+	while (n < q.len) {
+		exists int k = wait_any(q);
+		if (k < 0) { break; }
+		total += to_int64(wait(q[k]));
+		n = n + 1;
+	}
+	println(to_string(total));         // 1+4+9+16
+
+	// assignable
+	exists task one = sq(5);
+	exists task sent = horseback(one);
+	println(to_string(wait(sent)));
+
+	// unchanged: horseback on a raw call still starts and yields a handle
+	exists task fresh = horseback sq(6);
+	println(to_string(wait(fresh)));
+
+	free(q);
+}
