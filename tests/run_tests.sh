@@ -305,6 +305,9 @@ checkclean t_taskarr_str $'hi\nhi\nhi\ndone'
 # outer element's result type too, or wait() sees a void task
 checkclean t_taskarr2d $'6\n126'
 checkerr e_taskarr_mix "task of string"
+# a task variable pushed into a task[] is boxed into the uniform handle, so
+# wait/pop/wait_any/forall all see the right shape and the right result type
+checkclean t_taskarr_var $'9\n25\n36\n29'
 # a task built by a plain call does not start until it is sent off
 checkclean t_task_lazy $'built\nfalse\n42\n54\nfalse\ndone'
 checkclean t_task_sendfree $'built 2\nfreed'

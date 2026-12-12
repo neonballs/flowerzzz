@@ -635,6 +635,27 @@ free(jobs);                                   // waits for and discards anything
 
 All tasks in one array must share a result type (`task[]` holding `int` jobs is a distinct type from one holding `string` jobs), so `wait` is fully typed. Waiting through the array marks that handle consumed; freeing the array afterwards only frees the wrappers, never a task twice. Freeing a `task[]` that still holds unwaited jobs blocks until they finish, then discards their results.
 
+**A task[] holds handles, whatever you push into it (5.0.2).** `horseback f(x)` and `task f(x)` are already handles. A task *variable* — `exists task t = f(x)` — is a concrete job, and pushing it boxes it into the same uniform handle, so the two forms mix freely:
+
+```java
+exists task[] jobs = [];
+
+exists task first = square(2);          // a variable, still unsent
+jobs.push(first);                       // boxed on the way in
+jobs.push(task square(3));              // lazy handle
+forall t in jobs { send_off(t); }       // start both
+println(to_string(wait(jobs[0])));      // 4 - by index
+println(to_string(wait_any(jobs)));     // 0 or 1 - whichever finished first
+free(jobs);
+
+exists task[] live = [];
+live.push(horseback square(4));         // already started, so no send_off
+println(to_string(wait(live[0])));      // 16
+free(live);
+```
+
+`push`, `insert` and array literals (`task[] jobs = [first];`) all box for you, and the element type keeps the job's result type — so `wait(jobs[i])`, `pop()` and `remove(i)` all return the value directly. One rule still bites: `horseback` **starts** the job, so `send_off` on it afterwards aborts with "task was already sent off". Use `task f(x)` for anything you intend to send later.
+
 **Building a task without starting it (4.1.0).** A plain call on the right of `exists task` builds the job and stops there. `horseback` is the verb — it means *send it now* — so dropping it means the job exists and has not begun:
 
 ```java

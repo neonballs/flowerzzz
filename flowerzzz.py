@@ -2594,6 +2594,22 @@ class Compiler:
             out.append('fz_pool_submit(%s_run, %s);' % (jn, tv))
         return out, ('task', rt, jn), tv
 
+    def box_task(self, c, tt):
+        """Put a concrete task (a `fz_taskN *` built by `exists task t = f(x)`)
+        into the uniform FzTaskH handle, so it can sit in a task[] next to jobs
+        built with `task f(x)`. Without this the array would hold a mix of raw
+        task pointers and handles, and wait/pop/forall/free would all read the
+        wrong shape. The handle owns the task, so nothing is freed here."""
+        jn = tt[2]
+        h = self.newtmp('h')
+        self.emit('FzTaskH *%s = fz_task_handle(%s, '
+                  '(void *(*)(void *))%s_gwait, (void (*)(void *))%s_gdrop, '
+                  '(void (*)(void *, const char *, int))%s_gsend, '
+                  '(int (*)(void *))%s_gdone);'
+                  % (h, c, jn, jn, jn, jn))
+        return (h, ('task', tt[1], 'FzTaskH'))
+
+
     def hold(self, code, t):
         """put a freshly allocated value in a temp the statement will free"""
         if not is_owned(t):
@@ -4760,8 +4776,17 @@ class Compiler:
             first = self.expr(node['elems'][0], env)
             self.need(first[0], node['elems'][0])
             elem = first[1]
-            if want is not None and want[0] == 'array' and assignable(want[1], elem):
+            # `task[]` as a declared type says nothing about the result, so it
+            # must not overwrite the concrete one the elements already carry
+            if (want is not None and want[0] == 'array' and assignable(want[1], elem)
+                    and not (want[1][0] == 'task' and len(want[1]) > 1
+                             and want[1][1] == ('void',)
+                             and elem[0] == 'task' and elem[1] != ('void',))):
                 elem = want[1]
+            # a task[] always holds uniform FzTaskH handles, whatever shape the
+            # first element happened to have
+            if elem[0] == 'task' and len(elem) > 2 and elem[2] != 'FzTaskH':
+                elem = ('task', elem[1], 'FzTaskH')
             at = ('array', elem)
             tv = self.newtmp('a')
             self.emit(arr_new(at, tv))
@@ -4769,6 +4794,9 @@ class Compiler:
                 c, t, tmp = first if i == 0 else self.expr(el, env)
                 if i != 0:
                     self.need(c, el)
+                if t[0] == 'task' and len(t) > 2 and t[2] != 'FzTaskH':
+                    c, t = self.box_task(c, t)
+                    tmp = None
                 if t != elem:
                     if assignable(elem, t) and not is_owned(t):
                         c = widen(c, t, elem)
@@ -4868,6 +4896,8 @@ class Compiler:
                     if len(args) != 1:
                         raise FzError('push takes exactly one value', ln)
                     c, ct = self.elem_into(args[0], et, 'push', ln, env)
+                    if ct[0] == 'task' and len(ct) > 2 and ct[2] != 'FzTaskH':
+                        c, ct = self.box_task(c, ct)
                     self.refine_task_array(env, node['obj'], ct)
                     self.emit('fz_%sarr_push(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)
@@ -4876,6 +4906,8 @@ class Compiler:
                         raise FzError('insert takes an index and a value', ln)
                     ic = want(0, ('int',), 'int index')
                     c, ct = self.elem_into(args[1], et, 'insert', ln, env)
+                    if ct[0] == 'task' and len(ct) > 2 and ct[2] != 'FzTaskH':
+                        c, ct = self.box_task(c, ct)
                     self.refine_task_array(env, node['obj'], ct)
                     self.emit('fz_%sarr_insert(%s, %s, %s, "%s", %d);' % (kind, o, ic, c, fsrc, ln))
                     return (None, ('void',), None)
@@ -5808,7 +5840,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.0.1'
+VERSION = '5.0.2'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

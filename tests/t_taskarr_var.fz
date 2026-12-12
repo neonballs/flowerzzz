@@ -1,0 +1,44 @@
+// a task built with `exists task t = f(x)` must survive a round trip through
+// a task[]: push/pop, wait by index, wait_any, forall+send_off, array literal.
+overt sq(int i) : int { return i * i; }
+
+overt main() : void {
+	// push a variable, then wait it by index
+	exists task[] a = [];
+	exists task v = sq(3);
+	a.push(v);
+	println(to_string(wait(a[0])));
+	free(a);
+
+	// array literal holding a variable
+	exists task w = sq(5);
+	exists task[] b = [w];
+	println(to_string(wait(b[0])));
+	free(b);
+
+	// pop
+	exists task[] c = [];
+	exists task u = sq(6);
+	c.push(u);
+	exists task p = c.pop();
+	println(to_string(wait(p)));
+	free(c);
+
+	// mixed array: concrete var, lazy `task f(x)`, then wait_any
+	exists task[] d = [];
+	exists task m = sq(2);
+	d.push(m);
+	d.push(task sq(3));
+	d.push(task sq(4));
+	forall t in d { send_off(t); }
+	exists int n = 0;
+	exists int64 total = 0;
+	while (n < d.len) {
+		exists int k = wait_any(d);
+		if (k < 0) { break; }
+		total += to_int64(wait(d[k]));
+		n = n + 1;
+	}
+	println(to_string(total));
+	free(d);
+}

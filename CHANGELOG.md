@@ -1,3 +1,26 @@
+## 5.0.2 — a task variable in a task[]
+
+`refine_task_array()` refined a `task[]`'s element type to the concrete job
+type (`fz_task1 *`) when the pushed value was a task variable, but the C
+representation it assumed was a uniform `FzTaskH *`. Both statements cannot be
+true at once, so the array held raw job pointers while `pop()`, `forall`,
+`free()` and `wait(jobs[i])` all read them as handles. The result was a hard C
+error (`initialization of 'fz_task1 *' from incompatible pointer type
+'FzTaskH *'`) from the new GCC, a misleading "wait needs a task variable" on a
+perfectly good element, and — worst — `wait_any()` casting the element array to
+`FzTaskH **` and reading `gdone` out of the wrong struct layout.
+
+A `task[]` now always holds handles. `push`, `insert` and array literals box a
+concrete task through the new `box_task()`, which reuses the per-type
+`fz_taskN_gwait/gdrop/gsend/gdone` helpers the compiler already emits, and the
+element type keeps the job's result type so `wait()` stays fully typed. The
+declared type `task[]` no longer overwrites a concrete element result type in an
+array literal, which was the same hole from the other side.
+
+Regression test: `tests/t_taskarr_var.fz` covers push-by-variable, array
+literal, `pop()`, `remove()`, and a mixed array of a variable and lazy `task
+f(x)` drained with `wait_any`.
+
 ## 5.0.1 — arrays of tasks, nested
 
 Three code-generation holes that only showed up once a task array held another
