@@ -205,7 +205,7 @@ No `fn` or `func` keyword — visibility, name, parameters, a colon, a return ty
 
 ## Types
 
-`int` · `int64` · `float` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
+`int` · `int64` · `int128` · `float` · `float128` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
 
 ### `int` vs `int64`
 
@@ -220,12 +220,70 @@ println(people);                             // 8000000000000000001
 println(9223372036854775807);                // the int64 ceiling
 ```
 
-The widening order is `int -> int64 -> float`. An `int` widens into an `int64`
-automatically everywhere; `int64` never narrows back to `int`. A literal too
-large for 32 bits is typed `int64` on its own; a literal past 2^63-1 is a
-compile error. **Overflow wraps silently**, exactly like `int` — there is no
-runtime trap. `int64[]` arrays have the full method set (`push`, `pop`, `sort`,
-`sum`, `avg`, `min`, `max`, …).
+The widening order is `int -> int64 -> int128 -> float -> float128`. A value
+climbs that ladder automatically everywhere; it never slides back down without
+an explicit `to_int`, `to_int64`, or `to_float`. A literal too large for 32 bits
+is typed `int64` on its own, one too large for 64 bits is typed `int128`, and
+one past 2^127-1 is a compile error. **Overflow wraps silently**, exactly like
+`int` — there is no runtime trap. `int64[]`, `int128[]` and `float128[]` arrays
+have the full method set (`push`, `pop`, `sort`, `sum`, `avg`, `min`, `max`, …).
+
+### `int128` and `float128` (5.0.0)
+
+`int128` is a signed 128-bit integer. It reaches
+**170,141,183,460,469,231,731,687,303,715,884,105,727** in both directions — big
+enough for a squared 64-bit value, or nanoseconds since the epoch several times
+over.
+
+```flowerzzz
+exists int128 big = 170141183460469231731687303715884105727;
+println(big);                       // 170141183460469231731687303715884105727
+println(big / 1000000000000000000); // 170141183460469231731
+exists int128 m = 1000000000000000000;
+println(m * m);                     // 1000000000000000000000000000000000000
+```
+
+`float128` is `long double` underneath: 80-bit extended on x86-64, 128-bit quad
+on aarch64. On x86-64 that is about **18 significant decimal digits** where a
+`double` gives you 15.
+
+```flowerzzz
+exists float128 f = 1.0;
+for (exists int i = 0; i < 20; i = i + 1) { f = f / 3.0; }
+println(f);   // 2.86797199079244131346e-10  - a double stops at ...4413e-10
+```
+
+Division and modulo by zero abort with a message on both types, and that message
+is catchable. `--cc tcc` refuses to build `int128` code: TinyCC has no 128-bit
+integer, and the compiler would rather say so than hand you a 64-bit lie.
+
+### Converting between strings and numbers (5.0.0)
+
+Every rung of the ladder has a parser and a formatter, and they all take a
+string:
+
+| from | `to_int` | `to_int64` | `to_int128` | `to_float` | `to_float128` |
+|---|---|---|---|---|---|
+| `int` | yes | yes | yes | yes | yes |
+| `int64` | yes | yes | yes | yes | yes |
+| `int128` | yes | yes | yes | yes | yes |
+| `float` | yes | - | yes | yes | yes |
+| `float128` | yes | - | yes | yes | yes |
+| `string` | yes | yes | yes | yes | yes |
+
+Going *down* truncates toward zero (`to_int(3.99)` is `3`); going *up* is exact
+unless the target is narrower than the value, which is why `to_int64` of a huge
+`int128` wraps like any other narrowing cast. `to_string(x)` handles every one
+of them, and so do `print`, `println`, and `+`.
+
+```flowerzzz
+println(to_string(to_int128("123456789012345678901234567890")));
+println(to_string(to_float128("3.14159265358979323846")));
+println(to_string(to_int128(to_string(170141183460469231731687303715884105727))));
+```
+
+A string that is not a number aborts with a message you can catch — it does not
+silently give you zero.
 
 ### Arrays (`T[]`)
 
@@ -859,6 +917,44 @@ overt deposit(int balance, int amount) : int {
 }
 ```
 
+## Try and catch (5.0.0)
+
+`try { ... } catch (e) { ... }` runs a block and hands you the failure if it
+fails. It catches everything the language can fail at: your own `fail(...)`
+calls, an index out of bounds, division by zero, a broken `require` or `ensure`.
+
+```flowerzzz
+overt main() : void {
+    try {
+        exists int[] a = [1, 2];
+        println(a[9]);
+    } catch (e) {
+        println("that did not work: " + e);   // index 9 out of bounds for length 2
+    }
+    try {
+        fail("the disk is on fire");
+    } catch (e) {
+        println(e);                            // the disk is on fire
+    }
+    println("still running");
+}
+```
+
+* **`fail(msg)`** raises. `msg` must be a `string` — `fail("bad: " + to_string(n))`.
+* **`catch { ... }`** with no binding is legal when you do not care why.
+* **`e` is not yours to free.** It lives for the catch block and is owned by the
+  try statement; `free(e)` is a compile error. To keep the text, copy it:
+  `exists string kept = "" + e;`.
+* **Nesting works**, and a `fail` inside a catch travels to the next try
+  outward — so you can annotate an error and re-raise it.
+* **Uncaught is unchanged**: the message goes to stderr with file and line, and
+  the program exits 70, exactly as it did before try existed.
+
+**The caveat, stated plainly.** `longjmp` unwinds the C stack, so `defer` blocks
+inside the try do **not** run when a `fail` skips past them, and anything
+allocated in the try before the failure is not freed — the exit leak report will
+name it. Keep try blocks small, or free what you allocate before you fail.
+
 ## Modules, Traits & Sum Types
 
 * **Modules (`use "file.fz";`):** Resolved relative to the including file, then the compiler/install `lib/` directories, then `$FZPATH`. Circular imports are detected and rejected.
@@ -1112,7 +1208,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v4.8.1
+## What's not in v5.0.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

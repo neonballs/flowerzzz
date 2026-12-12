@@ -292,9 +292,11 @@ pow	int pow(int, int)	integer power; negative exp gives 0
 random	int random(int lo, int hi)	uniform in [lo, hi)
 seed	void seed(int)	set the generator seed
 fmod	float fmod(float, float)	remainder of two floats
-to_float	float to_float(int)	widen to float
-to_int	int to_int(float|string)	truncate, or parse a string
+to_float	float to_float(int|int64|int128|string)	widen to float
+to_int	int to_int(float|float128|string)	truncate, or parse a string
 to_int64	int64 to_int64(int|int64|float|string)	widen to the 64-bit range
+to_int128	int128 to_int128(number|string)	widen to the 128-bit range
+to_float128	float128 to_float128(number|string)	widen to the widest float
 round	int round(float)	nearest int, halves away from zero
 floor	int floor(float)	nearest int at or below
 ceil	int ceil(float)	nearest int at or above
@@ -338,11 +340,22 @@ trailing blanks are ignored, and a string that is not a whole number aborts.
 moves a value into the 64-bit range: it takes an
 .BR int ,
 .BR int64 ,
+.BR int128 ,
 .B float
+or a
+.B float128
 (truncating toward zero), or a
 .B string
 (parsing it) and yields an
 .BR int64 .
+.PP
+.B to_int128(x)
+and
+.B to_float128(x)
+are the same idea one rung up: either takes any number or a string and yields
+the widest value of its kind.  See
+.B "THE 128-BIT TYPES"
+below.
 .B to_int
 also takes an
 .BR int64
@@ -1145,7 +1158,9 @@ when you mean two.
 .SS Types
 .BR int ,
 .BR int64 ,
+.BR int128 ,
 .BR float ,
+.BR float128 ,
 .BR bool ,
 .BR string ,
 .BR void ,
@@ -1155,7 +1170,9 @@ for a growable array of
 and any skeleton name. Arrays may hold
 .BR int ,
 .BR int64 ,
+.BR int128 ,
 .BR float ,
+.BR float128 ,
 .BR bool ,
 .B string
 or a skeleton type. An array of skeletons owns every skeleton in it: freeing the
@@ -1370,6 +1387,137 @@ ensure result == old(balance) + amount;
 .B old
 works on parameters only; on a local it is a compile error, since a local
 has no entry value.
+.SH THE 128-BIT TYPES
+.B int128
+is a signed 128-bit integer: it reaches 170,141,183,460,469,231,731,687,303,715,884,105,727
+in either direction, which is enough to hold a squared 64-bit value or a
+nanosecond count that outlives the sun.  A decimal literal that does not fit in
+.B int64
+becomes an
+.B int128
+on its own; one that does not fit in
+.B int128
+is a compile error.
+.B float128
+is the widest floating type the platform offers: 80-bit extended on x86-64,
+128-bit quad on aarch64.  On x86-64 that is roughly 18 significant decimal
+digits against a double's 15.
+.PP
+Both widen like everything else.  The order is
+.BR int ,
+.BR int64 ,
+.BR int128 ,
+.BR float ,
+.BR float128 :
+a value moves up that ladder without a word from you and never moves down
+without an explicit
+.BR to_int ,
+.B to_int64
+or
+.BR to_float .
+Arithmetic between two different rungs runs at the wider of the two.
+.PP
+Division and modulo by zero on either type abort with a message, the same way
+.B int
+does, and that message is catchable (see
+.B "TRY AND CATCH").
+.PP
+Arrays of both types exist with the full array API:
+\fBint128[]\fR and \fBfloat128[]\fR support
+.BR push ,
+.BR pop ,
+.BR insert ,
+.BR remove ,
+.BR sort ,
+.BR sum ,
+.BR avg ,
+.BR min ,
+.BR max ,
+.BR slice ,
+.BR reverse ,
+.BR unique ,
+.BR find ,
+.BR has ,
+.BR count ,
+.BR fill ,
+.BR bsearch ,
+.BR clear ,
+.BR concat ,
+.BR copy
+and
+.BR free .
+.PP
+TinyCC has no 128-bit integer, so
+.B int128
+is only real on the gcc and clang backends; the compiler refuses to build
+.B int128
+code with
+.BR "--cc tcc" .
+.SH TRY AND CATCH
+.TP
+.BI "try { " ... " } catch (" e ") { " ... " }"
+Runs the first block.  If anything in it fails - a
+.BR fail (msg)
+call, an index out of bounds, a division by zero, a failed
+.B require
+or
+.B ensure
+- control jumps to the catch block and
+.B e
+holds the message as a
+.BR string .
+.PP
+.RS 4
+.EX
+try {
+    exists int[] a = [1, 2];
+    println(to_string(a[9]));
+} catch (e) {
+    println("that did not work: " + e);
+}
+.EE
+.RE
+.PP
+The binding is optional:
+.BI "catch { " ... " }"
+is legal when you do not care why.
+.PP
+.B e
+is owned by the try statement, not by you: it lives for the length of the catch
+block and is not freed by you.  Freeing it is a compile error.  To keep the
+text, copy it into a string of your own:
+.PP
+.RS 4
+.EX
+exists string kept = "" + e;
+.EE
+.RE
+.PP
+Try blocks nest.  A
+.B fail
+inside a catch block travels to the next try outward, so a caught error can be
+annotated and re-raised.  If nothing catches it, the message goes to stderr with
+the file and line, and the program exits 70 - which is exactly what happened
+before try existed.
+.PP
+.BR Caveat :
+.B longjmp
+unwinds the C stack, so
+.B defer
+blocks inside the try do not run when a fail skips past them, and anything
+allocated in the try before the failure is not freed.  The exit leak report will
+name it.  Keep the try block small, or free what you allocate before you fail.
+.TP
+.BI "fail(" msg ")"
+Abandons the current try with
+.I msg
+as the error text.  The message must be a
+.BR string ;
+build one with
+.B to_string
+or
+.B +
+if you need a number in it.  With no enclosing try, the program stops.
 .SH HORSEBACK: THREADS ON REQUEST
 .TP
 .BI "horseback " proc "( " args " );"

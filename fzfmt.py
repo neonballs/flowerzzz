@@ -46,7 +46,7 @@ BINARY = {
 }
 
 # a ( that follows one of these is a control structure, not a call
-CONTROL = {'if', 'while', 'for', 'forall', 'match', 'wait', 'range'}
+CONTROL = {'if', 'while', 'for', 'forall', 'match', 'wait', 'range', 'catch'}
 
 # a - or ! or * after one of these is prefix, not binary
 PREFIX_AFTER = BINARY | {'(', '[', '{', ',', ';', ':', 'return', 'exists',

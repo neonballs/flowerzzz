@@ -1,0 +1,46 @@
+// try / catch: fail() and every runtime panic are catchable
+overt main() : void {
+	println("start");
+	try {
+		fail("boom");
+		println("unreachable");
+	} catch (e) {
+		println("caught: " + e);
+	}
+	exists int[] a = [10, 20];
+	try {
+		println(to_string(a[5]));
+	} catch (e) {
+		println("bounds: " + e);
+	}
+	free(a);
+	try {
+		exists int zero = 0;
+		println(to_string(10 / zero));
+	} catch (e) {
+		println("div: " + e);
+	}
+	try {
+		try {
+			fail("inner");
+		} catch (e) {
+			println("inner: " + e);
+			fail("rethrown");
+		}
+	} catch (e) {
+		println("outer: " + e);
+	}
+	try {
+		fail("no binding needed");
+	} catch {
+		println("caught without a name");
+	}
+	try {
+		exists string kept = "" + "kept";
+		println(kept);
+		free(kept);
+	} catch (e) {
+		println("never");
+	}
+	println("done");
+}

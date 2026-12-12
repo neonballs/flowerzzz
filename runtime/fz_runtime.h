@@ -170,11 +170,39 @@ static void fz_leak_report(void) {
 
 /* ---------------- runtime aborts ---------------- */
 
-static void fz_panic(const char *msg, const char *file, int line) {
+/* ---------------- try / catch ----------------
+   A try block pushes a frame; fail(...) or any runtime panic copies the
+   message into it and longjmps back. With no frame live the message goes to
+   stderr and the process exits 70, exactly as it did before this existed. */
+#include <setjmp.h>
+
+typedef struct FzCatch {
+    jmp_buf jb;
+    struct FzCatch *prev;
+    char msg[512];
+} FzCatch;
+
+#if defined(__TINYC__)
+#define FZ_THREADLOCAL          /* tcc has no __thread storage class */
+#else
+#define FZ_THREADLOCAL __thread
+#endif
+static FZ_THREADLOCAL FzCatch *fz_catch_top = NULL;
+
+static void fz_throw(const char *msg, const char *file, int line) {
+    if (fz_catch_top) {
+        snprintf(fz_catch_top->msg, sizeof fz_catch_top->msg, "%s", msg ? msg : "");
+        longjmp(fz_catch_top->jb, 1);
+    }
     fflush(stdout);
-    fprintf(stderr, "flowerzzz: %s\n  at %s:%d\n", msg, file, line);
+    fprintf(stderr, "flowerzzz: %s\n  at %s:%d\n", msg ? msg : "", file, line);
     exit(70);
 }
+
+static void fz_panic(const char *msg, const char *file, int line) {
+    fz_throw(msg, file, line);
+}
+
 
 static int fz_check_index(int i, int len, const char *file, int line) {
     if (i < 0 || i >= len) {
@@ -3035,5 +3063,379 @@ static FzString *fz_net_peer(int fd) {
 
 /* a metal[] array frees its elements with fz_freeelem_metal, which needs the
    same shape as every other ptr array element */
+
+
+/* ---------------- int128 ----------------
+   128-bit integers. GCC and Clang have __int128 on every 64-bit target we
+   build for. TinyCC does not, so it falls back to 64 bits here and the
+   compiler refuses to emit int128 code when the backend is tcc. */
+#if defined(__TINYC__)
+typedef long long fz_i128;
+typedef unsigned long long fz_u128;
+#define FZ_NO_I128 1
+#else
+typedef __int128 fz_i128;
+typedef unsigned __int128 fz_u128;
+#endif
+static int fz_i128_digits(fz_i128 v, char *out) {
+    char tmp[48]; int n = 0;
+    int neg = v < 0;
+    fz_u128 u = neg ? (fz_u128)(-(v + 1)) + 1 : (fz_u128)v;
+    if (u == 0) { out[0] = '0'; return 1; }
+    while (u > 0) { tmp[n++] = (char)('0' + (int)(u % 10)); u /= 10; }
+    int k = 0;
+    if (neg) out[k++] = '-';
+    for (int i = n - 1; i >= 0; i--) out[k++] = tmp[i];
+    return k;
+}
+static FzString *fz_str_of_i128(fz_i128 v) {
+    char b[48]; int n = fz_i128_digits(v, b);
+    return fz_str_new(b, n);
+}
+static void fz_print_i128(fz_i128 v) {
+    char b[48]; int n = fz_i128_digits(v, b);
+    fwrite(b, 1, (size_t)n, stdout);
+}
+static void fz_println_i128(fz_i128 v) { fz_print_i128(v); fputc('\n', stdout); }
+static fz_i128 fz_str_to_i128(FzString *s, const char *f, int ln) {
+    if (!s || s->len == 0) fz_panic("cannot read an int128 from an empty string", f, ln);
+    int i = 0, neg = 0;
+    while (i < s->len && (s->data[i] == ' ' || s->data[i] == '\t')) i++;
+    if (i < s->len && (s->data[i] == '-' || s->data[i] == '+')) { neg = s->data[i] == '-'; i++; }
+    fz_u128 acc = 0; int any = 0;
+    for (; i < s->len; i++) {
+        char c = s->data[i];
+        if (c < '0' || c > '9') break;
+        acc = acc * 10 + (fz_u128)(c - '0'); any = 1;
+    }
+    if (!any) fz_panic("that string is not a number", f, ln);
+    return neg ? -(fz_i128)acc : (fz_i128)acc;
+}
+static fz_i128 fz_i128_abs(fz_i128 v) { return v < 0 ? -v : v; }
+static fz_i128 fz_i128_min(fz_i128 a, fz_i128 b) { return a < b ? a : b; }
+static fz_i128 fz_i128_max(fz_i128 a, fz_i128 b) { return a > b ? a : b; }
+static fz_i128 fz_i128_clamp(fz_i128 v, fz_i128 lo, fz_i128 hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static fz_i128 fz_i128_sign(fz_i128 v) { return v < 0 ? -1 : (v > 0 ? 1 : 0); }
+static FzString *fz_concat_s128(FzString *a, fz_i128 b) { FzString *x = fz_str_of_i128(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_128s(fz_i128 a, FzString *b) { FzString *x = fz_str_of_i128(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+
+/* ---------------- float128 ----------------
+   `long double` is the widest float the platform gives us for free: 80-bit
+   extended on x86-64, 128-bit quad on aarch64. Not IEEE binary128 everywhere,
+   but more precision than double on every target we build for. */
+static FzString *fz_str_of_f128(long double v) {
+    char b[64];
+    int n = snprintf(b, sizeof b, "%.21Lg", v);
+    if (n < 0) n = 0;
+    if (n > (int)sizeof b - 1) n = (int)sizeof b - 1;
+    return fz_str_new(b, n);
+}
+static void fz_print_f128(long double v) {
+    char b[64];
+    int n = snprintf(b, sizeof b, "%.21Lg", v);
+    if (n > 0) fwrite(b, 1, (size_t)n, stdout);
+}
+static void fz_println_f128(long double v) { fz_print_f128(v); fputc('\n', stdout); }
+static long double fz_str_to_f128(FzString *s, const char *f, int ln) {
+    if (!s || s->len == 0) fz_panic("cannot read a float128 from an empty string", f, ln);
+    char b[128]; int n = s->len < 127 ? s->len : 127;
+    memcpy(b, s->data, (size_t)n); b[n] = 0;
+    char *end = NULL;
+    errno = 0;
+    long double v = strtold(b, &end);
+    if (end == b || (end && *end != 0))
+        fz_panic("that string is not a number", f, ln);
+    return v;
+}
+static long double fz_f128_abs(long double v) { return v < 0 ? -v : v; }
+static long double fz_f128_min(long double a, long double b) { return a < b ? a : b; }
+static long double fz_f128_max(long double a, long double b) { return a > b ? a : b; }
+static long double fz_f128_clamp(long double v, long double lo, long double hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static long double fz_f128_sqrt(long double v, const char *f, int ln) {
+    if (v < 0) fz_panic("sqrt() of a negative number", f, ln);
+    return sqrtl(v);
+}
+static long double fz_f128_pow(long double a, long double b) { return powl(a, b); }
+static fz_i128 fz_f128_to_i128(long double v, const char *f, int ln) {
+    (void)f; (void)ln;
+    if (v != v) return 0;
+    return (fz_i128)v;
+}
+static long double fz_i128_to_f128(fz_i128 v) { return (long double)v; }
+static FzString *fz_concat_sf128(FzString *a, long double b) { FzString *x = fz_str_of_f128(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_f128s(long double a, FzString *b) { FzString *x = fz_str_of_f128(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+
+
+/* ---------------- int128[] ---------------- */
+typedef struct FzI128Arr { fz_i128 *d; int len; int cap; } FzI128Arr;
+
+static FzI128Arr *fz_i128arr_new(void) {
+    FzI128Arr *a = (FzI128Arr *)fz_alloc(sizeof(FzI128Arr), "int128[]");
+    a->cap = 4; a->len = 0;
+    a->d = (fz_i128 *)fz_alloc(sizeof(fz_i128) * 4, "int128[].body");
+    return a;
+}
+static void fz_i128arr_push(FzI128Arr *a, fz_i128 v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (fz_i128 *)fz_realloc(a->d, sizeof(fz_i128) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static fz_i128 fz_i128arr_pop(FzI128Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty int128[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_i128arr_free(FzI128Arr *a) {
+    if (!a) return;
+    fz_untrack(a->d); free(a->d);
+    fz_untrack(a); free(a);
+}
+static void fz_i128arr_insert(FzI128Arr *a, int i, fz_i128 v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (fz_i128 *)fz_realloc(a->d, sizeof(fz_i128) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static fz_i128 fz_i128arr_remove(FzI128Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    fz_i128 v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_i128arr_clear(FzI128Arr *a) { a->len = 0; }
+static void fz_i128arr_reverse(FzI128Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { fz_i128 t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_i128arr_has(FzI128Arr *a, fz_i128 v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_i128arr_find(FzI128Arr *a, fz_i128 v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+
+static void fz_i128arr_sort(FzI128Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        fz_i128 v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static fz_i128 fz_i128arr_sum(FzI128Arr *a) {
+    fz_i128 s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static fz_i128 fz_i128arr_avg(FzI128Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_i128arr_sum(a) / a->len;
+}
+static fz_i128 fz_i128arr_min(FzI128Arr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("min() of an empty int128[]", f, ln);
+    fz_i128 m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static fz_i128 fz_i128arr_max(FzI128Arr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("max() of an empty int128[]", f, ln);
+    fz_i128 m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static fz_i128 fz_i128arr_first(FzI128Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static fz_i128 fz_i128arr_last(FzI128Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_i128arr_count(FzI128Arr *a, fz_i128 v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzI128Arr *fz_i128arr_slice(FzI128Arr *a, int lo, int hi, const char *f, int ln) {
+    if (lo < 0 || hi > a->len || lo > hi) fz_panic("slice() out of bounds", f, ln);
+    FzI128Arr *r = fz_i128arr_new();
+    for (int i = lo; i < hi; i++) fz_i128arr_push(r, a->d[i]);
+    return r;
+}
+static FzI128Arr *fz_i128arr_concat(FzI128Arr *a, FzI128Arr *b) {
+    FzI128Arr *r = fz_i128arr_new();
+    for (int i = 0; i < a->len; i++) fz_i128arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_i128arr_push(r, b->d[i]);
+    return r;
+}
+static FzI128Arr *fz_i128arr_copy(FzI128Arr *a) {
+    FzI128Arr *r = fz_i128arr_new();
+    for (int i = 0; i < a->len; i++) fz_i128arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_i128arr_fill(FzI128Arr *a, fz_i128 v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzI128Arr *fz_i128arr_unique(FzI128Arr *a) {
+    FzI128Arr *r = fz_i128arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_i128arr_has(r, a->d[i])) fz_i128arr_push(r, a->d[i]);
+    return r;
+}
+static int fz_i128arr_bsearch(FzI128Arr *a, fz_i128 v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+static void fz_i128arr_freeelem(void *p) { fz_i128arr_free((FzI128Arr *)p); }
+
+/* ---------------- float128[] ---------------- */
+typedef struct FzF128Arr { long double *d; int len; int cap; } FzF128Arr;
+
+static FzF128Arr *fz_f128arr_new(void) {
+    FzF128Arr *a = (FzF128Arr *)fz_alloc(sizeof(FzF128Arr), "float128[]");
+    a->cap = 4; a->len = 0;
+    a->d = (long double *)fz_alloc(sizeof(long double) * 4, "float128[].body");
+    return a;
+}
+static void fz_f128arr_push(FzF128Arr *a, long double v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (long double *)fz_realloc(a->d, sizeof(long double) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static long double fz_f128arr_pop(FzF128Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty float128[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_f128arr_free(FzF128Arr *a) {
+    if (!a) return;
+    fz_untrack(a->d); free(a->d);
+    fz_untrack(a); free(a);
+}
+static void fz_f128arr_insert(FzF128Arr *a, int i, long double v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (long double *)fz_realloc(a->d, sizeof(long double) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static long double fz_f128arr_remove(FzF128Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    long double v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_f128arr_clear(FzF128Arr *a) { a->len = 0; }
+static void fz_f128arr_reverse(FzF128Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { long double t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_f128arr_has(FzF128Arr *a, long double v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_f128arr_find(FzF128Arr *a, long double v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+
+static void fz_f128arr_sort(FzF128Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        long double v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static long double fz_f128arr_sum(FzF128Arr *a) {
+    long double s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static long double fz_f128arr_avg(FzF128Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_f128arr_sum(a) / a->len;
+}
+static long double fz_f128arr_min(FzF128Arr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("min() of an empty float128[]", f, ln);
+    long double m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static long double fz_f128arr_max(FzF128Arr *a, const char *f, int ln) {
+    if (a->len == 0) fz_panic("max() of an empty float128[]", f, ln);
+    long double m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static long double fz_f128arr_first(FzF128Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static long double fz_f128arr_last(FzF128Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_f128arr_count(FzF128Arr *a, long double v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzF128Arr *fz_f128arr_slice(FzF128Arr *a, int lo, int hi, const char *f, int ln) {
+    if (lo < 0 || hi > a->len || lo > hi) fz_panic("slice() out of bounds", f, ln);
+    FzF128Arr *r = fz_f128arr_new();
+    for (int i = lo; i < hi; i++) fz_f128arr_push(r, a->d[i]);
+    return r;
+}
+static FzF128Arr *fz_f128arr_concat(FzF128Arr *a, FzF128Arr *b) {
+    FzF128Arr *r = fz_f128arr_new();
+    for (int i = 0; i < a->len; i++) fz_f128arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_f128arr_push(r, b->d[i]);
+    return r;
+}
+static FzF128Arr *fz_f128arr_copy(FzF128Arr *a) {
+    FzF128Arr *r = fz_f128arr_new();
+    for (int i = 0; i < a->len; i++) fz_f128arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_f128arr_fill(FzF128Arr *a, long double v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzF128Arr *fz_f128arr_unique(FzF128Arr *a) {
+    FzF128Arr *r = fz_f128arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_f128arr_has(r, a->d[i])) fz_f128arr_push(r, a->d[i]);
+    return r;
+}
+static int fz_f128arr_bsearch(FzF128Arr *a, long double v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+static void fz_f128arr_freeelem(void *p) { fz_f128arr_free((FzF128Arr *)p); }
+
+/* fail(s) with an FzString: copy out len bytes so a string with no trailing
+   NUL cannot run past the end of the message buffer. */
+static void fz_throw_str(FzString *s, const char *file, int line) {
+    char b[512];
+    int n = s ? s->len : 0;
+    if (n > (int)sizeof b - 1) n = (int)sizeof b - 1;
+    if (n > 0) memcpy(b, s->data, (size_t)n);
+    b[n < 0 ? 0 : n] = 0;
+    fz_throw(b, file, line);
+}
+
+
+static fz_i128 fz_i128div(fz_i128 a, fz_i128 b, const char *f, int ln) {
+    if (b == 0) fz_panic("division by zero", f, ln);
+    return a / b;
+}
+static fz_i128 fz_i128mod(fz_i128 a, fz_i128 b, const char *f, int ln) {
+    if (b == 0) fz_panic("modulo by zero", f, ln);
+    return a % b;
+}
+static long double fz_f128div(long double a, long double b, const char *f, int ln) {
+    if (b == 0.0L) fz_panic("division by zero", f, ln);
+    return a / b;
+}
+
+static double fz_str_to_float(FzString *s, const char *f, int ln) {
+    if (!s || s->len == 0) fz_panic("cannot read a float from an empty string", f, ln);
+    char b[128]; int n = s->len < 127 ? s->len : 127;
+    memcpy(b, s->data, (size_t)n); b[n] = 0;
+    char *end = NULL;
+    double v = strtod(b, &end);
+    if (end == b || (end && *end != 0))
+        fz_panic("that string is not a number", f, ln);
+    return v;
+}
 
 #endif /* FZ_RUNTIME_H */

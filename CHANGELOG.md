@@ -1,3 +1,46 @@
+## 5.0.0 — try/catch, 128-bit integers, and a real conversion ladder
+
+The first major version since 1.0. Three things that were missing and are not
+missing any more.
+
+* **`try` / `catch`.** `try { ... } catch (e) { ... }` catches `fail(...)` and
+  every runtime panic — index out of bounds, division by zero, a broken
+  `require` or `ensure`. `catch { ... }` with no binding is legal. Blocks nest,
+  and a `fail` inside a catch travels outward, so you can annotate and re-raise.
+  Uncaught failures behave exactly as before: message to stderr, exit 70.
+  Implemented with `setjmp`/`longjmp` frames in the runtime; a thread with no
+  live frame pays nothing.
+* **`fail(msg)`.** Raises. The message must be a string; `fail("x" + to_string(n))`
+  is the idiomatic form. `fail` is an ordinary name, not a keyword, so a
+  procedure you write called `fail` still shadows it.
+* **`int128`.** Signed 128-bit integers, to
+  ±170,141,183,460,469,231,731,687,303,715,884,105,727. Decimal literals that
+  do not fit in `int64` now become `int128` automatically instead of being a
+  compile error; only a literal past 2^127-1 is rejected. Full array support
+  (`int128[]` with push/pop/sort/sum/avg/min/max/slice/...), division and
+  modulo by zero checked and catchable. `--cc tcc` refuses to build `int128`
+  code rather than silently narrowing it, because TinyCC has no 128-bit integer.
+* **`float128`.** `long double` underneath — 80-bit extended on x86-64, 128-bit
+  quad on aarch64. Roughly 18 significant decimal digits against a double's 15.
+  Full array support, and `to_string` prints 21 significant digits.
+* **The widening ladder is now `int -> int64 -> int128 -> float -> float128`.**
+  `numeric()`, `assignable()` and `coerce()` were rewritten around one rank table
+  instead of a chain of `if`s, so adding the new rungs did not need a new special
+  case at every call site.
+* **Conversions take strings everywhere.** `to_int`, `to_int64`, `to_int128`,
+  `to_float` and `to_float128` each accept any number on the ladder *and* a
+  string. `to_string` handles every one of them. A string that is not a number
+  aborts with a catchable message instead of quietly returning zero.
+* **`free(e)` on a catch binding is a compile error**, with a help line showing
+  the copy idiom. `e` is owned by the try statement; letting it be freed would
+  be a use-after-free waiting to happen.
+
+Tests: 221 (was 209). New: `t_try`, `t_128`, `t_conv128`, `e_tryfree`,
+`e_failarg`, `e_i128lit`. `e_i64lit` now tests the narrowing rejection rather
+than the old "does not fit in int64" error, since that literal is a valid
+`int128` now. Man page gained `THE 128-BIT TYPES` and `TRY AND CATCH`, and
+`fz search --audit` is clean.
+
 ## 4.8.1 — `fz pkg help` nests members under their type
 
 * **The public API is now nested, not flat.** `fz pkg help` indents two spaces

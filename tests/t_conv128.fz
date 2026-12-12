@@ -1,0 +1,25 @@
+// the whole conversion ladder, both directions
+overt main() : void {
+	exists string a = "123456789012345678901234567890";
+	exists int128 big = to_int128(a);
+	println(to_string(big));
+	println(to_string(to_int128(to_string(big)) == big));
+	free(a);
+	exists string b = "3.25";
+	exists float128 f = to_float128(b);
+	println(to_string(f));
+	println(to_string(to_int128(f)));
+	free(b);
+	println(to_string(to_int(3.99)));
+	println(to_string(to_int64(3.99)));
+	println(to_string(to_float128(5)));
+	println(to_string(to_float(5)));
+	println(to_string(to_int128(5)));
+	println(to_string(to_int("42")));
+	println(to_string(to_float("1.5")));
+	exists int128 n = 10;
+	println(to_string(n / 3));
+	println(to_string(n % 3));
+	exists float128 q = 10.0;
+	println(to_string(q / 4.0));
+}

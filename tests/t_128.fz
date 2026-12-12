@@ -1,0 +1,30 @@
+overt main() : void {
+	exists int128 big = 170141183460469231731687303715884105727;
+	println(to_string(big));
+	exists int128 neg = - 170141183460469231731687303715884105727;
+	println(to_string(neg));
+	println(big / 1000000000000000000);
+	exists int128 m = 1000000000000000000;
+	println(to_string(m * m));
+	println(to_string(to_int128("123456789012345678901234567890")));
+	println(to_string(to_int128(7)));
+	exists int128[] v = [1, 2, 3];
+	v.push(4);
+	println(to_string(v.sum()));
+	println(to_string(v.len));
+	println("concat " + big);
+	println(big + " concat");
+	free(v);
+
+	exists float128 f = 1.0;
+	for (exists int i = 0; i < 20; i = i + 1) { f = f / 3.0; }
+	println(to_string(f));
+	println(to_string(to_float128("3.14159265358979323846")));
+	exists float128[] fa = [1.5, 2.5];
+	println(to_string(fa.sum()));
+	free(fa);
+
+	println(to_string(to_int128(3.99)));
+	println(to_string(to_int64(big)));
+	println(to_string(to_float(big)));
+}

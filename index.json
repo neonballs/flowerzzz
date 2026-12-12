@@ -1,5 +1,5 @@
 {
- "version": "4.8.1",
+ "version": "5.0.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1886,6 +1886,19 @@
   },
   {
    "kind": "procedure",
+   "name": "to_float128",
+   "owner": "global",
+   "sig": "float128 to_float128(int)",
+   "meaning": "widen to the widest float",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float128",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "to_int",
    "owner": "global",
    "sig": "int to_int(float)",
@@ -1895,6 +1908,19 @@
    "returns": "int",
    "args": [
     "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "to_int128",
+   "owner": "global",
+   "sig": "int128 to_int128(int)",
+   "meaning": "widen to the 128-bit range",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "int128",
+   "args": [
+    "int"
    ]
   },
   {
@@ -2582,6 +2608,14 @@
   },
   {
    "kind": "keyword",
+   "name": "catch",
+   "owner": "keyword",
+   "sig": "catch",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
    "name": "choice",
    "owner": "keyword",
    "sig": "choice",
@@ -2646,6 +2680,14 @@
   },
   {
    "kind": "keyword",
+   "name": "float128",
+   "owner": "keyword",
+   "sig": "float128",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
    "name": "for",
    "owner": "keyword",
    "sig": "for",
@@ -2706,6 +2748,14 @@
    "owner": "keyword",
    "sig": "int",
    "meaning": "whole number",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "int128",
+   "owner": "keyword",
+   "sig": "int128",
+   "meaning": "",
    "where": "man/fz.1"
   },
   {
@@ -2850,6 +2900,14 @@
    "owner": "keyword",
    "sig": "true",
    "meaning": "the true bool",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "try",
+   "owner": "keyword",
+   "sig": "try",
+   "meaning": "",
    "where": "man/fz.1"
   },
   {
@@ -5145,6 +5203,8 @@
     "seed",
     "pool_threads",
     "sleep",
+    "to_int128",
+    "to_float128",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",
@@ -5302,6 +5362,8 @@
     "seed",
     "pool_threads",
     "sleep",
+    "to_int128",
+    "to_float128",
     "gfx_begin",
     "gfx_clear",
     "gfx_rect",

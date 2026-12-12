@@ -1,0 +1,7 @@
+overt main() : void {
+	try {
+		fail("x");
+	} catch (e) {
+		free(e);
+	}
+}

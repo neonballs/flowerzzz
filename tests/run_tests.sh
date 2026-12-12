@@ -193,7 +193,10 @@ check t_conv    $'705032704\n42\n3\n-3\n9000000000000000000\n4e+18\n246913578024
 checkerr e_hermetic   "hermetic"
 checkerr e_hexshort   "expected two hex digits after"
 checkerr e_hexbad     "expected two hex digits after"
-checkerr e_i64lit     "does not fit in int64"
+checkerr e_i64lit     "exists as int64, but you gave it int128"
+checkerr e_i128lit    "does not fit in int128"
+checkerr e_tryfree    "is the message bound by catch"
+checkerr e_failarg    "fail needs a string message"
 checkerr e_i64conv    "needs an int, int64, float or string"
 # visibility is mandatory and it says what it means
 checkerr e_vis_missing_skel  "skeleton 'Dog' needs overt or hermetic"
@@ -248,6 +251,9 @@ checkclean t_logic $'subst: A100001. 101 in 100001\nnaive: A101. 101 in 101\nder
 # the library, used for something
 checkex proof $'1. P -> P\n   valid derivation, 5 steps\n   proved: (100 in 101 -> 100 in 101)\n\n2. symmetry of equality\n   valid derivation, 7 steps\n   axiom:    A0. A1. (0 = 1 -> 1 = 0)\n   instance: (300 = 301 -> 301 = 300)\n   round trip lands on the axiom: true\n\n3. a derivation that does not follow\n   step 4: the antecedent of step 3 is (100 in 101 -> (100 in 101 -> 100 in 101)) but step 2 proves ((100 in 101 -> ((100 in 101 -> 100 in 101) -> 100 in 101)) -> ((100 in 101 -> (100 in 101 -> 100 in 101)) -> (100 in 101 -> 100 in 101)))\n\nchecker behaves: two proofs accepted, one rejected'
 # to_int is polymorphic like to_string: float truncates, string parses
+check t_try $'start\ncaught: boom\nbounds: index 5 out of bounds for length 2\ndiv: division by zero\ninner: inner\nouter: rethrown\ncaught without a name\nkept\ndone'
+check t_128 $'170141183460469231731687303715884105727\n-170141183460469231731687303715884105727\n170141183460469231731\n1000000000000000000000000000000000000\n123456789012345678901234567890\n7\n10\n4\nconcat 170141183460469231731687303715884105727\n170141183460469231731687303715884105727 concat\n2.86797199079244131346e-10\n3.14159265358979323851\n4\n3\n-1\n1.70141183460469e+38'
+check t_conv128 $'123456789012345678901234567890\ntrue\n3.25\n3\n3\n3\n5\n5\n5\n42\n1.5\n3\n1\n2.5'
 check t_toint $'3\n-3\n43\n-12\n7\ntrue\ntrue'
 check t_bytes   $'65\n67\n3\n65,66,67\nA'
 check t_strsort $'apple,fig,pear\n1\n-4'
