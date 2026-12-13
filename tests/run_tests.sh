@@ -371,6 +371,8 @@ check t_generic_method $'Rex woof'
 check t_forstep $'0 3 6 9 \n5 3 1 \n0 1 2 \n3:1,9'
 check t_for $'0 1 2 3 \nt=3\n0,1,\n0 2 4 \nk=2'
 check t_horsefn $'held\n81\nfalse\n16\ndone'
+check t_cname_reserved $'5\n10\n6\n4'
+
 
 # pool_threads(): env FZ_THREADS beats the baked --threads default, which beats
 # one-per-core. Probe all three rungs against a fixed expectation.

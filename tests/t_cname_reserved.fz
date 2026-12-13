@@ -1,0 +1,28 @@
+// A user procedure is emitted into C as `fz_<name>`, the namespace the
+// runtime header already fills. `total`, `alloc` and `live` all used to
+// redeclare runtime symbols and the C backend refused the program.
+// Each one must still compile, run, and behave like an ordinary proc.
+
+overt total(int a, int b) : int {
+	return a + b;
+}
+
+overt alloc(int a) : int {
+	return a * 2;
+}
+
+overt live(int a) : int {
+	return a + 1;
+}
+
+// a name the runtime does not own must be emitted unchanged
+overt ordinary(int a) : int {
+	return a - 1;
+}
+
+overt main() : void {
+	println(to_string(total(2, 3)));
+	println(to_string(alloc(5)));
+	println(to_string(live(5)));
+	println(to_string(ordinary(5)));
+}

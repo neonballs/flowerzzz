@@ -1,3 +1,14 @@
+## unreleased — user procs no longer collide with the runtime's C namespace
+
+User procedures are emitted into C as `fz_<name>`, the same namespace the
+runtime header fills with 548 helpers and counters. A procedure called `total`
+redeclared the allocator's `fz_total` and the C backend refused the program;
+`alloc`, `live` and any other runtime name failed the same way.
+
+The reserved set is now read straight from the `fz_runtime.h` that ships beside
+the compiler, so it cannot drift. Only a colliding procedure is stepped aside,
+into `fz_u_<name>`; every other procedure keeps the exact C name it had before.
+
 ## 5.3.0 — five new standard libraries, csvx and jsonx revamped, pkg listings
 
 Five libraries join `lib/`, written to the same rules as the rest: multi-line

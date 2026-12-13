@@ -109,6 +109,39 @@ def _find_runtime():
 
 RUNTIME = _find_runtime()
 
+_RESERVED_CNAMES = None
+
+
+def reserved_cnames():
+    """Every `fz_*` identifier the runtime defines.
+
+    User procedures are emitted into C as `fz_<name>`, the same namespace the
+    runtime header fills with 500-odd helpers and counters. A procedure called
+    `total` would therefore redeclare the allocator's `fz_total`, and `alloc`,
+    `live` and friends collide just as badly. Parsing the header we are about
+    to ship keeps this list honest without hand-maintaining it.
+    """
+    global _RESERVED_CNAMES
+    if _RESERVED_CNAMES is None:
+        names = set()
+        try:
+            with open(RUNTIME, 'r', encoding='utf-8', errors='replace') as f:
+                names = set(re.findall(r'\bfz_[A-Za-z0-9_]+\b', f.read()))
+        except OSError:
+            pass
+        _RESERVED_CNAMES = names
+    return _RESERVED_CNAMES
+
+
+def proc_cname(name):
+    """C name for a user procedure, stepping aside if the runtime owns it."""
+    cand = 'fz_' + name
+    if cand in reserved_cnames():
+        return 'fz_u_' + name
+    return cand
+
+
+
 
 def _as_list(x):
     """None -> [], 'text' -> ['text'], anything else -> a list of what it holds."""
@@ -3306,6 +3339,7 @@ class Compiler:
             elif it['t'] == 'Function':
                 if it['name'] in self.fn or it['name'] in ('print', 'println', 'free', 'range', 'args'):
                     raise FzError("'%s' is already taken" % it['name'], it['line'])
+                it['cname'] = proc_cname(it['name'])
                 self.fn[it['name']] = it
             else:
                 self.main.append(it['node'])
