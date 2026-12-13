@@ -573,5 +573,27 @@ printf '%s\n' "$_diag" | grep -v ' passed, ' | sed 's/^/ /'
 pass=$((pass + $(printf '%s' "$_diag" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
 fail=$((fail + $(printf '%s' "$_diag" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
 
+# the leak audit: every test above runs with 2>/dev/null, which throws away
+# stderr - and fz_leak_report() prints there. So a program could leak and the
+# suite would still go green; the only way a leak surfaced was a human running
+# a big program by hand. Run each test once more and fail on any leak.
+#   t_i64arr, t_libs, t_newlibs are test programs that allocate and do not
+#   bother freeing at exit - conventional for a throwaway test, so they are
+#   allowed to leak. Everything else must exit clean.
+echo
+_leak_ok=" t_i64arr t_libs t_newlibs "
+_lk_bad=0
+for f in tests/t_*.fz; do
+  name=$(basename "$f" .fz)
+  if python3 flowerzzz.py --no-warn "$f" --run 2>&1 >/dev/null | grep -q 'leaked allocation'; then
+    case "$_leak_ok" in
+      *" $name "*) : ;;
+      *) echo "  LEAK  $name"; _lk_bad=$((_lk_bad + 1)); pass=$((pass - 1)); fail=$((fail + 1)) ;;
+    esac
+  fi
+done
+[ "$_lk_bad" -eq 0 ] && echo "  PASS  leak_audit" && pass=$((pass + 1))
+
+
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]
