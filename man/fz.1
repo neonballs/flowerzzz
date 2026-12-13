@@ -1554,10 +1554,28 @@ the nap, so it never returns early;
 .B sleep(0)
 yields once rather than blocking. Negative values are treated as zero.
 .PP
-Arguments are deep-copied into the job, so a job never reads a value the caller
-still owns, and two jobs never see the same object. That removes the need for
-locks in user code and removes the possibility of a data race; it costs one copy
-per call.
+Arguments are handled by kind. A
+.BR string ,
+a map or a copyable skeleton is deep-copied into the job, so the job never reads
+a value the caller still owns. An
+.B array
+is
+.I shared
+instead (since 5.2.0): the job receives the same buffer behind a reference
+count, and the first owner to mutate it copy-on-writes. A job that only reads an
+array therefore pays no copy, and still sees the snapshot it was sent even if the
+caller keeps writing.
+.PP
+Reads never copy. The copy-on-write clone fires only when an array that another
+owner still holds is mutated, and only for storage the mutator owns outright: a
+local
+.B exists
+array or a struct field. A borrowed parameter or a
+.B forall
+binding mutates in place, as in any ordinary call, so a job that writes to an
+array argument changes the caller's array. The reference count is atomic; the
+elements are not, so do not write the same array from two threads at once unless
+that is intended.
 .PP
 Written as a statement,
 .B horseback

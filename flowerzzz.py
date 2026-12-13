@@ -5900,7 +5900,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.1.1'
+VERSION = '5.2.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

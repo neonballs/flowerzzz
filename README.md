@@ -612,7 +612,27 @@ exists task t = horseback square(7);      // capture handle
 println(to_string(wait(t)));              // blocks until complete -> 49
 ```
 
-Owned arguments (`string`, arrays, maps, copyable skeletons) are deep-copied into the job so workers never share mutable memory. Each `task` handle may only be waited on once. At program exit, `main` drains all queued jobs and joins workers before printing the leak report.
+Arguments are handled by kind. `string`, maps and copyable skeletons are deep-copied into the job, so the caller keeps its own value. **Arrays are shared, not copied (5.2.0):** the job gets the same buffer behind a reference count, and the first owner to mutate it copy-on-writes — so a read-only job pays no copy at all, and a job that only reads still sees the snapshot it was sent even if the caller keeps going. Each `task` handle may only be waited on once. At program exit, `main` drains all queued jobs and joins workers before printing the leak report.
+
+**Arrays are shared into a job, copy-on-write on the first mutation (5.2.0).** Passing an array to `horseback` used to deep-copy every element. It no longer does:
+
+```java
+overt sum_all(int[] xs) : int {
+        exists int s = 0;
+        forall x in xs { s = s + x; }
+        return s;
+}
+
+exists int[] a = [1, 2, 3, 4, 5];
+exists task t = horseback sum_all(a); // shared: no copy, just a refcount bump
+a.push(6);
+a.push(7);                            // first write clones a's buffer for main
+println(to_string(a.len));            // 7  - main owns its own copy now
+println(to_string(wait(t)));          // 15 - the job still reads 5 elements
+```
+
+Reads never copy. The clone happens only when someone mutates an array that another owner still holds, and only for arrays you own outright — a local `exists` array or a struct field. A borrowed parameter or a `forall`/match binding mutates in place (reference semantics), the same as any ordinary call, so writing to an array argument from a job changes the caller's array. Don't have two threads write the same array at once unless that is what you mean: the refcount is atomic, the elements are not.
+
 
 **Tasks in arrays (3.8.9).** A `horseback` expression is itself a value, so tasks can be gathered into a `task[]` and waited on in a loop. The array element type tracks the job's result type, so `wait(t)` returns it directly:
 

@@ -326,6 +326,25 @@ array *takes* the pointer (pushing a temp transfers it, which is why `push` is
 the one array procedure the emitter marks `own=True`), and a **map copies**.
 Different containers, different contract, both stated in the README.
 
+**Arrays are reference counted, and shared into jobs (5.2.0).** Every `Fz*Arr`
+struct begins with an `int rc`. `fz_*arr_new` sets it to 1, `fz_*arr_free` is a
+counted release (`__atomic_sub_fetch(&a->rc, 1, ...)` and return early unless the
+count hit zero), and `fz_*arr_share` bumps it atomically. Passing an array to a
+`horseback` job emits `share` instead of `copy` — the job gets the same buffer
+and the caller keeps owning its reference.
+
+The clone is deferred to the first *write*: each mutating method (`push`,
+`insert`, `pop`, `remove`, `clear`, `reverse`, `sort`, `fill`, and `a[i] = x`)
+runs `prep_mut`, which emits `fz_*arr_cow(recv)` when the receiver is storage the
+mutator owns outright — a local `exists` array (tracked in `self.owned_arrays` by
+its C name) or a struct field. `cow` is a no-op at `rc == 1` and clones only when
+another owner still holds the buffer, then releases the old reference. Borrowed
+parameters and `forall`/match bindings are deliberately excluded: they alias
+without a counted ref, so they must not decrement it, and they keep the old
+reference semantics (mutate in place, visible to the caller). That is the one
+place the array contract differs from a string, and it is why `prep_mut` asks
+"do I own this" rather than "is this a variable".
+
 **Only procedures that keep the pointer get to swallow a temporary.** The
 emitter's `want(..., own=False)` argument decides whether a temporary argument is
 `escape`d from the temp list. `push` and `insert` set it; `contains`, `count`,
