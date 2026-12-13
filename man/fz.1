@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 5.0.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 5.3.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -2244,7 +2244,7 @@ to an object file.
 .SH USER LIBRARIES: fz pkg
 .BI "fz pkg add " "FILE.fz " "[\-\-name " NAME "]"
 .br
-.BI "fz pkg list"
+.BI "fz pkg list " "[\-\-std | \-\-user]"
 .br
 .BI "fz pkg help " "[NAME]"
 .br
@@ -2298,9 +2298,27 @@ The file stem is the module name:
 is imported with
 .BR "use \(dqfoo.fz\(dq;" .
 .SS list
-Prints name, line count and the first comment line of each package.
-It does not parse anything, so it stays fast however many are installed.
+Prints two tables: the standard libraries that ship with the compiler, then the
+packages you installed. Each row is name, line count and the first comment line
+of the file. Nothing is parsed, so it stays fast however many are installed.
+.PP
+.BR \-\-std
+shows only the shipped libraries,
+.B \-\-user
+only your own. A package installed before the name was shipped is marked
+.BR "(shadows the standard library)" ,
+and
+.B "fz pkg add"
+refuses the colliding name outright, even with
+.BR \-\-name ,
+suggesting a distinct one instead.
 .SS help
+With no
+.IR NAME ,
+.B fz pkg help
+lists the standard libraries and your installed packages, one line each, then
+the three commands worth remembering.
+.PP
 .BI "fz pkg help " NAME
 prints a library's documentation header verbatim, followed by its public API -
 every top-level

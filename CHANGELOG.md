@@ -60,6 +60,14 @@ carrying a second copy.
 packages you installed: name, line count and the header's one-line summary, with
 `--std`/`--user` to narrow. A user package that shadows a shipped name is marked.
 
+Docs: the README banner moves to 5.3.0 and the library list, the `fz pkg`
+section and a new "taste of the 5.3.0 libraries" block cover the additions;
+every snippet in it is run as written. `fz.1` and `fzlib.7` carry the new
+version and document `fz pkg list --std/--user` and the no-NAME `fz pkg help`
+listing. The README's claim that `--name` rescues a name that collides with a
+shipped library was wrong — the name is refused outright — and is corrected in
+both README and the man page.
+
 Fixed while writing them: `s.substr(a, b)` is `[a, b)`, not `(start, length)` —
 the first drafts of `urlx` sliced with the wrong convention and threw out of
 bounds. An early `return` inside `forall i in range(...)` leaks the range array,

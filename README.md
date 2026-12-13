@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **5.0.0**.
+Current version: **5.3.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1137,15 +1137,112 @@ timex.fz      calendar arithmetic, civil-from-days, ISO weeks, weekdays
 pathx.fz      join/dirname/basename/ext/stem, normalisation
 b64x.fz       base64 encode/decode and basic-auth headers
 randx.fz      seeded 32-bit LCG: shuffle, sample, uuid
-csvx.fz       CSV parser/formatter with quotes and embedded commas
+csvx.fz       RFC 4180 CSV reader/writer: quotes, embedded commas and newlines (5.3.0)
 tablex.fz     box tables from a grid of strings
-jsonx.fz      JSON parser and serialiser over a flat arena
+jsonx.fz      JSON over a flat arena: parse, inspect, pretty-print, build (5.3.0)
 httpx.fz      HTTP client over curl: GET, POST, headers, status
+flagx.fz      --flag / -abc / --opt=value / -- parsing into a Flags skeleton (5.3.0)
+fsx.fz        exists/is_file/is_dir/file_size/mkdir_p/remove_path/list_dir/temp_file (5.3.0)
+testx.fz      assertions and a TestSuite that counts passes and failures (5.3.0)
+urlx.fz       URL parsing, query strings, percent encode/decode (5.3.0)
+poolx.fz      parallel sum/max/min/count over horseback, no per-worker copy (5.3.0)
 result.fz     Result (Ok/Err) for failures a caller must look at
 net.fz        HTTP server and client over the net_* builtins (needs --net)
 gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
+
+`fz pkg list` prints this list with line counts and each file's one-line
+summary, so the README is a convenience and never the source of truth:
+
+```
+$ fz pkg list
+STANDARD LIBRARIES (25)
+  /home/you/.local/share/flowerzzz/lib
+  NAME     LINES  SUMMARY
+  algox    264  set and sequence operations over int[] and float[].
+  b64x     134  base64, for text.
+  csvx     185  RFC 4180 CSV reader and writer.
+  ...
+
+USER PACKAGES (1)
+  /home/you/.local/share/fz/packages
+  NAME     LINES  SUMMARY
+  tui1     606  terminal UI helpers, progress bars, spinners
+```
+
+`fz pkg list --std` shows only the shipped libraries, `--user` only yours.
+`fz pkg help NAME` documents either kind, and a user package that shadows a
+shipped name is labelled `(shadows the standard library)` rather than silently
+replacing it.
+
+### A taste of the 5.3.0 libraries
+
+```java
+use "lib/flagx.fz";
+
+exists Flags f = parse_flags(args(), ["out", "o"]);   // options that take a value
+if (f.ok()) {
+	if (f.has("v")) { println("verbose"); }
+	exists string out = f.get("out", "a.txt");
+	println(out);
+	free(out);
+} else {
+	println(f.error());                               // "missing value for --out"
+}
+free(f);
+```
+
+```java
+use "lib/csvx.fz";
+
+exists string[][] rows = parse(text);          // quoted commas AND newlines
+exists int age = column_index(rows[0], "age");
+exists string a = row_cell(rows[1], age);
+free(a);
+exists string again = to_csv(rows);            // re-quotes only what needs it
+free(again);
+free_rows(rows);
+```
+
+```java
+use "lib/jsonx.fz";
+
+exists Json j = new Json();
+exists int root = j.parse(text);
+if (j.ok) {
+	println(j.asString(j.get(root, "name")));
+	println(j.asInt(j.path(root, "items[0].n")));   // -1 if any step is missing
+} else {
+	println(j.errWhere());                          // "line 3, column 7: expected ':'"
+}
+
+exists int obj = j.newObject();
+j.putString(obj, "name", "alpha");
+j.putInt(obj, "n", 7);
+println(j.pretty(obj));
+free(j);
+```
+
+```java
+use "lib/poolx.fz";
+
+println(to_string(par_sum_int(big)));     // workers share the array, no copy
+println(to_string(par_max_int(big)));
+```
+
+```java
+use "lib/testx.fz";
+
+exists TestSuite s = new TestSuite("math");
+try { assert_eq_int(add(2, 2), 4, "add"); s.pass("add"); }
+catch (e) { s.record_fail("add", e); }        // catch binds a bare name
+println(to_string(s.summary()));              // "math: 1/1 passed"
+free(s);
+```
+
+`fz pkg help NAME` prints the full API of any of them, and `docs/LIBS.md`
+explains the ownership rules they all follow.
 
 ## Your own libraries: `fz pkg`
 
@@ -1155,7 +1252,9 @@ touching the install tree.
 ```
 fz pkg add mymath.fz            # install (validates parse and docs first)
 fz pkg add mymath.fz --name m   # install under a different name
-fz pkg list                     # name, line count, description
+fz pkg list                     # standard libraries + your packages
+fz pkg list --std               # just the shipped ones
+fz pkg list --user              # just yours
 fz pkg help mymath              # its docs and public API
 fz pkg help                     # every library, one line each
 fz pkg remove mymath            # delete it
@@ -1246,7 +1345,8 @@ then your packages, then `$FZPATH`. So a project that ships its own copy of
 Two things are hard errors, not warnings:
 
 * a name that **collides with a shipped library** — silently shadowing
-  `pathx` would be a bug you find three projects later. Use `--name` instead.
+  `pathx` would be a bug you find three projects later. The name is refused
+  outright, `--name` included; install it as `pathx_mine` instead.
 * a file that **does not parse** — validated with the real parser on install,
   so a broken library never gets far enough to produce a confusing `use` error
   in some other project.
@@ -1264,7 +1364,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v5.0.0
+## What's not in v5.3.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
