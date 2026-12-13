@@ -1,3 +1,31 @@
+## 5.2.0 — arrays are shared into horseback jobs, copy-on-write on first mutation
+
+`horseback work(arr)` used to deep-copy every array argument into the job. For a
+job that only reads its array that copy was pure overhead, and on a big array it
+dominated the cost of the work itself.
+
+Arrays now carry a reference count. Handing an array to a job bumps the count and
+shares the same buffer — no copy. The first owner to *mutate* copy-on-writes: it
+clones the buffer only when someone else still holds it, and reassigns itself to
+the clone, so the job keeps reading the snapshot it was sent.
+
+```
+exists int[] a = [1, 2, 3, 4, 5];
+exists task t = horseback sum(a);
+a.push(6); a.push(7);          // caller clones; the job still sees 5 elements
+wait(t);                        // job sum is 15, not 28
+```
+
+Reads never copy. A job that mutates its array argument does so in place (it owns
+its reference), so the usual rule applies: don't write to an array from two threads
+at once unless you mean to share the writes. Refcounts are atomic, so sharing and
+releasing across worker threads is safe; the buffer itself is only torn if you
+mutate it concurrently on purpose.
+
+The `exists` locals you own outright, and array fields your struct owns, are the
+ones that copy-on-write; borrowed params and `forall`/match bindings mutate in
+place (reference semantics), exactly as they already did for ordinary calls.
+
 ## 5.1.1 — freeing the rows of a nested array is safe
 
 `free(row)` inside `forall` over a `T[][]` aborted the process:

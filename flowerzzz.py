@@ -1299,6 +1299,9 @@ def ctype(t):
     return CT[t[0]]
 
 
+COW_KINDS = {'int', 'i64', 'i128', 'float', 'f128', 'bool', 'str'}
+
+
 def arr_kind(t):
     e = t[1]
     if e[0] == 'class': return 'ptr'
@@ -1867,6 +1870,7 @@ class Compiler:
         self.moved = {}          # var name -> line it was handed to a container
         self.borrowed = set()    # names bound to a value owned elsewhere
         self.params = set()
+        self.owned_arrays = set()
         self.ind, self.loops, self.ret, self.ctx = 1, 0, None, None
         self.loop_kinds = []
         self.for_labels = []
@@ -2014,6 +2018,39 @@ class Compiler:
         if skel and t[0] == 'class' and self.copyable(t[1]):
             return '%s_copy(%s)' % (t[1], c)
         return None
+
+    def share_of(self, c, t):
+        """Hand a second owner the SAME array buffer (refcount bump) instead
+        of duplicating it. Only for the primitive/string array kinds we gave
+        copy-on-write to; anything else returns None so the caller deep-copies."""
+        if t[0] == 'array':
+            k = arr_kind(t)
+            if k in COW_KINDS:
+                return 'fz_%sarr_share(%s)' % (k, c)
+        return None
+
+    def prep_mut(self, obj, ot, oc):
+        """Receiver expression for an in-place array mutation. When the
+        receiver is a variable or a field - storage we can write back to - and
+        it is a refcounted array, emit copy-on-write first so a buffer shared
+        with a horseback job (or another alias) is cloned only at the moment
+        of the write. Fresh temporaries are uniquely owned and need no COW."""
+        k = arr_kind(ot) if ot[0] == 'array' else None
+        if k in COW_KINDS:
+            # Only storage we truly own is safe to copy-on-write. A borrowed
+            # param, a match/forall binding or a bare element aliases someone
+            # else's buffer without a counted ref, so `cow` must NOT decrement
+            # it - those mutate in place (reference semantics). A local array
+            # we declared, or a field our struct owns, is a real refcounted
+            # owner: sharing it with a horseback job and then mutating it here
+            # clones, leaving the job its own copy.
+            owned = obj is not None and (
+                (obj.get('t') == 'Var' and oc in self.owned_arrays) or
+                obj.get('t') == 'Field')
+            if owned:
+                self.emit('%s = fz_%sarr_cow(%s);' % (oc, k, oc))
+                return oc
+        return self.materialize(oc, ot)
 
     # ---- deep copy of skeletons -------------------------------------------
     # A parameter is borrowed and a field is owned, so handing one to the other
@@ -2453,7 +2490,9 @@ class Compiler:
                 if tmp is not None and tmp == c:
                     self.escape(tmp)        # a fresh temporary is moved, not copied
                 else:
-                    dup = self.copy_of(c, efft, skel=True)
+                    dup = self.share_of(c, efft)
+                    if dup is None:
+                        dup = self.copy_of(c, efft, skel=True)
                     if dup is None:
                         raise FzError("horseback cannot copy a %s into a job - "
                                       "give it a value it can duplicate"
@@ -3717,6 +3756,7 @@ class Compiler:
         self.for_labels = []
         self.moved = {}
         self.params = {nm for _, nm, _ in f['params']}
+        self.owned_arrays = set()  # C names of local arrays we own outright
         self.borrowed = set()   # match bindings in this procedure
         self.ensures = []
         self.curfile = f.get('file', self.fname)
@@ -3747,6 +3787,7 @@ class Compiler:
         self.old_map = {}
         env = Env()
         self.scopes = [[]]
+        self.owned_arrays = set()
         for st in self.main:
             self.curfile = st.get('file', self.fname)
             self.stmt(st, env)
@@ -3928,6 +3969,8 @@ class Compiler:
                 self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
+            if t[0] == 'array' and arr_kind(t) in COW_KINDS:
+                self.owned_arrays.add('v_' + node['name'])
             self.flush()
 
         elif k == 'Horseback':
@@ -4040,7 +4083,7 @@ class Compiler:
                 ic, it_, itmp = self.expr(tgt['idx'], env)
                 if it_ != ('int',):
                     raise FzError("an index must be int, not %s" % tname(it_), node['line'])
-                o = self.materialize(oc, ot)
+                o = self.prep_mut(tgt['obj'], ot, oc)
                 iv = self.materialize(ic, ('int',))
                 slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
                     o, iv, o, self.srcname(), node['line'])
@@ -4079,7 +4122,7 @@ class Compiler:
                 ic, it_, _ = self.expr(tgt['idx'], env)
                 if it_ != ('int',):
                     raise FzError('an index must be int, not %s' % tname(it_), node['line'])
-                o = self.materialize(oc, ot)
+                o = self.prep_mut(tgt['obj'], ot, oc)
                 iv = self.materialize(ic, ('int',))
                 lv = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
                     o, iv, o, self.srcname(), node['line'])
@@ -4904,6 +4947,7 @@ class Compiler:
                 if nm == 'push':
                     if len(args) != 1:
                         raise FzError('push takes exactly one value', ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     c, ct = self.elem_into(args[0], et, 'push', ln, env)
                     if ct[0] == 'task' and len(ct) > 2 and ct[2] != 'FzTaskH':
                         c, ct = self.box_task(c, ct)
@@ -4913,6 +4957,7 @@ class Compiler:
                 if nm == 'insert':
                     if len(args) != 2:
                         raise FzError('insert takes an index and a value', ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     ic = want(0, ('int',), 'int index')
                     c, ct = self.elem_into(args[1], et, 'insert', ln, env)
                     if ct[0] == 'task' and len(ct) > 2 and ct[2] != 'FzTaskH':
@@ -4922,19 +4967,23 @@ class Compiler:
                     return (None, ('void',), None)
                 if nm == 'pop':
                     if args: raise FzError('pop takes no arguments', ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     return self.hold('%sfz_%sarr_pop(%s)' % (cast, kind, o), et)
                 if nm in ('remove', 'remove_at'):
                     if len(args) != 1:
                         raise FzError('%s takes one index' % nm, ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     ic = want(0, ('int',), 'int index')
                     return self.hold('%sfz_%sarr_remove(%s, %s, "%s", %d)'
                                      % (cast, kind, o, ic, fsrc, ln), et)
                 if nm == 'clear':
                     if args: raise FzError('clear takes no arguments', ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     self.emit('fz_%sarr_clear(%s);' % (kind, o))
                     return (None, ('void',), None)
                 if nm == 'reverse':
                     if args: raise FzError('reverse takes no arguments', ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     self.emit('fz_%sarr_reverse(%s);' % (kind, o))
                     return (None, ('void',), None)
                 if nm == 'contains':
@@ -4949,6 +4998,7 @@ class Compiler:
                                   ('float128',), ('string',)):
                         raise FzError('sort() needs an int[], a float[] or a string[], not %s'
                                       % tname(ot), ln)
+                    o = self.prep_mut(node['obj'], ot, oc)
                     self.emit('fz_%sarr_sort(%s);' % (arr_kind(ot), o))
                     return (None, ('void',), None)
                 if nm in ('sum', 'avg', 'min', 'max'):
@@ -5008,6 +5058,7 @@ class Compiler:
                     if args: raise FzError('copy takes no arguments', ln)
                     return self.hold('fz_%sarr_copy(%s)' % (kind, o), ot)
                 if nm == 'fill':
+                    o = self.prep_mut(node['obj'], ot, oc)
                     c = want(0, et, tname(et))
                     self.emit('fz_%sarr_fill(%s, %s);' % (kind, o, c))
                     return (None, ('void',), None)

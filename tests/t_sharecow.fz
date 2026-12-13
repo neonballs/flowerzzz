@@ -1,0 +1,16 @@
+// an array sent to a horseback job is shared (refcounted), not deep-copied;
+// the first owner to mutate copy-on-writes, so the job keeps reading the
+// snapshot it was sent while the caller moves on to its own copy.
+overt wait_sum(int[] xs) : int {
+	exists int s = 0;
+	forall x in xs { s = s + x; }
+	return s;
+}
+
+exists int[] a = [1, 2, 3, 4, 5];
+exists task t = horseback wait_sum(a);
+a.push(6);
+a.push(7);
+println("owner len: " + to_string(a.len));
+println("job sum: " + to_string(wait (t)));
+free(a);

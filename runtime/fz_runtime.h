@@ -367,14 +367,15 @@ static void fz_print_str(FzString *s) {
 
 /* ---------------- arrays ---------------- */
 
-typedef struct FzIntArr { int *d; int len; int cap; } FzIntArr;
-typedef struct FzBoolArr { int *d; int len; int cap; } FzBoolArr;
-typedef struct FzStrArr { FzString **d; int len; int cap; } FzStrArr;
+typedef struct FzIntArr { int rc; int *d; int len; int cap; } FzIntArr;
+typedef struct FzBoolArr { int rc; int *d; int len; int cap; } FzBoolArr;
+typedef struct FzStrArr { int rc; FzString **d; int len; int cap; } FzStrArr;
 
 static FzIntArr *fz_intarr_new(void) {
     FzIntArr *a = (FzIntArr *)fz_alloc(sizeof(FzIntArr), "int[]");
     a->cap = 4; a->len = 0;
     a->d = (int *)fz_alloc(sizeof(int) * 4, "int[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_intarr_push(FzIntArr *a, int v) {
@@ -386,7 +387,8 @@ static int fz_intarr_pop(FzIntArr *a) {
     return a->d[--a->len];
 }
 static void fz_intarr_free(FzIntArr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     int *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -396,6 +398,7 @@ static FzBoolArr *fz_boolarr_new(void) {
     FzBoolArr *a = (FzBoolArr *)fz_alloc(sizeof(FzBoolArr), "bool[]");
     a->cap = 4; a->len = 0;
     a->d = (int *)fz_alloc(sizeof(int) * 4, "bool[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_boolarr_push(FzBoolArr *a, int v) {
@@ -407,7 +410,8 @@ static int fz_boolarr_pop(FzBoolArr *a) {
     return a->d[--a->len];
 }
 static void fz_boolarr_free(FzBoolArr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     int *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -417,6 +421,7 @@ static FzStrArr *fz_strarr_new(void) {
     FzStrArr *a = (FzStrArr *)fz_alloc(sizeof(FzStrArr), "string[]");
     a->cap = 4; a->len = 0;
     a->d = (FzString **)fz_alloc(sizeof(FzString *) * 4, "string[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_strarr_push(FzStrArr *a, FzString *v) {
@@ -428,7 +433,8 @@ static FzString *fz_strarr_pop(FzStrArr *a) {
     return a->d[--a->len];
 }
 static void fz_strarr_free(FzStrArr *a) {
-    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
+    if (!a || !fz_is_live(a)) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;   /* already freed: a no-op */
     for (int i = 0; i < a->len; i++) fz_str_free(a->d[i]);
     FzString **d = a->d;
     fz_release(a);
@@ -672,12 +678,13 @@ static int fz_strarr_find(FzStrArr *a, FzString *v) {
 
 /* ---------------- arrays of skeletons ---------------- */
 
-typedef struct FzPtrArr { void **d; int len; int cap; } FzPtrArr;
+typedef struct FzPtrArr { int rc; void **d; int len; int cap; } FzPtrArr;
 
 static FzPtrArr *fz_ptrarr_new(void) {
     FzPtrArr *a = (FzPtrArr *)fz_alloc(sizeof(FzPtrArr), "skeleton[]");
     a->cap = 4; a->len = 0;
     a->d = (void **)fz_alloc(sizeof(void *) * 4, "skeleton[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_ptrarr_push(FzPtrArr *a, void *v) {
@@ -720,7 +727,8 @@ static int fz_ptrarr_find(FzPtrArr *a, void *v) {
 }
 /* freeing a skeleton[] frees every skeleton in it */
 static void fz_ptrarr_free(FzPtrArr *a, void (*elem_free)(void *)) {
-    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
+    if (!a || !fz_is_live(a)) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;   /* already freed: a no-op */
     if (elem_free) for (int i = 0; i < a->len; i++) elem_free(a->d[i]);
     void **d = a->d;
     fz_release(a);
@@ -1090,12 +1098,13 @@ static double fz_round_at(double x, int digits, const char *f, int ln) {
     return r / p;
 }
 
-typedef struct FzFloatArr { double *d; int len; int cap; } FzFloatArr;
+typedef struct FzFloatArr { int rc; double *d; int len; int cap; } FzFloatArr;
 
 static FzFloatArr *fz_floatarr_new(void) {
     FzFloatArr *a = (FzFloatArr *)fz_alloc(sizeof(FzFloatArr), "float[]");
     a->len = 0; a->cap = 4;
     a->d = (double *)fz_alloc(sizeof(double) * (size_t)a->cap, "float[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_floatarr_push(FzFloatArr *a, double v) {
@@ -1110,7 +1119,8 @@ static double fz_floatarr_pop(FzFloatArr *a) {
     return a->d[--a->len];
 }
 static void fz_floatarr_free(FzFloatArr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     double *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -1269,7 +1279,7 @@ static int fz_write_file(FzString *path, FzString *text) {
    points at an array of the element kind, and elem_free knows how to free it,
    so int[][], string[][], Dog[][] and int[][][] all work with the same struct. */
 
-typedef struct FzArrArr { void **d; int len; int cap; int kind; void (*elem_free)(void *); } FzArrArr;
+typedef struct FzArrArr { int rc; void **d; int len; int cap; int kind; void (*elem_free)(void *); } FzArrArr;
 
 static void fz_arrarr_free(FzArrArr *a);   /* forward: the recursive case */
 
@@ -1283,6 +1293,7 @@ static FzArrArr *fz_arrarr_new(int kind, void (*elem_free)(void *), const char *
     FzArrArr *a = (FzArrArr *)fz_alloc(sizeof(FzArrArr), label);
     a->cap = 4; a->len = 0; a->kind = kind; a->elem_free = elem_free;
     a->d = (void **)fz_alloc(sizeof(void *) * 4, label);
+        a->rc = 1;
     return a;
 }
 static void fz_arrarr_push(FzArrArr *a, void *v) {
@@ -1325,7 +1336,8 @@ static int fz_arrarr_find(FzArrArr *a, void *v) {
 }
 /* freeing a nested array frees every child array, recursively */
 static void fz_arrarr_free(FzArrArr *a) {
-    if (!a || !fz_is_live(a)) return;   /* already freed: a no-op */
+    if (!a || !fz_is_live(a)) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;   /* already freed: a no-op */
     if (a->elem_free) for (int i = 0; i < a->len; i++) a->elem_free(a->d[i]);
     void **d = a->d;
     fz_release(a);
@@ -2405,12 +2417,13 @@ static FzString *fz_str_append_s64(FzString *a, long long b) { FzString *x = fz_
 static FzString *fz_concat_64s(long long a, FzString *b) { FzString *x = fz_str_of_int64(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
 
 /* ---------------- int64 arrays ---------------- */
-typedef struct FzI64Arr { long long *d; int len; int cap; } FzI64Arr;
+typedef struct FzI64Arr { int rc; long long *d; int len; int cap; } FzI64Arr;
 
 static FzI64Arr *fz_i64arr_new(void) {
     FzI64Arr *a = (FzI64Arr *)fz_alloc(sizeof(FzI64Arr), "int64[]");
     a->cap = 4; a->len = 0;
     a->d = (long long *)fz_alloc(sizeof(long long) * 4, "int64[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_i64arr_push(FzI64Arr *a, long long v) {
@@ -2422,7 +2435,8 @@ static long long fz_i64arr_pop(FzI64Arr *a) {
     return a->d[--a->len];
 }
 static void fz_i64arr_free(FzI64Arr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     long long *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -3213,12 +3227,13 @@ static FzString *fz_concat_f128s(long double a, FzString *b) { FzString *x = fz_
 
 
 /* ---------------- int128[] ---------------- */
-typedef struct FzI128Arr { fz_i128 *d; int len; int cap; } FzI128Arr;
+typedef struct FzI128Arr { int rc; fz_i128 *d; int len; int cap; } FzI128Arr;
 
 static FzI128Arr *fz_i128arr_new(void) {
     FzI128Arr *a = (FzI128Arr *)fz_alloc(sizeof(FzI128Arr), "int128[]");
     a->cap = 4; a->len = 0;
     a->d = (fz_i128 *)fz_alloc(sizeof(fz_i128) * 4, "int128[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_i128arr_push(FzI128Arr *a, fz_i128 v) {
@@ -3230,7 +3245,8 @@ static fz_i128 fz_i128arr_pop(FzI128Arr *a) {
     return a->d[--a->len];
 }
 static void fz_i128arr_free(FzI128Arr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     fz_i128 *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -3332,12 +3348,13 @@ static int fz_i128arr_bsearch(FzI128Arr *a, fz_i128 v) {
 static void fz_i128arr_freeelem(void *p) { fz_i128arr_free((FzI128Arr *)p); }
 
 /* ---------------- float128[] ---------------- */
-typedef struct FzF128Arr { long double *d; int len; int cap; } FzF128Arr;
+typedef struct FzF128Arr { int rc; long double *d; int len; int cap; } FzF128Arr;
 
 static FzF128Arr *fz_f128arr_new(void) {
     FzF128Arr *a = (FzF128Arr *)fz_alloc(sizeof(FzF128Arr), "float128[]");
     a->cap = 4; a->len = 0;
     a->d = (long double *)fz_alloc(sizeof(long double) * 4, "float128[].body");
+        a->rc = 1;
     return a;
 }
 static void fz_f128arr_push(FzF128Arr *a, long double v) {
@@ -3349,7 +3366,8 @@ static long double fz_f128arr_pop(FzF128Arr *a) {
     return a->d[--a->len];
 }
 static void fz_f128arr_free(FzF128Arr *a) {
-    if (!a) return;
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
     long double *d = a->d;
     if (!fz_release(a)) return;   /* already freed: a no-op */
     fz_release(d);
@@ -3484,6 +3502,62 @@ static double fz_str_to_float(FzString *s, const char *f, int ln) {
     if (end == b || (end && *end != 0))
         fz_panic("that string is not a number", f, ln);
     return v;
+}
+
+
+/* ---------------- copy-on-write ----------------
+   Arrays are reference counted. `share` hands the same buffer to a
+   second owner (a horseback job, say) without duplicating it; the
+   first owner to mutate calls `cow`, which clones the buffer only
+   when someone else is still holding it. Reads never copy. */
+static FzIntArr *fz_intarr_share(FzIntArr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzIntArr *fz_intarr_cow(FzIntArr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzIntArr *c = fz_intarr_copy(a);
+    fz_intarr_free(a);
+    return c;
+}
+static FzBoolArr *fz_boolarr_share(FzBoolArr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzBoolArr *fz_boolarr_cow(FzBoolArr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzBoolArr *c = fz_boolarr_copy(a);
+    fz_boolarr_free(a);
+    return c;
+}
+static FzStrArr *fz_strarr_share(FzStrArr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzStrArr *fz_strarr_cow(FzStrArr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzStrArr *c = fz_strarr_copy(a);
+    fz_strarr_free(a);
+    return c;
+}
+static FzFloatArr *fz_floatarr_share(FzFloatArr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzFloatArr *fz_floatarr_cow(FzFloatArr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzFloatArr *c = fz_floatarr_copy(a);
+    fz_floatarr_free(a);
+    return c;
+}
+static FzI64Arr *fz_i64arr_share(FzI64Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzI64Arr *fz_i64arr_cow(FzI64Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzI64Arr *c = fz_i64arr_copy(a);
+    fz_i64arr_free(a);
+    return c;
+}
+static FzI128Arr *fz_i128arr_share(FzI128Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzI128Arr *fz_i128arr_cow(FzI128Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzI128Arr *c = fz_i128arr_copy(a);
+    fz_i128arr_free(a);
+    return c;
+}
+static FzF128Arr *fz_f128arr_share(FzF128Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzF128Arr *fz_f128arr_cow(FzF128Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzF128Arr *c = fz_f128arr_copy(a);
+    fz_f128arr_free(a);
+    return c;
 }
 
 #endif /* FZ_RUNTIME_H */

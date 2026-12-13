@@ -308,6 +308,9 @@ checkerr e_taskarr_mix "task of string"
 # a task variable pushed into a task[] is boxed into the uniform handle, so
 # wait/pop/wait_any/forall all see the right shape and the right result type
 checkclean t_taskarr_var $'9\n25\n36\n29'
+# arrays are shared into horseback jobs and copy-on-write on the first
+# mutating owner, so no deep copy is paid and the job keeps its snapshot
+checkclean t_sharecow $'owner len: 7\njob sum: 15'
 # horseback(t) on a stored task sends it and yields the handle, so you can
 # park a job, then send-and-keep it in one expression
 checkclean t_horseback_task $'30\n25\n36'
