@@ -1,0 +1,191 @@
+// urlx.fz - URL parser, query-string extractor, and percent encoding.
+//
+// use "urlx.fz";
+//
+// Splits a URL into scheme, host, port, path, query and fragment, and decodes
+// query strings into a map. Free the Url skeleton when done.
+//
+// exists Url u = parse_url("https://example.com:8080/a/b?x=1&y=hi#top");
+// println(u.host);                                  // example.com
+// exists map[string, string] q = u.query_params();
+
+hermetic hex_val(int b) : int {
+	if (b >= 48 && b <= 57) { return b - 48; }
+	if (b >= 65 && b <= 70) { return b - 55; }
+	if (b >= 97 && b <= 102) { return b - 87; }
+	return -1;
+}
+
+hermetic hex_digit(int n) : string {
+	if (n < 0 || n > 15) { return "?"; }
+	return "0123456789ABCDEF"[n];
+}
+
+overt url_encode(string s) : string {
+	exists string out = "";
+	forall i in range(0, s.len) {
+		exists int b = s.byte_at(i);
+		exists bool unreserved = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+			|| (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126;
+		if (unreserved) {
+			exists string ch = s[i];
+			out += ch;
+			free(ch);
+		} else {
+			exists string hi = hex_digit(b / 16);
+			exists string lo = hex_digit(b % 16);
+			out += "%";
+			out += hi;
+			out += lo;
+			free(hi);
+			free(lo);
+		}
+	}
+	return out;
+}
+
+overt url_decode(string s) : string {
+	exists string out = "";
+	exists int i = 0;
+	while (i < s.len) {
+		exists int b = s.byte_at(i);
+		if (b == 43) {
+			out += " ";
+			i = i + 1;
+		} else if (b == 37 && i + 2 < s.len) {
+			exists int hi = hex_val(s.byte_at(i + 1));
+			exists int lo = hex_val(s.byte_at(i + 2));
+			if (hi >= 0 && lo >= 0) {
+				exists string decoded = char(hi * 16 + lo);
+				out += decoded;
+				free(decoded);
+				i = i + 3;
+			} else {
+				exists string ch = s[i];
+				out += ch;
+				free(ch);
+				i = i + 1;
+			}
+		} else {
+			exists string ch = s[i];
+			out += ch;
+			free(ch);
+			i = i + 1;
+		}
+	}
+	return out;
+}
+
+overt skeleton Url {
+	overt string scheme;
+	overt string host;
+	overt int port;
+	overt string path;
+	overt string query;
+	overt string fragment;
+
+	overt Url() {
+		my.scheme = "";
+		my.host = "";
+		my.port = 0;
+		my.path = "/";
+		my.query = "";
+		my.fragment = "";
+	}
+
+	overt query_params() : map[string, string] {
+		exists map[string, string] params;
+		if (my.query == "") { return params; }
+		exists string[] pairs = my.query.split("&");
+		forall pair in pairs {
+			if (pair == "") { continue; }
+			exists int eq = pair.index_of("=");
+			if (eq >= 0) {
+				exists string rk = pair.substr(0, eq);
+				exists string rv = pair.substr(eq + 1, pair.len);
+				exists string k = url_decode(rk);
+				exists string v = url_decode(rv);
+				params.set(k, v);
+				free(rk);
+				free(rv);
+				free(k);
+				free(v);
+			} else {
+				exists string k = url_decode(pair);
+				params.set(k, "");
+				free(k);
+			}
+		}
+		free(pairs);
+		return params;
+	}
+}
+
+hermetic url_find_from(string s, string needle, int from) : int {
+	exists int n = needle.len;
+	if (n == 0) { return from; }
+	exists int i = from;
+	while (i + n <= s.len) {
+		exists bool hit = true;
+		forall k in range(0, n) {
+			if (s.byte_at(i + k) != needle.byte_at(k)) { hit = false; }
+		}
+		if (hit) { return i; }
+		i = i + 1;
+	}
+	return -1;
+}
+
+overt parse_url(string raw) : Url {
+	exists Url u = new Url();
+	exists int n = raw.len;
+
+	exists int end = n;
+	exists int hash = url_find_from(raw, "#", 0);
+	if (hash >= 0 && hash < end) {
+		u.fragment = raw.substr(hash + 1, end);
+		end = hash;
+	}
+
+	exists int qm = url_find_from(raw, "?", 0);
+	if (qm >= 0 && qm < end) {
+		u.query = raw.substr(qm + 1, end);
+		end = qm;
+	}
+
+	exists int auth_start = 0;
+	exists int sep = url_find_from(raw, "://", 0);
+	if (sep >= 0 && sep < end) {
+		u.scheme = raw.substr(0, sep);
+		auth_start = sep + 3;
+	} else {
+		exists int bare = url_find_from(raw, ":", 0);
+		exists int firstslash = url_find_from(raw, "/", 0);
+		exists bool scheme_like = bare > 0 && bare < end;
+		if (firstslash >= 0 && bare > firstslash) { scheme_like = false; }
+		if (scheme_like) {
+			u.scheme = raw.substr(0, bare);
+			auth_start = bare + 1;
+		}
+	}
+
+	exists int auth_end = end;
+	exists int slash = url_find_from(raw, "/", auth_start);
+	if (slash >= 0 && slash < end) {
+		u.path = raw.substr(slash, end);
+		auth_end = slash;
+	}
+
+	exists int colon = url_find_from(raw, ":", auth_start);
+	if (colon >= 0 && colon < auth_end) {
+		u.host = raw.substr(auth_start, colon);
+		if (colon + 1 < auth_end) {
+			exists string pstr = raw.substr(colon + 1, auth_end);
+			if (pstr.is_digit()) { u.port = to_int(pstr); }
+			free(pstr);
+		}
+	} else if (auth_end > auth_start) {
+		u.host = raw.substr(auth_start, auth_end);
+	}
+	return u;
+}

@@ -1,3 +1,46 @@
+## 5.3.0 — five new standard libraries, csvx and jsonx revamped, pkg listings
+
+Five libraries join `lib/`, written to the same rules as the rest: multi-line
+header, explicit `overt`/`hermetic`, and no leaks when the caller frees what it
+is given.
+
+- `lib/flagx.fz` — `--flag`, `-abc`, `--opt=value`, `-o value`, `--`, and
+  positionals, into a `Flags` skeleton with `has()`, `get()`, `positional()`,
+  `ok()` and `error()`. A missing option value is an error string, not a crash.
+- `lib/fsx.fz` — `exists_path`, `is_file`, `is_dir`, `file_size`, `mkdir_p`,
+  `remove_path`, `list_dir`, `temp_file`, every path single-quote escaped.
+- `lib/testx.fz` — `assert_true/false`, `assert_eq_int/i64/str`, `assert_near`,
+  and a `TestSuite` that counts passes and failures. Assertions raise through
+  `fail()`, so a case wraps in `try { ... } catch (e) { s.record_fail(...); }`.
+- `lib/urlx.fz` — `parse_url()` into scheme/host/port/path/query/fragment,
+  `query_params()`, and percent `url_encode`/`url_decode`. Handles `mailto:` and
+  scheme-less paths as well as `://` URLs.
+- `lib/poolx.fz` — `par_sum_int`, `par_sum_float`, `par_max_int`, `par_min_int`,
+  `par_count_int`, plus `optimal_workers()` and `chunk_bounds()`. Fan-out uses
+  the 5.2.0 shared-array path, so the input is never copied per worker.
+
+`csvx` is rewritten as a character-level RFC 4180 state machine. The old
+line-splitting reader turned a quoted embedded newline into two records and lost
+the field; `parse()` now handles quotes, doubled quotes, embedded commas and
+embedded newlines with LF or CRLF. Added `to_csv_crlf()`, `column_index()`,
+`row_cell()` (`cell` is already taken by `fmtx`), `row_map()` and `free_rows()`.
+
+`jsonx` gains inspection and construction on top of the arena: `keys()`, `has()`,
+`typeName()`, `isNull()`, `asInt64()`, `path("a.b[0]")`, `errLine()`/`errCol()`/
+`errWhere()`, a `pretty()` printer, and a builder — `newObject`, `newArray`,
+`mkString`, `mkInt`, `mkNumber`, `mkBool`, `mkNull`, `put`, `append`, `putString`,
+`putInt`, `putBool`. `httpx` now takes its percent-encoding from `urlx` instead of
+carrying a second copy.
+
+`fz pkg list` and `fz pkg help` now list the standard libraries, not just the
+packages you installed: name, line count and the header's one-line summary, with
+`--std`/`--user` to narrow. A user package that shadows a shipped name is marked.
+
+Fixed while writing them: `s.substr(a, b)` is `[a, b)`, not `(start, length)` —
+the first drafts of `urlx` sliced with the wrong convention and threw out of
+bounds. An early `return` inside `forall i in range(...)` leaks the range array,
+so library code scans with `while` instead.
+
 ## 5.2.0 — arrays are shared into horseback jobs, copy-on-write on first mutation
 
 `horseback work(arr)` used to deep-copy every array argument into the job. For a

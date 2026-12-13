@@ -259,6 +259,7 @@ check t_bytes   $'65\n67\n3\n65,66,67\nA'
 check t_strsort $'apple,fig,pear\n1\n-4'
 check t_old     $'105'
 # the utility libraries
+check t_newlibs $'flag ok=true v=true n=true out=o.txt pos=2\nflag err=true missing value for --out\nfs file=true size=0\nfs gone=true\n  [PASS] add\n  [FAIL] str -> str: expected "b", got "a"\nsuite: 1/2 passed\ntestx clean=false\nurl https example.com 8080 /a/b top y=hi there\nenc=a%20b%26c\npool sum=499500 max=999 min=0 count7=1\ncsv rows=2 who=Doe, Jane round=true\njson ok=true a=1 b1=2 type=object keys=2 built={"name":"alpha","n":7}\npretty lines=4'
 check t_libs $'gcd(48,18)=6 lcm(4,6)=12\nprime(97)=true prime(91)=false\nprimes<20=2,3,5,7,11,13,17,19\nbinom(10,3)=120 modpow(2,100,1000)=376\n255 base16=ff\n1994 roman=MCMXCIV\nThe Quick Brown Fox\nhello_world_now\nhelloWorldNow\nhello-world-2026\nlevenshtein(kitten,sitting)=3\nabc...\n1,234,567\n$1,234,567.89\n3.142\n1.5 KB\n22nd\n1h 2m 5s\nemail=truefalse\nipv4=truefalse\nuuid=true\nluhn=truefalse\nurl=truefalse\nsorted=1,3,5,9\ntake2=5,3\nrot1=3,9,1,5\nmean=4.50\nstddev=3.416\nleap2024=true leap1900=false\nroundtrip=2026-12-07\nweekday=Monday\nplus30=2027-01-06\n/a/c/d\n/usr/bin\nc\naGVsbG8gd29ybGQ=\nhello world\nrand=89,30\ncsv rows=2 cell=x,y\na,b\n1,"x,y"\n+---+---+\n| k | v |\n+---+---+\n| a | 1 |\n+---+---+\njson ok=true\nname=alpha\nn=42\ntags=2\nemit={"name":"alpha","n":42,"tags":["a","b"]}\ndone'
 check t_output  $'load.. done\nx=42\nabc\n3.5\ntrue'
 checkexit t_exit 3 $'before'

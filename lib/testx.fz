@@ -1,0 +1,71 @@
+// testx.fz - assertion helpers and a tiny test-suite runner.
+//
+// use "testx.fz";
+//
+// Assertions raise through fail(), so a test case can be wrapped in try/catch
+// and reported by a TestSuite. Free the suite when done.
+//
+// exists TestSuite s = new TestSuite("math");
+// try { assert_eq_int(add(2, 2), 4, "add"); s.pass("add"); }
+// catch (e) { s.record_fail("add", e); }
+// exists bool all_ok = s.summary();
+
+overt assert_true(bool cond, string msg) : void {
+	if (!cond) { fail("assert_true failed: " + msg); }
+}
+
+overt assert_false(bool cond, string msg) : void {
+	if (cond) { fail("assert_false failed: " + msg); }
+}
+
+overt assert_eq_int(int actual, int expected, string label) : void {
+	if (actual != expected) {
+		fail(label + ": expected " + to_string(expected) + ", got " + to_string(actual));
+	}
+}
+
+overt assert_eq_i64(int64 actual, int64 expected, string label) : void {
+	if (actual != expected) {
+		fail(label + ": expected " + to_string(expected) + ", got " + to_string(actual));
+	}
+}
+
+overt assert_eq_str(string actual, string expected, string label) : void {
+	if (actual != expected) {
+		fail(label + ": expected \"" + expected + "\", got \"" + actual + "\"");
+	}
+}
+
+overt assert_near(float actual, float expected, float eps, string label) : void {
+	if (abs(actual - expected) > eps) {
+		fail(label + ": expected " + to_string(expected) + " +/- " + to_string(eps) + ", got " + to_string(actual));
+	}
+}
+
+overt skeleton TestSuite {
+	overt string name;
+	overt int passed;
+	overt int failed;
+
+	overt TestSuite(string suite_name) {
+		my.name = suite_name;
+		my.passed = 0;
+		my.failed = 0;
+	}
+
+	overt pass(string case_name) : void {
+		my.passed = my.passed + 1;
+		println("  [PASS] " + case_name);
+	}
+
+	overt record_fail(string case_name, string reason) : void {
+		my.failed = my.failed + 1;
+		println("  [FAIL] " + case_name + " -> " + reason);
+	}
+
+	overt summary() : bool {
+		exists int total = my.passed + my.failed;
+		println(my.name + ": " + to_string(my.passed) + "/" + to_string(total) + " passed");
+		return my.failed == 0;
+	}
+}

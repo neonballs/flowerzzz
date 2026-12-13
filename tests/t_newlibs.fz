@@ -1,0 +1,104 @@
+use "../lib/flagx.fz";
+use "../lib/fsx.fz";
+use "../lib/testx.fz";
+use "../lib/urlx.fz";
+use "../lib/poolx.fz";
+use "../lib/csvx.fz";
+use "../lib/jsonx.fz";
+
+// flagx
+exists string[] argv = ["--verbose", "-n", "--out=o.txt", "pos", "--", "--x"];
+exists Flags f = parse_flags(argv, ["out", "o"]);
+exists string fo = f.get("out", "-");
+exists string[] fp = f.positional();
+print("flag ok=" + to_string(f.ok()));
+print(" v=" + to_string(f.has("verbose")));
+print(" n=" + to_string(f.has("n")));
+print(" out=" + fo);
+println(" pos=" + to_string(fp.len));
+free(fo);
+free(fp);
+free(f);
+free(argv);
+
+exists string[] bad = ["--out"];
+exists Flags fb = parse_flags(bad, ["out"]);
+exists string be = fb.error();
+println("flag err=" + to_string(!fb.ok()) + " " + be);
+free(be);
+free(fb);
+free(bad);
+
+// fsx
+exists string tf = temp_file("fzt");
+println("fs file=" + to_string(is_file(tf)) + " size=" + to_string(file_size(tf)));
+remove_path(tf);
+println("fs gone=" + to_string(!exists_path(tf)));
+free(tf);
+
+// testx
+exists TestSuite ts = new TestSuite("suite");
+try { assert_eq_int(2 + 2, 4, "add"); ts.pass("add"); }
+catch (e) { ts.record_fail("add", e); }
+try { assert_eq_str("a", "b", "str"); ts.pass("str"); }
+catch (e) { ts.record_fail("str", e); }
+println("testx clean=" + to_string(ts.summary()));
+free(ts);
+
+// urlx
+exists Url u = parse_url("https://example.com:8080/a/b?x=1&y=hi%20there#top");
+print("url " + u.scheme + " " + u.host + " " + to_string(u.port));
+print(" " + u.path + " " + u.fragment);
+exists map[string, string] q = u.query_params();
+exists string qy = q.get_or("y", "-");
+println(" y=" + qy);
+free(qy);
+free(q);
+free(u);
+
+exists string enc = url_encode("a b&c");
+println("enc=" + enc);
+free(enc);
+
+// poolx
+exists int[] xs = [];
+forall i in range(0, 1000) { xs.push(i); }
+println("pool sum=" + to_string(par_sum_int(xs))
+        + " max=" + to_string(par_max_int(xs))
+        + " min=" + to_string(par_min_int(xs))
+        + " count7=" + to_string(par_count_int(xs, 7)));
+free(xs);
+
+// csvx
+exists string[][] rows = parse("name,age\n\"Doe, Jane\",42\n");
+exists int nc = column_index(rows[0], "name");
+exists string who = row_cell(rows[1], nc);
+exists string round = to_csv(rows);
+print("csv rows=" + to_string(rows.len) + " who=" + who);
+println(" round=" + to_string(round.contains("\"Doe, Jane\"")));
+free(who);
+free(round);
+free_rows(rows);
+
+// jsonx
+exists Json j = new Json();
+exists int root = j.parse("{\"a\":1,\"b\":[1,2,3]}");
+print("json ok=" + to_string(j.ok));
+print(" a=" + to_string(j.asInt(j.get(root, "a"))));
+print(" b1=" + to_string(j.asInt(j.path(root, "b[1]"))));
+print(" type=" + j.typeName(root));
+exists string[] ks = j.keys(root);
+print(" keys=" + to_string(ks.len));
+free(ks);
+exists int built = j.newObject();
+j.putString(built, "name", "alpha");
+j.putInt(built, "n", 7);
+exists string em = j.emit(built);
+println(" built=" + em);
+free(em);
+exists string pr = j.pretty(j.parse("[1,2]"));
+exists string[] pl = pr.lines();
+println("pretty lines=" + to_string(pl.len));
+free(pl);
+free(pr);
+free(j);

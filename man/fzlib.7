@@ -264,8 +264,14 @@ It is reproducible by design and
 .BR parse ,
 .BR split_row ,
 .BR field ,
-.BR to_csv .
-Quoted fields and embedded commas are handled.
+.BR to_csv ,
+.BR to_csv_crlf ,
+.BR column_index ,
+.BR row_cell ,
+.BR row_map ,
+.BR free_rows .
+A character-level RFC 4180 reader: quoted fields, doubled quotes, embedded
+commas and embedded newlines, with LF or CRLF endings.
 .SS tablex
 .BR render ,
 .BR column_width ,
@@ -284,9 +290,39 @@ releases a whole document. Accessors are
 .BR asNumber ,
 .BR asInt ,
 .BR asBool ,
+.BR asInt64 ,
+.BR keys ,
+.BR has ,
+.BR typeName ,
+.BR isNull ,
+.BR path ,
+.BR errLine ,
+.BR errCol ,
+.BR errWhere ,
+.BR pretty ,
 .BR quote ,
 and
 .BR emit .
+Documents can also be built:
+.BR newObject ,
+.BR newArray ,
+.BR mkString ,
+.BR mkNumber ,
+.BR mkInt ,
+.BR mkBool ,
+.BR mkNull ,
+.BR put ,
+.BR append ,
+.BR putString ,
+.BR putInt
+and
+.BR putBool .
+.BR path
+walks
+.BR "a.b[0]" -style
+paths and returns
+.B -1
+when a step is missing.
 .SS httpx
 A real HTTP client built on
 .BR curl (1),
@@ -408,6 +444,82 @@ c.end();
 free(c);
 .fi
 .RE
+.SS flagx
+.BR parse_flags " " argv " " value_options
+returns a
+.B Flags
+skeleton with
+.BR has ,
+.BR get ,
+.BR positional ,
+.B ok
+and
+.BR error .
+Handles
+.BR --flag ,
+.BR -abc ,
+.BR --opt=value ,
+.BR "-o value" ,
+.B -- ,
+and positionals. A missing option value is recorded, not fatal.
+.SS fsx
+.BR exists_path ,
+.BR is_file ,
+.BR is_dir ,
+.BR file_size ,
+.BR mkdir_p ,
+.BR remove_path ,
+.BR list_dir ,
+.BR temp_file .
+Every path is single-quote escaped before it reaches the shell.
+.SS testx
+.BR assert_true ,
+.BR assert_false ,
+.BR assert_eq_int ,
+.BR assert_eq_i64 ,
+.BR assert_eq_str ,
+.BR assert_near ,
+and a
+.B TestSuite
+skeleton that counts passes and failures. Assertions raise through
+.BR fail ,
+so a case wraps in
+.B try
+and
+.BR catch " (e)" .
+.SS urlx
+.BR parse_url
+returns a
+.B Url
+skeleton with
+.BR scheme ,
+.BR host ,
+.BR port ,
+.BR path ,
+.BR query ,
+.B fragment
+and
+.BR query_params .
+Percent encoding is
+.B url_encode
+and
+.BR url_decode ;
+.B httpx
+uses them rather than keeping a second copy.
+.SS poolx
+.BR par_sum_int ,
+.BR par_sum_float ,
+.BR par_max_int ,
+.BR par_min_int ,
+.BR par_count_int ,
+plus
+.B optimal_workers
+and
+.BR chunk_bounds .
+Workers read disjoint slices of the same array, shared rather than copied. A
+.B task[]
+parameter cannot be waited on, so jobs are created and drained in one
+procedure.
 .SH THE PROOF CHECKER
 .BR lib/logic.fz
 holds formulas in a flat arena.

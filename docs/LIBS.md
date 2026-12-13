@@ -1,7 +1,7 @@
 # The flowerzzz libraries
 
-Seventeen libraries under `lib/`, three of which are the proof checker. None of them is
-a builtin: every one is ordinary flowerzzz that compiles to the same auditable
+Twenty-five libraries under `lib/`, three of which are the proof checker. None of
+them is a builtin: every one is ordinary flowerzzz that compiles to the same auditable
 C as your own code. Read them, fork them, copy a function out — that is the
 point of the language.
 
@@ -58,37 +58,46 @@ $ ls ~/.local/share/flowerzzz/lib/
 Four rules govern every function in these libraries. They are not optional and
 they are not obvious, because all four fail silently.
 
-### 1. Assignment frees the old value
+### 1. Assignment releases the old value, and `free` nulls
 
 ```java
 string s = "a".copy();
-free(s);            // wrong
-s = "b".copy();     // double free: the assignment already freed it
+free(s);            // s is now null
+s = "b".copy();     // fine: nothing left to release
+free(s);
 ```
 
-`x = y` emits a free of `x` before storing `y`. Never free a variable you are
-about to overwrite.
+`x = y` releases whatever `x` held before it stores `y`, and `free(x)` also sets
+`x` to null. So overwriting without freeing is correct, and freeing then
+assigning is safe too. The one thing that leaks is forgetting to free the last
+value.
 
-### 2. `push` stores an alias
+### 2. `push` copies a variable, consumes a temporary
 
 ```java
-string[] out = [""];
-out.clear();
-string cur = "hello";
-out.push(cur);      // stores the pointer, does not copy
-cur = cur + " world";   // frees the old buffer the array still points at
+string[] out = [];
+string cur = "hello".copy();
+out.push(cur);          // copies: the array owns its own "hello"
+cur = cur + " world";   // fine, out[0] is still "hello"
+free(cur);              // and `cur` is still yours to free
+free(out);
+
+out.push("x" + "y");    // a temporary is moved, not copied: do not free it
 ```
 
-If the variable will be reassigned, push a copy: `out.push(cur.copy())`.
+So: push an lvalue and you keep ownership of the original; push a call result or
+a concatenation and the array takes it. Never push a borrowed parameter and then
+free it — the array copied it, but the variable was never yours to free.
 
-### 3. An indexed character is a view
+### 3. An indexed character is a one-character string
 
 ```java
-string c = s[i];    // points into s's buffer
-free(c);            // invalid free
-
-string c = s.substr(i, i + 1);   // a real allocation you can free
+string c = s[i];                // a real allocation, you own it
+free(c);                        // correct, and `s` is untouched
 ```
+
+`s[i]` copies one byte out. It is a tiny allocation, so it is cheap but not
+free: freeing it is required, not optional, and it does not affect `s`.
 
 ### 4. `+` consumes its operands
 
@@ -347,20 +356,36 @@ free(r);
 
 ## csvx — CSV
 
-RFC-4180 style: quoted fields, embedded commas, doubled quotes for a literal
-quote.
+RFC 4180 as a character-level state machine: quoted fields, doubled quotes for a
+literal quote, embedded commas and embedded newlines, LF or CRLF line endings.
+Blank lines are skipped.
 
 | function | result |
 |---|---|
 | `parse(text)` | `string[][]`, one entry per record |
 | `split_row(line)` | one record's fields |
 | `field(s)` | quote only when needed |
-| `to_csv(rows)` | `string` |
+| `to_csv(rows)` | `string`, `\n` between records |
+| `to_csv_crlf(rows)` | `string`, `\r\n` between records |
+| `column_index(header, name)` | column position, `-1` if absent |
+| `row_cell(row, col)` | one cell, `""` if the row is short |
+| `row_map(header, row)` | `map[string, string]` of name to value |
+| `free_rows(rows)` | release a parsed document |
+
+`row_cell` is not called `cell` because `fmtx` already owns that name, and two
+`overt` procedures of the same name in one program is a compile error.
 
 ```java
-exists string[][] rows = parse("a,b\n1,\"x,y\"\n");
-println(rows[1][1]);   // x,y
-free(rows);
+exists string[][] rows = parse("name,age\n\"Doe, Jane\",42\n");
+println(rows[1][0]);                       // Doe, Jane
+exists int age = column_index(rows[0], "age");
+exists string a = row_cell(rows[1], age);
+println(a);                                // 42
+free(a);
+
+exists string out = to_csv(rows);          // re-quotes only what needs it
+free(out);
+free_rows(rows);
 ```
 
 ---
@@ -406,13 +431,25 @@ skeleton Json {
     int  get(int obj, string key);    // -1 when absent
     int  at(int arr, int index);      // -1 when absent
     int  count(int arr);
+    int  path(int root, string p);    // "a.b[0]" -> id, -1 if missing
+
+    string[] keys(int obj);           // object keys, caller frees
+    bool     has(int obj, string k);
+    string   typeName(int v);         // "null" "bool" "number" "string" "array" "object"
+    bool     isNull(int v);
 
     string asString(int v);
     float  asNumber(int v);
     int    asInt(int v);
+    int64  asInt64(int v);
     bool   asBool(int v);
 
-    string emit(int v);               // back to text
+    string emit(int v);               // compact text
+    string pretty(int v);             // two-space indent, multi-line
+
+    string errWhere();                // "line 3, column 7: expected ':'"
+    int    errLine();
+    int    errCol();
 }
 ```
 
@@ -425,14 +462,40 @@ if (j.ok) {
     println(j.asString(j.get(root, "name")));       // alpha
     println(j.asInt(j.get(root, "n")));             // 42
     println(j.count(j.get(root, "tags")));          // 2
-    exists string out = j.emit(root);
-    println(out);                                    // round-trips
+    println(j.asString(j.path(root, "tags[1]")));   // b
+    exists string out = j.pretty(root);
+    println(out);
     free(out);
+} else {
+    println(j.errWhere());
 }
 free(j);
 ```
 
 `asString` returns a copy, so it is safe to concatenate.
+
+### Building a document
+
+```java
+exists Json j = new Json();
+exists int obj = j.newObject();
+exists int tags = j.newArray();
+j.append(tags, j.mkString("a"));
+j.append(tags, j.mkInt(2));
+j.append(tags, j.mkBool(true));
+j.append(tags, j.mkNull());
+j.put(obj, "name", j.mkString("alpha"));
+j.put(obj, "tags", tags);
+j.putInt(obj, "n", 42);
+
+exists string text = j.emit(obj);    // {"name":"alpha","tags":["a",2,true,null],"n":42}
+free(text);
+free(j);
+```
+
+`mkString` copies its argument; the ids all belong to the same arena, so one
+`free(j)` releases the tree. `putString`, `putInt` and `putBool` are the
+shorthands.
 
 ---
 
@@ -597,6 +660,147 @@ while (!c.quit()) {
     if (c.key() == -1) { break; }
 }
 ```
+
+## flagx — command-line flags
+
+```java
+skeleton Flags {
+    bool     has(string name);                       // --verbose, -v
+    string   get(string name, string fallback);      // --out=x, -o x
+    string[] positional();                           // everything else
+    bool     ok();
+    string   error();                                // "" when ok
+}
+Flags parse_flags(string[] argv, string[] value_options);
+```
+
+`value_options` names the options that take a value, without dashes. `--` stops
+option parsing; `-abc` is three flags. A missing value is recorded in `error()`
+rather than aborting.
+
+```java
+exists Flags f = parse_flags(args(), ["out", "o"]);
+if (!f.ok()) { println(f.error()); return; }
+if (f.has("v")) { println("verbose"); }
+exists string out = f.get("out", "a.txt");
+free(out);
+free(f);
+```
+
+`get` returns a copy you free; `positional()` returns an array you free.
+
+---
+
+## fsx — filesystem
+
+| function | result |
+|---|---|
+| `exists_path(path)` | `bool` |
+| `is_file(path)` / `is_dir(path)` | `bool` |
+| `file_size(path)` | `int64`, `-1` if not a file |
+| `mkdir_p(path)` | `bool` |
+| `remove_path(path)` | `bool`, `rm -rf` |
+| `list_dir(dir)` | `string[]`, caller frees |
+| `temp_file(prefix)` | `string`, caller frees and deletes |
+
+Every path is single-quote escaped before it reaches the shell, so spaces,
+quotes and `$` are safe.
+
+```java
+exists string t = temp_file("work");
+println(to_string(file_size(t)));
+remove_path(t);
+free(t);
+```
+
+---
+
+## testx — assertions and a test suite
+
+```java
+assert_true(cond, msg);        assert_false(cond, msg);
+assert_eq_int(a, b, label);    assert_eq_i64(a, b, label);
+assert_eq_str(a, b, label);    assert_near(a, b, eps, label);
+
+skeleton TestSuite {
+    TestSuite(string name);
+    void pass(string case_name);
+    void record_fail(string case_name, string reason);
+    bool summary();            // prints "name: p/t passed", true when clean
+}
+```
+
+Assertions raise through `fail()`, so a case wraps in `try`/`catch`. `catch`
+binds a name and nothing else — `catch (e)`, not `catch (string e)`.
+
+```java
+exists TestSuite s = new TestSuite("math");
+try { assert_eq_int(add(2, 2), 4, "add"); s.pass("add"); }
+catch (e) { s.record_fail("add", e); }
+exists bool clean = s.summary();
+free(s);
+```
+
+---
+
+## urlx — URLs and percent encoding
+
+```java
+skeleton Url {
+    string scheme, host, path, query, fragment;
+    int    port;                                    // 0 when absent
+    map[string, string] query_params();             // caller frees
+}
+Url    parse_url(string raw);
+string url_encode(string s);       // unreserved characters pass through
+string url_decode(string s);       // "+" is a space, %XX decoded
+```
+
+`parse_url` handles `https://host:8080/p?q#f`, scheme-less paths, and `mailto:`
+style schemes. A port is only taken when it is all digits, so `mailto:x@y.z`
+does not become host `mailto` port `x@y.z`.
+
+```java
+exists Url u = parse_url("https://example.com:8080/a/b?x=1&y=hi%20there#top");
+println(u.host);                                  // example.com
+exists map[string, string] q = u.query_params();
+exists string y = q.get_or("y", "");
+println(y);                                       // hi there
+free(y); free(q); free(u);
+```
+
+`httpx` uses `url_encode` from here rather than keeping a second copy.
+
+---
+
+## poolx — parallel fan-out over horseback
+
+| function | result |
+|---|---|
+| `par_sum_int(xs)` | `int64` |
+| `par_sum_float(xs)` | `float` |
+| `par_max_int(xs)` / `par_min_int(xs)` | `int` |
+| `par_count_int(xs, needle)` | `int` |
+| `optimal_workers(n)` | worker count, capped at `pool_threads()` |
+| `chunk_bounds(n, workers)` | `int[]` of slice boundaries |
+
+Each worker reads a disjoint slice and the array is handed over by reference —
+the 5.2.0 shared-array path — so nothing is copied per worker. Fan-out only pays
+off on large arrays or expensive per-element work; a few hundred ints are faster
+in a plain loop.
+
+```java
+exists int[] xs = [];
+forall i in range(0, 1000000) { xs.push(i); }
+println(to_string(par_sum_int(xs)));    // 499999500000
+free(xs);
+```
+
+A `task[]` passed in as a parameter cannot be waited on — `wait` needs a variable
+it can mark consumed — so build and drain the jobs in the same procedure. The
+header of `lib/poolx.fz` has a worked example for a custom worker.
+
+---
 
 ## The proof trio
 

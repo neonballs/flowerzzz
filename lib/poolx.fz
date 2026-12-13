@@ -1,0 +1,186 @@
+// poolx.fz - structured parallel fan-out/fan-in helpers over horseback.
+//
+// use "poolx.fz";
+//
+// Splits a job across pool_threads() workers, hands each worker the same input
+// array by reference (no copy since 5.2.0), and sums the partial results in
+// order. Each worker reads a disjoint slice, so no element is written twice.
+//
+// exists int[] xs = [1, 2, 3, 4, 5, 6, 7, 8];
+// println(to_string(par_sum_int(xs)));      // 36
+// println(to_string(par_max_int(xs)));      // 8
+//
+// Fan-out only pays off on large arrays or expensive per-element work; for a
+// few hundred ints the sequential loop wins. Write your own worker the same
+// way: a hermetic procedure taking (xs, start, stop), pushed into a local
+// task[] with horseback, then waited in a loop. A task[] passed in as a
+// parameter cannot be waited on, so the jobs must be created and drained in
+// the same procedure.
+//
+//   hermetic slice_count(string[] xs, string needle, int a, int b) : int {
+//           exists int n = 0;
+//           forall i in range(a, b) { if (xs[i] == needle) { n = n + 1; } }
+//           return n;
+//   }
+//
+//   exists task[] jobs = [];
+//   forall w in range(0, workers) {
+//           jobs.push(horseback slice_count(words, "the", lo[w], lo[w + 1]));
+//   }
+//   exists int hits = 0;
+//   forall t in jobs { hits = hits + wait (t); }
+
+hermetic slice_sum_int(int[] xs, int start, int stop) : int64 {
+	exists int64 acc = 0;
+	forall i in range(start, stop) {
+		acc = acc + to_int64(xs[i]);
+	}
+	return acc;
+}
+
+hermetic slice_sum_float(float[] xs, int start, int stop) : float {
+	exists float acc = 0.0;
+	forall i in range(start, stop) {
+		acc = acc + xs[i];
+	}
+	return acc;
+}
+
+hermetic slice_max_int(int[] xs, int start, int stop) : int {
+	exists int best = xs[start];
+	forall i in range(start + 1, stop) {
+		if (xs[i] > best) { best = xs[i]; }
+	}
+	return best;
+}
+
+hermetic slice_min_int(int[] xs, int start, int stop) : int {
+	exists int best = xs[start];
+	forall i in range(start + 1, stop) {
+		if (xs[i] < best) { best = xs[i]; }
+	}
+	return best;
+}
+
+hermetic slice_count_int(int[] xs, int needle, int start, int stop) : int {
+	exists int n = 0;
+	forall i in range(start, stop) {
+		if (xs[i] == needle) { n = n + 1; }
+	}
+	return n;
+}
+
+overt optimal_workers(int total_items) : int {
+	if (total_items <= 0) { return 1; }
+	exists int threads = pool_threads();
+	if (threads <= 1) { return 1; }
+	if (total_items < threads) { return total_items; }
+	return threads;
+}
+
+overt chunk_bounds(int total_items, int workers) : int[] {
+	exists int[] bounds = [0];
+	if (workers <= 0) {
+		bounds.push(total_items);
+		return bounds;
+	}
+	exists int base = total_items / workers;
+	exists int rem = total_items % workers;
+	exists int cursor = 0;
+	forall w in range(0, workers) {
+		exists int extra = 0;
+		if (w < rem) { extra = 1; }
+		cursor = cursor + base + extra;
+		bounds.push(cursor);
+	}
+	return bounds;
+}
+
+overt par_sum_int(int[] xs) : int64 {
+	if (xs.len == 0) { return 0; }
+	exists int workers = optimal_workers(xs.len);
+	exists int[] bounds = chunk_bounds(xs.len, workers);
+	exists task[] jobs = [];
+	forall w in range(0, workers) {
+		jobs.push(horseback slice_sum_int(xs, bounds[w], bounds[w + 1]));
+	}
+	exists int64 total = 0;
+	forall t in jobs {
+		total = total + wait (t);
+	}
+	free(jobs);
+	free(bounds);
+	return total;
+}
+
+overt par_sum_float(float[] xs) : float {
+	if (xs.len == 0) { return 0.0; }
+	exists int workers = optimal_workers(xs.len);
+	exists int[] bounds = chunk_bounds(xs.len, workers);
+	exists task[] jobs = [];
+	forall w in range(0, workers) {
+		jobs.push(horseback slice_sum_float(xs, bounds[w], bounds[w + 1]));
+	}
+	exists float total = 0.0;
+	forall t in jobs {
+		total = total + wait (t);
+	}
+	free(jobs);
+	free(bounds);
+	return total;
+}
+
+overt par_max_int(int[] xs) : int {
+	if (xs.len == 0) { fail("par_max_int: empty array"); }
+	exists int workers = optimal_workers(xs.len);
+	exists int[] bounds = chunk_bounds(xs.len, workers);
+	exists task[] jobs = [];
+	forall w in range(0, workers) {
+		jobs.push(horseback slice_max_int(xs, bounds[w], bounds[w + 1]));
+	}
+	exists int best = 0;
+	exists bool first = true;
+	forall t in jobs {
+		exists int v = wait (t);
+		if (first || v > best) { best = v; first = false; }
+	}
+	free(jobs);
+	free(bounds);
+	return best;
+}
+
+overt par_min_int(int[] xs) : int {
+	if (xs.len == 0) { fail("par_min_int: empty array"); }
+	exists int workers = optimal_workers(xs.len);
+	exists int[] bounds = chunk_bounds(xs.len, workers);
+	exists task[] jobs = [];
+	forall w in range(0, workers) {
+		jobs.push(horseback slice_min_int(xs, bounds[w], bounds[w + 1]));
+	}
+	exists int best = 0;
+	exists bool first = true;
+	forall t in jobs {
+		exists int v = wait (t);
+		if (first || v < best) { best = v; first = false; }
+	}
+	free(jobs);
+	free(bounds);
+	return best;
+}
+
+overt par_count_int(int[] xs, int needle) : int {
+	if (xs.len == 0) { return 0; }
+	exists int workers = optimal_workers(xs.len);
+	exists int[] bounds = chunk_bounds(xs.len, workers);
+	exists task[] jobs = [];
+	forall w in range(0, workers) {
+		jobs.push(horseback slice_count_int(xs, needle, bounds[w], bounds[w + 1]));
+	}
+	exists int n = 0;
+	forall t in jobs {
+		n = n + wait (t);
+	}
+	free(jobs);
+	free(bounds);
+	return n;
+}

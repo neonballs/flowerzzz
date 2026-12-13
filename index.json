@@ -1,5 +1,5 @@
 {
- "version": "5.2.0",
+ "version": "5.3.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -559,10 +559,54 @@
   },
   {
    "kind": "procedure",
+   "name": "column_index",
+   "owner": "csvx",
+   "sig": "int column_index(string[] header, string name)",
+   "meaning": "Index of a column name in the header row, or -1.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "field",
    "owner": "csvx",
    "sig": "string field(string s)",
-   "meaning": "quote only when needed",
+   "meaning": "Quote a field only when it needs it.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "free_rows",
+   "owner": "csvx",
+   "sig": "void free_rows(string[][] rows)",
+   "meaning": "Free a parsed document.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_delim",
+   "owner": "csvx",
+   "sig": "bool is_delim(int b)",
+   "meaning": "",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "join_row",
+   "owner": "csvx",
+   "sig": "string join_row(string[] row)",
+   "meaning": "",
    "section": "csvx",
    "file": "lib/csvx.fz",
    "returns": "string",
@@ -573,7 +617,7 @@
    "name": "parse",
    "owner": "csvx",
    "sig": "string[] parse(string text)",
-   "meaning": "whole document, one string[][] per record",
+   "meaning": "Whole document, one string[] per record. Blank lines are skipped.",
    "section": "csvx",
    "file": "lib/csvx.fz",
    "returns": "string[]",
@@ -581,10 +625,43 @@
   },
   {
    "kind": "procedure",
+   "name": "row_cell",
+   "owner": "csvx",
+   "sig": "string row_cell(string[] row, int col)",
+   "meaning": "fmtx.fz already owns `cell`.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "row_map",
+   "owner": "csvx",
+   "sig": "map row_map(string[] header, string[] row)",
+   "meaning": "The record as a map from header name to value.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "map",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "scan_field",
+   "owner": "csvx",
+   "sig": "int scan_field(string text, int i, string[] sink)",
+   "meaning": "delimiter that ended it (or text.len at end of input).",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "split_row",
    "owner": "csvx",
    "sig": "string[] split_row(string line)",
-   "meaning": "split one line into fields, honouring double quotes",
+   "meaning": "One record, split into fields.",
    "section": "csvx",
    "file": "lib/csvx.fz",
    "returns": "string[]",
@@ -595,10 +672,120 @@
    "name": "to_csv",
    "owner": "csvx",
    "sig": "string to_csv(string[][] rows)",
-   "meaning": "",
+   "meaning": "Rows joined with \"\\n\", no trailing newline.",
    "section": "csvx",
    "file": "lib/csvx.fz",
    "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "to_csv_crlf",
+   "owner": "csvx",
+   "sig": "string to_csv_crlf(string[][] rows)",
+   "meaning": "Same, but CRLF line endings as RFC 4180 asks for.",
+   "section": "csvx",
+   "file": "lib/csvx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "err",
+   "owner": "flagx",
+   "sig": "string Flags.err",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "error",
+   "owner": "flagx",
+   "sig": "string error()",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "get",
+   "owner": "flagx",
+   "sig": "string get(string name, string fallback)",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "has",
+   "owner": "flagx",
+   "sig": "bool has(string name)",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ok",
+   "owner": "flagx",
+   "sig": "bool ok()",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "parse",
+   "owner": "flagx",
+   "sig": "void parse(string[] argv, string[] val_opts)",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "parse_flags",
+   "owner": "flagx",
+   "sig": "Flags parse_flags(string[] argv, string[] value_options)",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "Flags",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "pos",
+   "owner": "flagx",
+   "sig": "string[] Flags.pos",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "string[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "positional",
+   "owner": "flagx",
+   "sig": "string[] positional()",
+   "meaning": "",
+   "section": "flagx",
+   "file": "lib/flagx.fz",
+   "returns": "string[]",
    "args": []
   },
   {
@@ -719,6 +906,116 @@
    "meaning": "1234567 -> \"1,234,567\"",
    "section": "fmtx",
    "file": "lib/fmtx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "exists_path",
+   "owner": "fsx",
+   "sig": "bool exists_path(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "file_size",
+   "owner": "fsx",
+   "sig": "int64 file_size(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "int64",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "fs_sh_quote",
+   "owner": "fsx",
+   "sig": "string fs_sh_quote(string s)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_dir",
+   "owner": "fsx",
+   "sig": "bool is_dir(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_file",
+   "owner": "fsx",
+   "sig": "bool is_file(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "list_dir",
+   "owner": "fsx",
+   "sig": "string[] list_dir(string dir)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "string[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkdir_p",
+   "owner": "fsx",
+   "sig": "bool mkdir_p(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "remove_path",
+   "owner": "fsx",
+   "sig": "bool remove_path(string path)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "status_ok",
+   "owner": "fsx",
+   "sig": "bool status_ok(string cmd)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "temp_file",
+   "owner": "fsx",
+   "sig": "string temp_file(string prefix)",
+   "meaning": "",
+   "section": "fsx",
+   "file": "lib/fsx.fz",
    "returns": "string",
    "args": []
   },
@@ -2207,13 +2504,13 @@
   },
   {
    "kind": "procedure",
-   "name": "url_encode",
-   "owner": "httpx",
-   "sig": "string url_encode(string s)",
-   "meaning": "percent-encode a query component",
-   "section": "httpx",
-   "file": "lib/httpx.fz",
-   "returns": "string",
+   "name": "append",
+   "owner": "jsonx",
+   "sig": "int append(int arr, int child)",
+   "meaning": "Append child to an array. Returns the child.",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -2236,6 +2533,17 @@
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "asInt64",
+   "owner": "jsonx",
+   "sig": "int64 asInt64(int v)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int64",
    "args": []
   },
   {
@@ -2305,11 +2613,55 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "emitPretty",
+   "owner": "jsonx",
+   "sig": "string emitPretty(int v, int depth)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "err",
    "owner": "jsonx",
    "sig": "string Json.err",
    "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "errCol",
+   "owner": "jsonx",
+   "sig": "int errCol()",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "errLine",
+   "owner": "jsonx",
+   "sig": "int errLine()",
+   "meaning": "Line and column of the parse error, both 1-based.",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "errWhere",
+   "owner": "jsonx",
+   "sig": "string errWhere()",
+   "meaning": "\"line 3, column 12: expected ':'\"",
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "string",
@@ -2350,6 +2702,17 @@
   },
   {
    "kind": "procedure",
+   "name": "has",
+   "owner": "jsonx",
+   "sig": "bool has(int obj, string k)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "hex4",
    "owner": "jsonx",
    "sig": "int hex4(string h)",
@@ -2357,6 +2720,17 @@
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "isNull",
+   "owner": "jsonx",
+   "sig": "bool isNull(int v)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "bool",
    "args": []
   },
   {
@@ -2404,6 +2778,17 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "keys",
+   "owner": "jsonx",
+   "sig": "string[] keys(int obj)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string[]",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "kind",
    "owner": "jsonx",
@@ -2412,6 +2797,61 @@
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkBool",
+   "owner": "jsonx",
+   "sig": "int mkBool(bool b)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkInt",
+   "owner": "jsonx",
+   "sig": "int mkInt(int x)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkNull",
+   "owner": "jsonx",
+   "sig": "int mkNull()",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkNumber",
+   "owner": "jsonx",
+   "sig": "int mkNumber(float x)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mkString",
+   "owner": "jsonx",
+   "sig": "int mkString(string s)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -2427,9 +2867,31 @@
   },
   {
    "kind": "procedure",
+   "name": "newArray",
+   "owner": "jsonx",
+   "sig": "int newArray()",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "newNode",
    "owner": "jsonx",
    "sig": "int newNode(int k)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "newObject",
+   "owner": "jsonx",
+   "sig": "int newObject()",
    "meaning": "",
    "section": "jsonx",
    "file": "lib/jsonx.fz",
@@ -2478,6 +2940,17 @@
    "section": "jsonx",
    "file": "lib/jsonx.fz",
    "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "pad",
+   "owner": "jsonx",
+   "sig": "string pad(int depth)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string",
    "args": []
   },
   {
@@ -2537,6 +3010,17 @@
   },
   {
    "kind": "procedure",
+   "name": "path",
+   "owner": "jsonx",
+   "sig": "int path(int root, string p)",
+   "meaning": "Returns -1 when any step is missing.",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "peek",
    "owner": "jsonx",
    "sig": "string peek()",
@@ -2570,6 +3054,61 @@
   },
   {
    "kind": "procedure",
+   "name": "pretty",
+   "owner": "jsonx",
+   "sig": "string pretty(int v)",
+   "meaning": "top-level pretty print, two-space indent",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "put",
+   "owner": "jsonx",
+   "sig": "int put(int obj, string k, int child)",
+   "meaning": "Attach child under key k on an object. Returns the child.",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "putBool",
+   "owner": "jsonx",
+   "sig": "int putBool(int obj, string k, bool b)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "putInt",
+   "owner": "jsonx",
+   "sig": "int putInt(int obj, string k, int x)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "putString",
+   "owner": "jsonx",
+   "sig": "int putString(int obj, string k, string v)",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "quote",
    "owner": "jsonx",
    "sig": "string quote(string s)",
@@ -2584,6 +3123,17 @@
    "name": "src",
    "owner": "jsonx",
    "sig": "string Json.src",
+   "meaning": "",
+   "section": "jsonx",
+   "file": "lib/jsonx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "typeName",
+   "owner": "jsonx",
+   "sig": "string typeName(int v)",
    "meaning": "",
    "section": "jsonx",
    "file": "lib/jsonx.fz",
@@ -3802,6 +4352,138 @@
   },
   {
    "kind": "procedure",
+   "name": "chunk_bounds",
+   "owner": "poolx",
+   "sig": "int[] chunk_bounds(int total_items, int workers)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "optimal_workers",
+   "owner": "poolx",
+   "sig": "int optimal_workers(int total_items)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "par_count_int",
+   "owner": "poolx",
+   "sig": "int par_count_int(int[] xs, int needle)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "par_max_int",
+   "owner": "poolx",
+   "sig": "int par_max_int(int[] xs)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "par_min_int",
+   "owner": "poolx",
+   "sig": "int par_min_int(int[] xs)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "par_sum_float",
+   "owner": "poolx",
+   "sig": "float par_sum_float(float[] xs)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "par_sum_int",
+   "owner": "poolx",
+   "sig": "int64 par_sum_int(int[] xs)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int64",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "slice_count_int",
+   "owner": "poolx",
+   "sig": "int slice_count_int(int[] xs, int needle, int start, int stop)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "slice_max_int",
+   "owner": "poolx",
+   "sig": "int slice_max_int(int[] xs, int start, int stop)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "slice_min_int",
+   "owner": "poolx",
+   "sig": "int slice_min_int(int[] xs, int start, int stop)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "slice_sum_float",
+   "owner": "poolx",
+   "sig": "float slice_sum_float(float[] xs, int start, int stop)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "slice_sum_int",
+   "owner": "poolx",
+   "sig": "int64 slice_sum_int(int[] xs, int start, int stop)",
+   "meaning": "",
+   "section": "poolx",
+   "file": "lib/poolx.fz",
+   "returns": "int64",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "between",
    "owner": "randx",
    "sig": "int between(int lo, int hi)",
@@ -4551,6 +5233,138 @@
   },
   {
    "kind": "procedure",
+   "name": "assert_eq_i64",
+   "owner": "testx",
+   "sig": "void assert_eq_i64(int64 actual, int64 expected, string label)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "assert_eq_int",
+   "owner": "testx",
+   "sig": "void assert_eq_int(int actual, int expected, string label)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "assert_eq_str",
+   "owner": "testx",
+   "sig": "void assert_eq_str(string actual, string expected, string label)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "assert_false",
+   "owner": "testx",
+   "sig": "void assert_false(bool cond, string msg)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "assert_near",
+   "owner": "testx",
+   "sig": "void assert_near(float actual, float expected, float eps, string label)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "assert_true",
+   "owner": "testx",
+   "sig": "void assert_true(bool cond, string msg)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "failed",
+   "owner": "testx",
+   "sig": "int TestSuite.failed",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "name",
+   "owner": "testx",
+   "sig": "string TestSuite.name",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "pass",
+   "owner": "testx",
+   "sig": "void pass(string case_name)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "passed",
+   "owner": "testx",
+   "sig": "int TestSuite.passed",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "record_fail",
+   "owner": "testx",
+   "sig": "void record_fail(string case_name, string reason)",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "summary",
+   "owner": "testx",
+   "sig": "bool summary()",
+   "meaning": "",
+   "section": "testx",
+   "file": "lib/testx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "add_days",
    "owner": "timex",
    "sig": "string add_days(int y, int m, int d, int n)",
@@ -4668,6 +5482,149 @@
    "section": "timex",
    "file": "lib/timex.fz",
    "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "fragment",
+   "owner": "urlx",
+   "sig": "string Url.fragment",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "hex_digit",
+   "owner": "urlx",
+   "sig": "string hex_digit(int n)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "hex_val",
+   "owner": "urlx",
+   "sig": "int hex_val(int b)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "host",
+   "owner": "urlx",
+   "sig": "string Url.host",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "parse_url",
+   "owner": "urlx",
+   "sig": "Url parse_url(string raw)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "Url",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "path",
+   "owner": "urlx",
+   "sig": "string Url.path",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "port",
+   "owner": "urlx",
+   "sig": "int Url.port",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "query",
+   "owner": "urlx",
+   "sig": "string Url.query",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "query_params",
+   "owner": "urlx",
+   "sig": "map query_params()",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "map",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "scheme",
+   "owner": "urlx",
+   "sig": "string Url.scheme",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "url_decode",
+   "owner": "urlx",
+   "sig": "string url_decode(string s)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "url_encode",
+   "owner": "urlx",
+   "sig": "string url_encode(string s)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "url_find_from",
+   "owner": "urlx",
+   "sig": "int url_find_from(string s, string needle, int from)",
+   "meaning": "",
+   "section": "urlx",
+   "file": "lib/urlx.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -5475,10 +6432,32 @@
   "csvx": {
    "desc": "library: use \"csvx.fz\";",
    "members": [
+    "is_delim",
+    "scan_field",
     "split_row",
     "parse",
     "field",
-    "to_csv"
+    "join_row",
+    "to_csv",
+    "to_csv_crlf",
+    "column_index",
+    "row_cell",
+    "row_map",
+    "free_rows"
+   ]
+  },
+  "flagx": {
+   "desc": "library: use \"flagx.fz\";",
+   "members": [
+    "pos",
+    "err",
+    "ok",
+    "error",
+    "has",
+    "get",
+    "positional",
+    "parse",
+    "parse_flags"
    ]
   },
   "fmtx": {
@@ -5495,6 +6474,21 @@
     "duration",
     "align",
     "cell"
+   ]
+  },
+  "fsx": {
+   "desc": "library: use \"fsx.fz\";",
+   "members": [
+    "fs_sh_quote",
+    "status_ok",
+    "exists_path",
+    "is_file",
+    "is_dir",
+    "file_size",
+    "mkdir_p",
+    "remove_path",
+    "list_dir",
+    "temp_file"
    ]
   },
   "gfx": {
@@ -5541,7 +6535,6 @@
     "ok",
     "header",
     "sh_quote",
-    "url_encode",
     "code_of_char",
     "query",
     "hkey",
@@ -5585,6 +6578,30 @@
     "asInt",
     "asBool",
     "emit",
+    "keys",
+    "has",
+    "typeName",
+    "isNull",
+    "asInt64",
+    "path",
+    "errLine",
+    "errCol",
+    "errWhere",
+    "newObject",
+    "newArray",
+    "mkNull",
+    "mkBool",
+    "mkNumber",
+    "mkInt",
+    "mkString",
+    "put",
+    "append",
+    "putString",
+    "putInt",
+    "putBool",
+    "pad",
+    "emitPretty",
+    "pretty",
     "parse_real",
     "num_text",
     "quote",
@@ -5687,6 +6704,23 @@
     "with_suffix"
    ]
   },
+  "poolx": {
+   "desc": "library: use \"poolx.fz\";",
+   "members": [
+    "slice_sum_int",
+    "slice_sum_float",
+    "slice_max_int",
+    "slice_min_int",
+    "slice_count_int",
+    "optimal_workers",
+    "chunk_bounds",
+    "par_sum_int",
+    "par_sum_float",
+    "par_max_int",
+    "par_min_int",
+    "par_count_int"
+   ]
+  },
   "randx": {
    "desc": "library: use \"randx.fz\";",
    "members": [
@@ -5749,6 +6783,23 @@
     "render"
    ]
   },
+  "testx": {
+   "desc": "library: use \"testx.fz\";",
+   "members": [
+    "assert_true",
+    "assert_false",
+    "assert_eq_int",
+    "assert_eq_i64",
+    "assert_eq_str",
+    "assert_near",
+    "name",
+    "passed",
+    "failed",
+    "pass",
+    "record_fail",
+    "summary"
+   ]
+  },
   "timex": {
    "desc": "library: use \"timex.fz\";",
    "members": [
@@ -5763,6 +6814,24 @@
     "days_between",
     "add_days",
     "iso_week"
+   ]
+  },
+  "urlx": {
+   "desc": "library: use \"urlx.fz\";",
+   "members": [
+    "hex_val",
+    "hex_digit",
+    "url_encode",
+    "url_decode",
+    "scheme",
+    "host",
+    "port",
+    "path",
+    "query",
+    "fragment",
+    "query_params",
+    "url_find_from",
+    "parse_url"
    ]
   },
   "validx": {

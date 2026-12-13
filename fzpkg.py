@@ -52,6 +52,51 @@ def compiler_path():
     return None
 
 
+def shipped_paths():
+    """Map stem -> path for every shipped library, first root winning."""
+    out = {}
+    roots = [os.path.join(HERE, 'lib')]
+    cp = compiler_path()
+    if cp:
+        roots.append(os.path.join(os.path.dirname(cp), 'lib'))
+    for r in roots:
+        if not os.path.isdir(r):
+            continue
+        for f in sorted(os.listdir(r)):
+            if f.endswith('.fz'):
+                stem = f[:-3]
+                if stem not in out:
+                    out[stem] = os.path.join(r, f)
+    return out
+
+
+def shipped_dir():
+    for r in (os.path.join(HERE, 'lib'),
+              os.path.join(os.path.dirname(compiler_path() or ''), 'lib')):
+        if os.path.isdir(r):
+            return r
+    return os.path.join(HERE, 'lib')
+
+
+def line_count(path):
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            return sum(1 for _ in fh)
+    except OSError:
+        return 0
+
+
+def print_table(rows, indent='  '):
+    """rows: list of (name, lines, summary). Aligned, no wrapping."""
+    if not rows:
+        return
+    nw = max(len(r[0]) for r in rows)
+    lw = max(len(str(r[1])) for r in rows)
+    print('%s%-*s  %*s  %s' % (indent, nw, 'NAME', lw, 'LINES', 'SUMMARY'))
+    for name, lines, summary in rows:
+        print('%s%-*s  %*d  %s' % (indent, nw, name, lw, lines, summary))
+
+
 def shipped_names():
     """Stems of the libraries that ship with fz, from every install root."""
     names = set()
@@ -312,13 +357,25 @@ def cmd_help(argv):
         print('Prints a library\'s documentation and its public API.')
         print('Without NAME, lists every library and its summary.')
         print()
-        names = sorted(set(shipped_names()) | set(installed()))
-        if names:
-            print('libraries:')
-            for n in names:
-                path, origin = resolve_lib(n)
-                d = first_doc_line(path) if path else ''
-                print('  %-12s %-8s %s' % (n, origin, d))
+        shipped = shipped_paths()
+        user = installed()
+        if shipped:
+            print('standard libraries (%d):' % len(shipped))
+            for n in sorted(shipped):
+                p = shipped[n]
+                print('  %-10s %s' % (n, first_doc_line(p, n)[:66]))
+        if user:
+            print()
+            print('user packages (%d):' % len(user))
+            d = pkg_dir()
+            for n in user:
+                p = os.path.join(d, n + '.fz')
+                print('  %-10s %s' % (n, first_doc_line(p, n)[:66]))
+        print()
+        print('examples:')
+        print('  fz pkg help csvx        full docs and public API of a library')
+        print('  fz pkg add mylib.fz     install a library so `use "mylib.fz";` works')
+        print('  fz pkg list             standard libraries plus installed packages')
         return 0
 
     name = argv[0]
@@ -424,28 +481,60 @@ def cmd_add(argv):
 
 
 def cmd_list(argv):
-    if argv:
-        die('usage: fz pkg list')
-    names = installed()
+    want = 'all'
+    for a in argv:
+        if a in ('--std', '--shipped', '--stdlib'):
+            want = 'std'
+        elif a in ('--user', '--installed'):
+            want = 'user'
+        elif a in ('-h', '--help'):
+            print('usage: fz pkg list [--std | --user]')
+            print()
+            print('Lists the standard libraries that ship with fz and any')
+            print('packages you installed with `fz pkg add`.')
+            return 0
+        else:
+            die('usage: fz pkg list [--std | --user]')
+
+    shipped = shipped_paths()
+    user = installed()
     d = pkg_dir()
-    if not names:
-        print('no user packages installed.')
-        print('directory: %s' % d)
-        return
-    shipped = shipped_names()
-    width = max(len(n) for n in names)
-    print('%-*s  %6s  %s' % (width, 'NAME', 'LINES', 'DESCRIPTION'))
-    for n in names:
-        p = os.path.join(d, n + '.fz')
-        try:
-            lines = sum(1 for _ in open(p, 'r', encoding='utf-8', errors='replace'))
-        except OSError:
-            lines = 0
-        note = first_doc_line(p, n)[:58]
-        if n in shipped:
-            note = '(shadows shipped library) ' + note
-        print('%-*s  %6d  %s' % (width, n, lines, note))
-    print('\n%d package%s in %s' % (len(names), '' if len(names) == 1 else 's', d))
+    total = 0
+
+    if want in ('all', 'std') and shipped:
+        print('STANDARD LIBRARIES (%d)' % len(shipped))
+        print('  %s' % shipped_dir())
+        rows = []
+        for n in sorted(shipped):
+            p = shipped[n]
+            rows.append((n, line_count(p), first_doc_line(p, n)[:64]))
+        print_table(rows)
+        total += len(shipped)
+
+    if want in ('all', 'user'):
+        if want == 'all':
+            print()
+        if user:
+            print('USER PACKAGES (%d)' % len(user))
+            print('  %s' % d)
+            rows = []
+            for n in user:
+                p = os.path.join(d, n + '.fz')
+                note = first_doc_line(p, n)[:64]
+                if n in shipped:
+                    note = '(shadows the standard library) ' + note
+                rows.append((n, line_count(p), note))
+            print_table(rows)
+            total += len(user)
+        else:
+            print('no user packages installed.')
+            print('directory: %s' % d)
+
+    if total:
+        print()
+        print('%d librar%s. `fz pkg help NAME` for docs, `use "NAME.fz";` in code.'
+              % (total, 'y' if total == 1 else 'ies'))
+    return 0
 
 
 def cmd_remove(argv):
@@ -549,13 +638,26 @@ def main(argv):
     if argv[0] == 'help' and len(argv) == 1:
         print(__doc__.strip())
         print()
-        names = sorted(set(shipped_names()) | set(installed()))
-        if names:
-            print('libraries (fz pkg help NAME for details):')
-            for n in names:
-                path, origin = resolve_lib(n)
-                d = first_doc_line(path) if path else ''
-                print('  %-12s %-8s %s' % (n, origin, d))
+        shipped = shipped_paths()
+        user = installed()
+        if shipped:
+            print('standard libraries (%d) - fz pkg help NAME for docs:' % len(shipped))
+            for n in sorted(shipped):
+                print('  %-10s %s' % (n, first_doc_line(shipped[n], n)[:66]))
+        if user:
+            print()
+            print('user packages (%d) in %s:' % (len(user), pkg_dir()))
+            for n in user:
+                p = os.path.join(pkg_dir(), n + '.fz')
+                note = first_doc_line(p, n)[:66]
+                if n in shipped:
+                    note = '(shadows the standard library) ' + note
+                print('  %-10s %s' % (n, note))
+        print()
+        print('examples:')
+        print('  fz pkg help jsonx       docs and public API of one library')
+        print('  fz pkg list             standard libraries and installed packages')
+        print('  fz pkg add mylib.fz     install so `use "mylib.fz";` works')
         return 0
     cmd = argv[0]
     fn = COMMANDS.get(cmd)

@@ -1,0 +1,112 @@
+// fsx.fz - filesystem inspection, directory listing, and temp file helpers.
+//
+// use "fsx.fz";
+//
+// Thin, quoted wrappers over POSIX shell probes. Every returned string or
+// string[] is owned by the caller and must be freed.
+//
+// if (is_file("/etc/hosts")) { println(to_string(file_size("/etc/hosts"))); }
+
+hermetic fs_sh_quote(string s) : string {
+	return "'" + s.replace("'", "'\\''") + "'";
+}
+
+hermetic status_ok(string cmd) : bool {
+	exists string out = exec(cmd);
+	free(out);
+	return status() == 0;
+}
+
+overt exists_path(string path) : bool {
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "test -e " + q;
+	exists bool r = status_ok(cmd);
+	free(cmd);
+	free(q);
+	return r;
+}
+
+overt is_file(string path) : bool {
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "test -f " + q;
+	exists bool r = status_ok(cmd);
+	free(cmd);
+	free(q);
+	return r;
+}
+
+overt is_dir(string path) : bool {
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "test -d " + q;
+	exists bool r = status_ok(cmd);
+	free(cmd);
+	free(q);
+	return r;
+}
+
+overt file_size(string path) : int64 {
+	if (!is_file(path)) { return -1; }
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "wc -c < " + q;
+	exists string out = exec(cmd);
+	exists bool good = status() == 0;
+	exists string trimmed = out.trim();
+	exists int64 sz = -1;
+	if (good && trimmed != "") { sz = to_int64(trimmed); }
+	free(trimmed);
+	free(out);
+	free(cmd);
+	free(q);
+	return sz;
+}
+
+overt mkdir_p(string path) : bool {
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "mkdir -p " + q;
+	exists bool r = status_ok(cmd);
+	free(cmd);
+	free(q);
+	return r;
+}
+
+overt remove_path(string path) : bool {
+	exists string q = fs_sh_quote(path);
+	exists string cmd = "rm -rf " + q;
+	exists bool r = status_ok(cmd);
+	free(cmd);
+	free(q);
+	return r;
+}
+
+overt list_dir(string dir) : string[] {
+	exists string[] entries = [];
+	if (!is_dir(dir)) { return entries; }
+	exists string q = fs_sh_quote(dir);
+	exists string cmd = "ls -1A " + q;
+	exists string out = exec(cmd);
+	exists bool good = status() == 0;
+	if (good && out != "") {
+		exists string[] lines = out.lines();
+		forall line in lines {
+			if (line != "") { entries.push(line); }
+		}
+		free(lines);
+	}
+	free(out);
+	free(cmd);
+	free(q);
+	return entries;
+}
+
+overt temp_file(string prefix) : string {
+	exists string tmpl = prefix + ".XXXXXX";
+	exists string q = fs_sh_quote(tmpl);
+	exists string cmd = "mktemp /tmp/" + q;
+	exists string out = exec(cmd);
+	exists string path = out.trim();
+	free(out);
+	free(cmd);
+	free(q);
+	free(tmpl);
+	return path;
+}

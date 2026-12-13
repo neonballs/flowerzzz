@@ -374,6 +374,237 @@ overt skeleton Json {
                 free(o);
                 return closed_obj;
         }
+        // ---- inspection --------------------------------------------------
+
+        overt keys(int obj) : string[] {
+                exists string[] out = [];
+                if (my.kind[obj] != 5) { return out; }
+                exists int c = my.first[obj];
+                while (c != 0) {
+                        exists string kk = my.keyOf(c);
+                        out.push(kk);
+                        free(kk);
+                        c = my.next[c];
+                }
+                return out;
+        }
+
+        overt has(int obj, string k) : bool {
+                return my.get(obj, k) != -1;
+        }
+
+        overt typeName(int v) : string {
+                exists int k = my.kind[v];
+                if (k == 0) { return "null"; }
+                if (k == 1) { return "bool"; }
+                if (k == 2) { return "number"; }
+                if (k == 3) { return "string"; }
+                if (k == 4) { return "array"; }
+                return "object";
+        }
+
+        overt isNull(int v) : bool {
+                return my.kind[v] == 0;
+        }
+
+        overt asInt64(int v) : int64 {
+                return to_int64(my.asNumber(v));
+        }
+
+        // Look a value up by path: "user.tags[0]", "items[2].name".
+        // Returns -1 when any step is missing.
+        overt path(int root, string p) : int {
+                exists int cur = root;
+                exists int i = 0;
+                exists int n = p.len;
+                while (i < n && cur != -1) {
+                        exists int b = p.byte_at(i);
+                        if (b == 46) { i = i + 1; continue; }
+                        if (b == 91) {
+                                exists int close = -1;
+                                exists int j = i + 1;
+                                while (j < n) {
+                                        if (p.byte_at(j) == 93) { close = j; break; }
+                                        j = j + 1;
+                                }
+                                if (close < 0) { return -1; }
+                                exists string idxs = p.substr(i + 1, close);
+                                exists int idx = to_int(idxs);
+                                free(idxs);
+                                cur = my.at(cur, idx);
+                                i = close + 1;
+                                continue;
+                        }
+                        exists int j2 = i;
+                        while (j2 < n) {
+                                exists int b2 = p.byte_at(j2);
+                                if (b2 == 46 || b2 == 91) { break; }
+                                j2 = j2 + 1;
+                        }
+                        exists string name = p.substr(i, j2);
+                        cur = my.get(cur, name);
+                        free(name);
+                        i = j2;
+                }
+                return cur;
+        }
+
+        // Line and column of the parse error, both 1-based.
+        overt errLine() : int {
+                exists int line = 1;
+                exists int i = 0;
+                while (i < my.pos && i < my.src.len) {
+                        if (my.src.byte_at(i) == 10) { line = line + 1; }
+                        i = i + 1;
+                }
+                return line;
+        }
+
+        overt errCol() : int {
+                exists int col = 1;
+                exists int i = my.pos - 1;
+                while (i >= 0 && i < my.src.len) {
+                        if (my.src.byte_at(i) == 10) { return col; }
+                        col = col + 1;
+                        i = i - 1;
+                }
+                return col;
+        }
+
+        // "line 3, column 12: expected ':'"
+        overt errWhere() : string {
+                exists string ls = to_string(my.errLine());
+                exists string cs = to_string(my.errCol());
+                exists string out = "line " + ls + ", column " + cs + ": " + my.err;
+                free(ls);
+                free(cs);
+                return out;
+        }
+
+        // ---- building ----------------------------------------------------
+
+        overt newObject() : int { return my.newNode(5); }
+        overt newArray() : int { return my.newNode(4); }
+        overt mkNull() : int { return my.newNode(0); }
+
+        overt mkBool(bool b) : int {
+                exists int id = my.newNode(1);
+                if (b) { my.ival[id] = 1; }
+                return id;
+        }
+
+        overt mkNumber(float x) : int {
+                exists int id = my.newNode(2);
+                my.num[id] = x;
+                return id;
+        }
+
+        overt mkInt(int x) : int {
+                return my.mkNumber(to_float(x));
+        }
+
+        overt mkString(string s) : int {
+                exists int id = my.newNode(3);
+                exists string c = s.copy();
+                my.key.push(c);
+                free(c);
+                my.ival[id] = my.key.len - 1;
+                return id;
+        }
+
+        // Attach child under key k on an object. Returns the child.
+        overt put(int obj, string k, int child) : int {
+                exists string c = k.copy();
+                my.key.push(c);
+                free(c);
+                my.addChild(obj, child);
+                my.setKey(child, my.key.len - 1);
+                return child;
+        }
+
+        // Append child to an array. Returns the child.
+        overt append(int arr, int child) : int {
+                my.addChild(arr, child);
+                return child;
+        }
+
+        overt putString(int obj, string k, string v) : int {
+                return my.put(obj, k, my.mkString(v));
+        }
+
+        overt putInt(int obj, string k, int x) : int {
+                return my.put(obj, k, my.mkInt(x));
+        }
+
+        overt putBool(int obj, string k, bool b) : int {
+                return my.put(obj, k, my.mkBool(b));
+        }
+
+        // ---- pretty printing ---------------------------------------------
+
+        hermetic pad(int depth) : string {
+                exists string p = "";
+                exists int i = 0;
+                while (i < depth) { p = p + "  "; i = i + 1; }
+                return p;
+        }
+
+        overt emitPretty(int v, int depth) : string {
+                exists int k = my.kind[v];
+                if (k == 4) {
+                        if (my.first[v] == 0) { return "[]"; }
+                        exists string o = "[\n";
+                        exists int c = my.first[v];
+                        exists bool first = true;
+                        while (c != 0) {
+                                if (!first) { o = o + ",\n"; }
+                                exists string in1 = my.pad(depth + 1);
+                                exists string item = my.emitPretty(c, depth + 1);
+                                o = o + in1 + item;
+                                free(in1);
+                                free(item);
+                                first = false;
+                                c = my.next[c];
+                        }
+                        exists string out1 = my.pad(depth);
+                        exists string res1 = o + "\n" + out1 + "]";
+                        free(out1);
+                        free(o);
+                        return res1;
+                }
+                if (k == 5) {
+                        if (my.first[v] == 0) { return "{}"; }
+                        exists string o2 = "{\n";
+                        exists int c2 = my.first[v];
+                        exists bool first2 = true;
+                        while (c2 != 0) {
+                                if (!first2) { o2 = o2 + ",\n"; }
+                                exists string in2 = my.pad(depth + 1);
+                                exists string kq = my.keyOf(c2);
+                                exists string qq = quote(kq);
+                                exists string item2 = my.emitPretty(c2, depth + 1);
+                                o2 = o2 + in2 + qq + ": " + item2;
+                                free(in2);
+                                free(kq);
+                                free(qq);
+                                free(item2);
+                                first2 = false;
+                                c2 = my.next[c2];
+                        }
+                        exists string out2 = my.pad(depth);
+                        exists string res2 = o2 + "\n" + out2 + "}";
+                        free(out2);
+                        free(o2);
+                        return res2;
+                }
+                return my.emit(v);
+        }
+
+        // top-level pretty print, two-space indent
+        overt pretty(int v) : string {
+                return my.emitPretty(v, 0);
+        }
+
 }
 
 // ---- helpers outside the arena ---------------------------------------
