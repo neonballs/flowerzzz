@@ -393,7 +393,7 @@ KEYWORDS = {
 }
 TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
        '+=', '-=', '*=', '/=', '%=', '++', '--')
-ONE = set('+-*/%<>!=(){}[];,. :'.replace(' ', ''))
+ONE = set('+-*/%^<>!=(){}[];,. :'.replace(' ', ''))
 
 
 def lex(src, fname):
@@ -1037,7 +1037,7 @@ class Parser:
             self.expect(';')
             step = None
             if not self.at(')'):
-                step = self.parse_assign()
+                step = self.parse_step()
             self.expect(')')
             body = self.parse_block()
             return {'t': 'For', 'init': init, 'cond': cond, 'step': step,
@@ -1115,6 +1115,19 @@ class Parser:
                 return {'t': 'Compound', 'target': left, 'op': op[0],
                         'value': rhs, 'line': line}
         return left
+    def parse_step(self):
+        # the third clause of a for: an assignment, or a bare increment, which
+        # is a statement-shaped node and so cannot come out of parse_assign.
+        line = self.line()
+        if (self.at('++') or self.at('--')) and self.tok(1)[0] == 'ID':
+            op = self.adv()[1][0]; nm = self.adv()[1]
+            return self._incdec(nm, op, line)
+        e = self.parse_assign()
+        if self.at('++') or self.at('--'):
+            op = self.adv()[1][0]
+            return {'t': 'Compound', 'target': e, 'op': op,
+                    'value': {'t': 'Int', 'v': 1, 'line': line}, 'line': line}
+        return e
     def _incdec(self, nm, op, line):
         v = {'t': 'Var', 'name': nm, 'line': line}
         return {'t': 'Compound', 'target': v, 'op': op,
@@ -1131,6 +1144,15 @@ class Parser:
     def parse_cmp(self): return self._bin(self.parse_add, ('<', '>', '<=', '>='))
     def parse_add(self): return self._bin(self.parse_mul, ('+', '-'))
     def parse_mul(self): return self._bin(self.parse_unary, ('*', '/', '%'))
+    def parse_pow(self):
+        # ^ is right-associative and binds tighter than * : 2^3^2 is 2^(3^2).
+        # It sits above parse_unary, so -2^2 is -(2^2) and 2^-3 parses.
+        left = self.parse_postfix()
+        if self.at('^'):
+            line = self.line(); self.adv()
+            return {'t': 'Bin', 'op': '^', 'left': left,
+                    'right': self.parse_unary(), 'line': line}
+        return left
     def parse_unary(self):
         if self.at('!'):
             line = self.line(); self.adv()
@@ -1138,7 +1160,7 @@ class Parser:
         if self.at('-'):
             line = self.line(); self.adv()
             return {'t': 'Unary', 'op': '-', 'e': self.parse_unary(), 'line': line}
-        return self.parse_postfix()
+        return self.parse_pow()
     def parse_postfix(self):
         e = self.parse_primary()
         while True:
@@ -4728,6 +4750,19 @@ class Compiler:
             self.need(lc, node['left']); self.need(rc, node['right'])
             op = node['op']
 
+            if op == '^':
+                num = numeric(lt, rt)
+                if num is None:
+                    raise FzError('^ needs two numbers, got %s and %s'
+                                  % (tname(lt), tname(rt)), node['line'])
+                a = coerce(lc, lt, num); b = coerce(rc, rt, num)
+                fn = {'int': 'fz_ipowop(%s, %s, __FILE__, __LINE__)',
+                      'int64': 'fz_i64pow(%s, %s, __FILE__, __LINE__)',
+                      'int128': 'fz_i128pow(%s, %s, __FILE__, __LINE__)',
+                      'float': 'fz_fpow(%s, %s)',
+                      'float128': 'fz_f128_pow(%s, %s)'}[num]
+                return (fn % (a, b), (num,), None)
+
             if op == '+':
                 if lt == ('string',) or rt == ('string',):
                     table = {
@@ -5989,7 +6024,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.5.0'
+VERSION = '5.6.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

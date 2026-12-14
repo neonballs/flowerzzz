@@ -1,0 +1,15 @@
+// i++ in the step slot of a for
+exists int sum = 0;
+for (exists int i = 0; i < 5; i++) { sum = sum + i; }
+println(sum);
+
+exists int n = 1;
+for (exists int m = 0; m < 4; ++m) { n = n * 2; }
+println(n);
+
+for (exists int j = 3; j > 0; j--) { print(j); }
+println("");
+
+exists int k = 0;
+for (k = 0; k < 3; k++) { }
+println(k);

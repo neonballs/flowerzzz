@@ -162,6 +162,8 @@ checkerr() {
 }
 
 check t_hello   $'hello\n7\nn=5'
+check t_power   $'1024\n512\n-4\n18\n1\n1.4142135623731\n1099511627776\n2\n125'
+check t_forstep_inc $'10\n16\n321\n3'
 check t_loops   $'0\n1\n2\n3\n4\n3'
 check t_arrays  $'3\n10\n30\n30\n2'
 check t_dog     $'Mog has 8\nMog'
@@ -221,6 +223,8 @@ checkclean t_floatarr $'3\n1.5\n4\n11.5\n2.875\n1.5\n4.5\n4.5\n3'
 checkclean t_exec     $'hello\nworld\n\n0\n---\n3\n2\na\ntrue\nwritten by flowerzzz\n0'
 checkclean t_multidim $'21\n6\n2\n3\nbob\ncy\n8\n9\n3\n4\n3\n8\n7'
 checkerr e_floatmod   "use fmod"
+checkerr e_powneg   "negative exponent"
+checkerr e_powtype  "needs two numbers"
 checkerr e_emptyarr   "cannot tell what type an empty"
 checkerr e_narrow     "exists as int, but you gave it float"
 

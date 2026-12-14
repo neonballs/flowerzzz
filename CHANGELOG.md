@@ -1,3 +1,46 @@
+## 5.6.0 — `^` for exponents, and `i++` in a `for` step
+
+Two small things that every other language has and this one did not.
+
+**`^` is exponentiation.** It is right-associative and binds tighter than `*`:
+
+```
+2 ^ 10        // 1024
+2 ^ 3 ^ 2     // 512, not 64
+-2 ^ 2        // -4, the minus is outside the power
+2 * 3 ^ 2     // 18
+```
+
+It works on every numeric type and widens like the other arithmetic: `int`
+and `int64` and `int128` use a whole-number loop, `float` and `float128` use
+`pow`/`powl`. A negative exponent on an integer type is a runtime error with
+the source line rather than a silent 0 — cast to float if you meant the
+fraction:
+
+```
+flowerzzz: a negative exponent on int is not whole - cast to float
+  at prog.c:8
+```
+
+Anything that is not two numbers is a compile error:
+
+```
+error[FZ0003]: ^ needs two numbers, got string and int
+```
+
+**`i++` in the step slot of a `for`.** `++` and `--` were already statements;
+they were simply not accepted where the third slot of a `for` expects an
+expression, so the loop had to be written `i = i + 1`:
+
+```
+for (exists int i = 0; i < n; i++) { ... }
+for (exists int j = n; j > 0; j--) { ... }
+for (exists int m = 0; m < 4; ++m) { ... }
+```
+
+`++i` works too, and so does a field or an element: `my.count++`, `arr[j]++`.
+They are still statements, not expressions — `x = i++` is refused, as before.
+
 ## 5.5.0 — `task<T>`, so a task array can say what it carries
 
 `task[]` in a type position meant `task of void[]` and there was no way to

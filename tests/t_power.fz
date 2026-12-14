@@ -1,0 +1,13 @@
+// ^ : exponent, right-associative, tighter than * and unary minus
+println(2 ^ 10);
+println(2 ^ 3 ^ 2);
+println(-2 ^ 2);
+println(2 * 3 ^ 2);
+println(3 ^ 0);
+println(2.0 ^ 0.5);
+exists int64 big = 2;
+println(big ^ 40);
+exists float128 q = 4.0;
+println(q ^ 0.5);
+exists int b = 5;
+println(b ^ 3);

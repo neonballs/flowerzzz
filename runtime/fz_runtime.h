@@ -761,6 +761,18 @@ static int fz_ipow(int b, int e) {
     while (e-- > 0) r *= b;
     return r;
 }
+/* the `^` operator: whole-number exponents only, a negative one is an error
+   rather than a silent 0, and 0^0 is 1 as it is everywhere else. */
+static int fz_ipowop(int b, int e, const char *f, int ln) {
+    if (e < 0) fz_panic("a negative exponent on int is not whole - cast to float", f, ln);
+    return fz_ipow(b, e);
+}
+static long long fz_i64pow(long long b, long long e, const char *f, int ln) {
+    if (e < 0) fz_panic("a negative exponent on int64 is not whole - cast to float", f, ln);
+    long long r = 1;
+    while (e-- > 0) r *= b;
+    return r;
+}
 
 static unsigned long fz_rand_state = 2463534242UL;
 
@@ -3170,6 +3182,12 @@ static fz_i128 fz_str_to_i128(FzString *s, const char *f, int ln) {
     }
     if (!any) fz_panic("that string is not a number", f, ln);
     return neg ? -(fz_i128)acc : (fz_i128)acc;
+}
+static fz_i128 fz_i128pow(fz_i128 b, fz_i128 e, const char *f, int ln) {
+    if (e < 0) fz_panic("a negative exponent on int128 is not whole - cast to float", f, ln);
+    fz_i128 r = 1;
+    while (e-- > 0) r *= b;
+    return r;
 }
 static fz_i128 fz_i128_abs(fz_i128 v) { return v < 0 ? -v : v; }
 static fz_i128 fz_i128_min(fz_i128 a, fz_i128 b) { return a < b ? a : b; }

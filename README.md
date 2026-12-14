@@ -379,6 +379,8 @@ println(to_int64(7));    // 7      into the 64-bit range
 println(to_int(5000000000)); // 705032704   int64 -> int wraps
 ```
 
+**`^` is exponentiation (5.6.0).** Right-associative and tighter than `*`, so `2 ^ 3 ^ 2` is 512 and `-2 ^ 2` is -4. It works on `int`, `int64`, `int128`, `float` and `float128`; a negative exponent on an integer type is a runtime error with the source line, not a silent 0 — use a float if you want the fraction.
+
 **`int` widens to `float` automatically. `float` never narrows to `int` implicitly** — use `to_int(x)`, `round(x)`, `floor(x)`, `ceil(x)`, or `trunc(x)`. `%` is disallowed on floats; use `fmod(x, y)`.
 
 **Moving between integer widths.** `to_int64(x)` takes an `int`, `int64`, `float`
@@ -593,6 +595,7 @@ for (exists int i = 0; i < n; i = i + 1) { ... }
 **`for` (4.2.0)** is the loop from C, for when the counter is doing more than walking a list. The three slots are `init; cond; step` and any of them may be empty:
 
 ```java
+for (exists int i = 0; i < s.len; i++) { ... }       // ++ and -- work in the step
 for (exists int i = 0; i < s.len; i = i + 1) { ... }
 for (; read_more(); ) { ... }                       // a while loop, spelled long
 exists int i = 0;

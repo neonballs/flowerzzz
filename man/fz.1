@@ -289,6 +289,7 @@ clamp	int clamp(int v, int lo, int hi)	restrict v to the range
 sign	int sign(int)	\-1, 0 or 1
 sqrt	int sqrt(int)	integer square root, truncated
 pow	int pow(int, int)	integer power; negative exp gives 0
+pow	float pow(float, float)	floating power
 random	int random(int lo, int hi)	uniform in [lo, hi)
 seed	void seed(int)	set the generator seed
 fmod	float fmod(float, float)	remainder of two floats
@@ -956,6 +957,42 @@ work on any assignable place: a variable, a field, or an array element. They
 are statements, not expressions, so
 .B x = i++
 is not legal.
+They are also accepted in the step slot of a
+.BR for ,
+where they replace the usual
+.BR "i = i + 1" :
+.BR "for (exists int i = 0; i < n; i++)"
+and
+.B for (exists int j = n; j > 0; j--)
+both parse, as does the prefix
+.BR ++i .
+
+.SS Powers
+.B ^
+is exponentiation, right-associative and binding tighter than
+.BR * ,
+so
+.B 2 ^ 3 ^ 2
+is 512 and
+.B -2 ^ 2
+is -4. It takes two numbers of any width and widens the result the same way
+.B +
+does:
+.B int
+and
+.B int64
+and
+.B int128
+use a whole-number loop,
+.B float
+and
+.B float128
+use
+.BR pow .
+A negative exponent on an integer type stops the program with the source line
+rather than returning a silent 0 \(em cast to
+.B float
+if you meant the fraction.
 .SS Skeletons
 .B skeleton
 is the object construct. Every skeleton says whether it is
@@ -1305,6 +1342,7 @@ mutated in place, because nothing is shared behind your back.
 .EX
 if (x > 0) { ... } else { ... }
 while (x < 10) { x = x + 1; }
+for (exists int i = 0; i < 10; i++) { ... }
 for (exists int i = 0; i < 10; i = i + 1) { ... }
 forall item in xs { ... }
 forall i in range(0, 10) { ... }    // 0 .. 9
