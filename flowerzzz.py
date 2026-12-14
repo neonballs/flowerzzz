@@ -621,7 +621,24 @@ class Parser:
     def parse_type(self):
         t = self.tok()
         if t[0] == 'KW' and t[1] == 'task':
-            self.adv(); ty = ('task', ('void',), '')
+            self.adv()
+            if self.at('<'):
+                # task<T>: name the job's result type. Without this a `task[]`
+                # field or parameter could only ever be `task of void`, so a
+                # task array that crossed into a skeleton came back void and
+                # `wait` had nothing to hand over.
+                self.adv()
+                rt = self.parse_type()
+                if rt[0] in ('task', 'array', 'map', 'metal') or rt == ('void',):
+                    self.err('a task cannot return %s' % tname(rt),
+                             help='a task result is a value: an int, float, '
+                                  'bool, string or skeleton handle',
+                             notes=['`task<%s>` has no handle to box a %s in'
+                                    % (tname(rt), tname(rt))])
+                self.expect('>')
+                ty = ('task', rt, '')
+            else:
+                ty = ('task', ('void',), '')
         elif t[0] == 'KW' and t[1] == 'metal':
             self.adv(); ty = ('metal',)
         elif t[0] == 'KW' and t[1] == 'map':
@@ -658,11 +675,11 @@ class Parser:
                             'trait name'])
         while self.at('['):
             self.adv(); self.expect(']')
-            if ty == ('task', ('void',), ''):
+            if ty[0] == 'task' and not ty[2]:
                 # an array holds tasks as the uniform handle, so a declared
                 # task[] is that handle type - pop, push and wait(tasks[i])
                 # then know what they are looking at
-                ty = ('task', ('void',), 'FzTaskH')
+                ty = ('task', ty[1], 'FzTaskH')
             ty = ('array', ty)
         return ty
 
@@ -5972,7 +5989,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.4.0'
+VERSION = '5.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

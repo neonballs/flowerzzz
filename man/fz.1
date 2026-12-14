@@ -1630,6 +1630,29 @@ then
 .BI "ts.push(horseback " proc "( " x "));"
 and later
 .BI "forall " t " in " ts " { wait(" t ") }" .
+.SS Naming the result type
+.PP
+A bare
+.B task
+in a type position means "task of void", so a task array that crosses into a
+skeleton field, a parameter or a return type would come back void and
+.B wait
+on it would yield nothing. Write the result type instead:
+.BI "task<" T ">"
+, as in
+.BI "hermetic task<int>[] " jobs
+or
+.BI "overt run() : task<int>[]" .
+.B task<int>[]
+and a bare
+.B task[]
+are different types: pushing a void task into a
+.B task<int>[]
+is an error. A result type that has no value to box - a nested task, an array,
+a map or
+.B void
+- is rejected.
+.PP
 The element type records the job's result type, so
 .B wait
 on an element yields it directly and

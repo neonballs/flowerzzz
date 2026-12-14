@@ -636,6 +636,22 @@ println(to_string(wait(t)));          // 15 - the job still reads 5 elements
 Reads never copy. The clone happens only when someone mutates an array that another owner still holds, and only for arrays you own outright — a local `exists` array or a struct field. A borrowed parameter or a `forall`/match binding mutates in place (reference semantics), the same as any ordinary call, so writing to an array argument from a job changes the caller's array. Don't have two threads write the same array at once unless that is what you mean: the refcount is atomic, the elements are not.
 
 
+**Naming a task's result type (5.5.0).** `task<T>` writes a task's result type where only `task` used to be allowed. A bare `task` in a type position means `task of void`, so a `task[]` field, parameter or return type could never say what it carried: push a `task of int` in, get a `task of void` back, and `wait` had nothing to hand over (`error[FZ0003]: this expression produces no value`). Now the whole chain keeps the type:
+
+```java
+overt skeleton Pool {
+        hermetic task<int>[] jobs;                     // the field knows
+        overt Pool() { my.jobs = []; }
+        overt put(task<int>[] j) : void { my.jobs = j; }
+        overt run() : task<int>[] { return my.jobs; }  // and so does the way out
+}
+
+exists task<int>[] st = p.run();
+forall t in st { println(wait(t)); }                   // yields int
+```
+
+`task<T>[]` and a bare `task[]` are different types, so passing one where the other is expected is an error rather than a silent void. A `task[]` local still refines itself from its first `push`, and `task<int>` is rejected for result types with no value to box (a nested task, array, map or `void`).
+
 **Tasks in arrays (3.8.9).** A `horseback` expression is itself a value, so tasks can be gathered into a `task[]` and waited on in a loop. The array element type tracks the job's result type, so `wait(t)` returns it directly:
 
 ```java

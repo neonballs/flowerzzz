@@ -309,6 +309,10 @@ checkerr e_taskarr_mix "task of string"
 # a task variable pushed into a task[] is boxed into the uniform handle, so
 # wait/pop/wait_any/forall all see the right shape and the right result type
 checkclean t_taskarr_var $'9\n25\n36\n29'
+# task<T> names a task's result type, so a task array can cross into a
+# skeleton field and still yield a value from wait()
+checkclean t_tasktyped $'0\n10\n20'
+checkerr e_tasktyped_void 'a task of int'
 # arrays are shared into horseback jobs and copy-on-write on the first
 # mutating owner, so no deep copy is paid and the job keeps its snapshot
 checkclean t_sharecow $'owner len: 7\njob sum: 15'

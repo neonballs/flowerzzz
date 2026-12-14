@@ -1,3 +1,25 @@
+## 5.5.0 — `task<T>`, so a task array can say what it carries
+
+`task[]` in a type position meant `task of void[]` and there was no way to
+write anything else: `task of int` does not parse, `task<T>` did not parse.
+A local `exists task[]` inferred its element type from the first `push`, but
+the moment the array went into a skeleton field, a parameter or a return type
+the result type was erased, and every `wait` on the way out was void:
+
+```
+error[FZ0003]: this expression produces no value
+  --> newnew.fz:22:1
+   |
+ 22 |     println(wait(i));
+```
+
+`task<T>` is now a type: `task<int>[]` is a task array whose `wait` yields an
+`int`, and it survives fields, parameters, returns and `pop`/`push`/`remove_at`
+unchanged. `task<int>[]` and `task[]` are distinct types — pushing a
+`task of void` into a `task<int>[]` is a compile error, not a silent void at
+the far end. Result types with nothing to box (nested task, array, map, void)
+are rejected with a pointed message.
+
 ## 5.4.0 — a field target knows its type, errors name their file, no C name is reserved
 
 `my.tasks = []` in a constructor was a compile error even though `tasks` is

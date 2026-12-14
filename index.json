@@ -1,5 +1,5 @@
 {
- "version": "5.4.0",
+ "version": "5.5.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1414,7 +1414,7 @@
    "owner": "global",
    "sig": "metal forge(proc, metal, ...)",
    "meaning": "run proc once per element, return a new metal",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -1604,7 +1604,7 @@
    "owner": "global",
    "sig": "bool is_done(task)",
    "meaning": "true once a sent task has finished",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -1667,7 +1667,7 @@
    "owner": "global",
    "sig": "string metal_device()",
    "meaning": "the card's name, or why there is not one",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -1678,7 +1678,7 @@
    "owner": "global",
    "sig": "int metal_len(metal)",
    "meaning": "element count",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -1689,7 +1689,7 @@
    "owner": "global",
    "sig": "metal metal_of(int[] or int64[] or float[])",
    "meaning": "int[], int64[] or float[] onto the card",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2020,7 +2020,7 @@
    "owner": "global",
    "sig": "void send_off(task)",
    "meaning": "start a task that was built but never sent",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2130,7 +2130,7 @@
    "owner": "global",
    "sig": "T[] thaw(metal)",
    "meaning": "download as whatever the destination declares",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2141,7 +2141,7 @@
    "owner": "global",
    "sig": "float[] thaw_float(metal)",
    "meaning": "download as float[]",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2152,7 +2152,7 @@
    "owner": "global",
    "sig": "int64[] thaw_i64(metal)",
    "meaning": "download as int64[]",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2163,7 +2163,7 @@
    "owner": "global",
    "sig": "int[] thaw_int(metal)",
    "meaning": "download as int[]",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []
@@ -2263,7 +2263,7 @@
    "owner": "global",
    "sig": "int wait_any(task[] or task, ...)",
    "meaning": "index of whichever task finishes first, or -1",
-   "section": "Control flow",
+   "section": "Naming the result type",
    "file": "fz.1",
    "returns": "",
    "args": []

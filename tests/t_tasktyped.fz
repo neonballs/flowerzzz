@@ -1,0 +1,18 @@
+// task<T>: a task array that names its result type, so it can live in a
+// skeleton field and still hand back a value from wait().
+overt k(int x) : int { return x * 10; }
+
+overt skeleton Pool {
+	hermetic task<int>[] jobs;
+	overt Pool() { my.jobs = []; }
+	overt put(task<int>[] j) : void { free(my.jobs); my.jobs = j; }
+	overt run() : task<int>[] { return my.jobs; }
+}
+
+exists task<int>[] a = [];
+for (exists int i = 0; i < 3; i = i + 1) { a.push(task k(i)); }
+exists Pool p = new Pool();
+p.put(a);
+exists task<int>[] b = p.run();
+forall t in b { println(wait(t)); }
+free(a); free(b); free(p);

@@ -1,0 +1,3 @@
+overt k(int x) : void { }
+exists task<int>[] a = [];
+a.push(task k(1));
