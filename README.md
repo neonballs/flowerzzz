@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **5.3.0**.
+Current version: **5.4.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -202,6 +202,8 @@ overt add(int a, int b) : int {
 ```
 
 No `fn` or `func` keyword — visibility, name, parameters, a colon, a return type, and a body. **Omit the colon and return type, and the return type defaults to `void`**.
+
+A procedure is emitted into C as `fz_<name>`, the same namespace the runtime header fills. If you name a procedure after something the runtime already owns (`total`, `alloc`, `live`, …), it is quietly stepped aside to `fz_u_<name>`; nothing is reserved and the program builds (5.4.0).
 
 ## Types
 
@@ -1364,7 +1366,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v5.3.0
+## What's not in v5.4.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
@@ -1386,7 +1388,7 @@ fz                    CLI wrapper script
 runtime/fz_runtime.h  C runtime: strings, arrays, maps, thread pool, alloc registry
 examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
                       blacksmith, threeways, etc.)
-tests/run_tests.sh    test suite
+tests/run_tests.sh    test suite (fails on any leaked allocation - the leak report is kept, not discarded)
 man/fz.1              compiler manual page
 man/fzlib.7           library reference manual page
 docs/INTERNALS.md     compiler internals documentation

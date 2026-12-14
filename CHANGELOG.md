@@ -1,4 +1,4 @@
-## unreleased — a field target knows its type, and errors name their own file
+## 5.4.0 — a field target knows its type, errors name their file, no C name is reserved
 
 `my.tasks = []` in a constructor was a compile error even though `tasks` is
 declared `task[]`:
@@ -24,8 +24,6 @@ could not use - `wait` said "wait needs a task variable" about an element of a
 task array. A written `task[]` is now the uniform handle type the array
 actually stores, and a void task pushed into an array teaches it that much.
 
-## unreleased — the test suite now catches leaks
-
 The runner invoked every test as `--run 2>/dev/null`, and `fz_leak_report()`
 prints to stderr. The leak report was therefore discarded for every test in the
 suite: a program could leak and the run stayed green, and a leak only became
@@ -36,8 +34,6 @@ The runner now re-runs each `tests/t_*.fz` once more and fails on any leak.
 `t_i64arr`, `t_libs` and `t_newlibs` are throwaway test programs that allocate
 and do not free at exit; they are allow-listed explicitly rather than silently
 tolerated.
-
-## unreleased — user procs no longer collide with the runtime's C namespace
 
 User procedures are emitted into C as `fz_<name>`, the same namespace the
 runtime header fills with 548 helpers and counters. A procedure called `total`
