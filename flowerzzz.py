@@ -657,7 +657,13 @@ class Parser:
                             '`metal`, `T[]`, `map[K, V]`, a skeleton name or a '
                             'trait name'])
         while self.at('['):
-            self.adv(); self.expect(']'); ty = ('array', ty)
+            self.adv(); self.expect(']')
+            if ty == ('task', ('void',), ''):
+                # an array holds tasks as the uniform handle, so a declared
+                # task[] is that handle type - pop, push and wait(tasks[i])
+                # then know what they are looking at
+                ty = ('task', ('void',), 'FzTaskH')
+            ty = ('array', ty)
         return ty
 
     def parse_params(self):
@@ -2194,6 +2200,11 @@ class Compiler:
         if t[0] == 'task':
             if t[1] == ('void',) and vt[1] != ('void',):
                 return ('task', vt[1]) + tuple(vt[2:])
+            if (len(t) < 3 or t[2] != 'FzTaskH') and len(vt) > 2 \
+                    and vt[2] == 'FzTaskH':
+                # a void task still arrives as a handle the array owns; learn
+                # that much, or `wait(tasks[i])` cannot tell it is one
+                return ('task', t[1], 'FzTaskH')
             return None
         if t[0] == 'array':
             r = Compiler.bind_task_result(t[1], vt[1])
@@ -4029,10 +4040,31 @@ class Compiler:
             # an assignment has a shape to take
             tgt = node['target']
             want = None
+            pre = None
             if tgt['t'] == 'Var':
                 _slot = env.get(tgt['name'])
                 if _slot is not None:
                     want = _slot[0]
+            elif tgt['t'] == 'Field':
+                # a field target knows its type as well as a variable does:
+                # read the skeleton first so `my.tasks = []` has a shape for
+                # the [] to take. The branch below reuses what we read here.
+                oc, ot, otmp = self.expr(tgt['obj'], env)
+                self.need(oc, tgt['obj'])
+                if ot[0] == 'class':
+                    _fs = self.field_of(ot[1], tgt['name'], node['line'])
+                    self.check_vis(_fs, ot[1], env, node['line'])
+                    want = _fs['type']
+                    pre = (oc, ot, otmp)
+            elif tgt['t'] == 'Index':
+                # same for an element: the container says what goes in it
+                oc, ot, otmp = self.expr(tgt['obj'], env)
+                self.need(oc, tgt['obj'])
+                if ot[0] == 'array':
+                    want = ot[1]
+                elif ot[0] == 'map':
+                    want = ot[2]
+                pre = (oc, ot, otmp)
             c, ct, tmp = self.expr(node['value'], env, want)
             self.need(c, node['value'])
             alias = node['value'] == tgt          # x = x, d.f = d.f, a[i] = a[i]
@@ -4066,8 +4098,11 @@ class Compiler:
                     self.emit(free_stmt(cn, tt))
                 self.emit('%s = %s;' % (cn, widen(c, ct, tt)))
             elif tgt['t'] == 'Field':
-                oc, ot, otmp = self.expr(tgt['obj'], env)
-                self.need(oc, tgt['obj'])
+                if pre is not None:
+                    oc, ot, otmp = pre
+                else:
+                    oc, ot, otmp = self.expr(tgt['obj'], env)
+                    self.need(oc, tgt['obj'])
                 if ot[0] != 'class':
                     raise FzError("only a skeleton has fields", node['line'])
                 fs = self.field_of(ot[1], tgt['name'], node['line'])
@@ -4092,8 +4127,11 @@ class Compiler:
                     self.emit(free_stmt('%s->f_%s' % (o, tgt['name']), fs['type']))
                 self.emit('%s->f_%s = %s;' % (o, tgt['name'], c))
             elif tgt['t'] == 'Index':
-                oc, ot, otmp = self.expr(tgt['obj'], env)
-                self.need(oc, tgt['obj'])
+                if pre is not None:
+                    oc, ot, otmp = pre
+                else:
+                    oc, ot, otmp = self.expr(tgt['obj'], env)
+                    self.need(oc, tgt['obj'])
                 if ot[0] == 'map':
                     if not assignable(ot[2], ct):
                         raise FzError("a %s holds %s, not %s"
@@ -6281,6 +6319,7 @@ def main():
     # ---- code generation
     if a.debug:
         DEBUG_LINES.append(1)       # the emitter checks this while it runs
+    comp = None
     try:
         items = expand_uses(items, a.file)
         comp = Compiler(items, a.file)
@@ -6288,6 +6327,10 @@ def main():
         comp.default_threads = a.threads
         csrc = comp.generate()
     except FzError as e:
+        # an error raised while compiling a use'd file has no file of its own
+        # on the exception; it belongs to whatever item was being compiled
+        if e.fname is None and comp is not None:
+            e.fname = getattr(comp, 'curfile', None)
         sys.stderr.write(format_error(e, a.file) + '\n')
         code = error_code(e.msg)
         if code != 'FZ0000':

@@ -1,3 +1,29 @@
+## unreleased — a field target knows its type, and errors name their own file
+
+`my.tasks = []` in a constructor was a compile error even though `tasks` is
+declared `task[]`:
+
+```
+error[FZ0003]: cannot tell what type an empty [] is - give it a value, or declare the type it goes into
+```
+
+Only a `Var` target fed its type to the right-hand side; a field target
+(`d.xs = []`) and an element target (`grid[1] = []`) did not. Both now read
+the container first, hand the element type to the value, and reuse what they
+read instead of compiling the container expression twice.
+
+The same error also pointed at the wrong file: it said `newnew.fz:4` for a
+line that lives in a `use`d file, because an error raised while compiling an
+imported item carries no file of its own and the frame fell back to the main
+one. The compiler now stamps `curfile` onto the error before it is printed, so
+the frame opens the file the line really is in.
+
+A declared `task[]` was the void task type with no handle name, so
+`tasks.pop()` handed back something `push`, `send_off` and `wait(tasks[i])`
+could not use - `wait` said "wait needs a task variable" about an element of a
+task array. A written `task[]` is now the uniform handle type the array
+actually stores, and a void task pushed into an array teaches it that much.
+
 ## unreleased — the test suite now catches leaks
 
 The runner invoked every test as `--run 2>/dev/null`, and `fz_leak_report()`

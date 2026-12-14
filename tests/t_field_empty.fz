@@ -1,0 +1,19 @@
+// a field or element target knows its type, so an empty [] on the right of
+// an assignment has a shape to take
+overt skeleton Box {
+	overt int[] xs;
+	overt Box() { my.xs = []; }
+}
+
+exists Box b = new Box();
+println(b.xs.len);
+b.xs = [1, 2, 3];
+println(b.xs.len);
+
+exists int[][] grid = [[1], [2, 3]];
+grid[1] = [];
+println(grid[1].len);
+println(grid.len);
+
+free(b);
+free(grid);

@@ -1,0 +1,32 @@
+// a declared task[] is an array of handles: pop, send_off, wait_any and
+// wait(tasks[i]) all work on it, and a field can hold one
+overt job(int x) : void { sleep(5); }
+
+overt skeleton Pool {
+	hermetic task[] jobs;
+	overt Pool() { my.jobs = []; }
+	overt put(int x) : void { my.jobs.push(task job(x)); }
+	overt run(int n) : int {
+		exists task[] live = [];
+		exists int done = 0;
+		for (exists int i = 0; i < n; i = i + 1) {
+			live.push(my.jobs.pop());
+			send_off(live[i]);
+		}
+		while (true) {
+			exists int k = wait_any(live);
+			if (k < 0) { break; }
+			wait(live[k]);
+			done++;
+		}
+		free(live);
+		return done;
+	}
+	overt to_string() : string { return "pool " + to_string(my.jobs.len); }
+}
+
+exists Pool p = new Pool();
+for (exists int i = 1; i <= 4; i = i + 1) { p.put(i); }
+println(p.run(4));
+println(p);
+free(p);

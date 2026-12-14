@@ -373,6 +373,8 @@ check t_for $'0 1 2 3 \nt=3\n0,1,\n0 2 4 \nk=2'
 check t_horsefn $'held\n81\nfalse\n16\ndone'
 check t_cname_reserved $'5\n10\n6\n4'
 
+check t_field_empty $'0\n3\n0\n2'
+check t_taskarr_decl $'4\npool 0'
 
 # pool_threads(): env FZ_THREADS beats the baked --threads default, which beats
 # one-per-core. Probe all three rungs against a fixed expectation.

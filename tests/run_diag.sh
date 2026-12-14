@@ -300,5 +300,21 @@ else
   echo "  FAIL  diag_explain_footer"; printf '%s\n' "$got" | sed 's/^/        | /'; fail=$((fail+1))
 fi
 
+# ---- an error inside a use'd file names that file, not the importer
+cat > "$T/ulib.fz" <<'EOF'
+overt bad() : int { return nosuch; }
+EOF
+cat > "$T/useimp.fz" <<'EOF'
+use "ulib.fz";
+println(bad());
+EOF
+got=$(python3 flowerzzz.py --no-warn "$T/useimp.fz" --check 2>&1)
+if printf '%s' "$got" | grep -qF 'ulib.fz:1'; then
+  echo "  PASS  diag_use_file"; pass=$((pass+1))
+else
+  echo "  FAIL  diag_use_file (expected the frame to name ulib.fz)"
+  printf '%s\n' "$got" | sed 's/^/        | /'; fail=$((fail+1))
+fi
+
 echo "  $pass passed, $fail failed"
 [ $fail -eq 0 ]

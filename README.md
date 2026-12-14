@@ -287,7 +287,7 @@ silently give you zero.
 
 ### Arrays (`T[]`)
 
-Arrays are growable and may hold any type, including skeletons (`Dog[]`) and nested arrays (`int[][]`). An empty array literal `[]` infers its element type from context (declaration, assignment, argument, or return); a bare `[]` with no type context is a compile error.
+Arrays are growable and may hold any type, including skeletons (`Dog[]`) and nested arrays (`int[][]`). An empty array literal `[]` infers its element type from context (declaration, argument, return, or the target of an assignment — a variable, a field `d.xs = []`, or an element `grid[i] = []`); a bare `[]` with no type context is a compile error.
 
 * **Indexing & properties:** `arr[i]` (bounds-checked at runtime), `arr.len`.
 * **Mutation:** `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`, `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.fill(v)`, `arr.sort()` (on `int[]`, `int64[]`, `float[]`, or `string[]`), `arr.shuffle()` (on `int[]`, `int64[]`, or `string[]`).
@@ -559,7 +559,7 @@ Optional SDL2 graphics builtins (`gfx_begin`, `gfx_clear`, `gfx_rect`, `gfx_pixe
 
 ## Diagnostics & Warnings
 
-Errors and warnings include diagnostic codes (`FZ0001`–`FZ0008`), source spans, carets, and suggestions (`did you mean ...?`). Use `fz --explain CODE` (e.g., `fz --explain FZ0003`) for detailed explanations.
+Errors and warnings include diagnostic codes (`FZ0001`–`FZ0008`), source spans, carets, and suggestions (`did you mean ...?`). Use `fz --explain CODE` (e.g., `fz --explain FZ0003`) for detailed explanations. An error in a file pulled in with `use` names that file in the `-->` line, not the file that imported it.
 
 | code | category |
 | --- | --- |
@@ -689,7 +689,7 @@ println(to_string(wait(live[0])));      // 16
 free(live);
 ```
 
-`push`, `insert` and array literals (`task[] jobs = [first];`) all box for you, and the element type keeps the job's result type — so `wait(jobs[i])`, `pop()` and `remove(i)` all return the value directly. One rule still bites: `horseback` **starts** the job, so `send_off` on it afterwards aborts with "task was already sent off". Use `task f(x)` for anything you intend to send later.
+`push`, `insert` and array literals (`task[] jobs = [first];`) all box for you, and the element type keeps the job's result type — so `wait(jobs[i])`, `pop()` and `remove(i)` all return the value directly. A `task[]` stores the uniform handle, so an element taken back out with `pop()` or `remove(i)` is still a task: `send_off(jobs.pop())`, `wait(jobs[i])`, `wait_any(jobs)` and a `task[]` field all work, including when the job returns nothing. One rule still bites: `horseback` **starts** the job, so `send_off` on it afterwards aborts with "task was already sent off". Use `task f(x)` for anything you intend to send later.
 
 **Building a task without starting it (4.1.0).** A plain call on the right of `exists task` builds the job and stops there. `horseback` is the verb — it means *send it now* — so dropping it means the job exists and has not begun:
 

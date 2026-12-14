@@ -1245,8 +1245,12 @@ An empty array is written
 .B []
 and takes its element type from where it lands: the declared type of
 .BR exists ,
-the parameter it is passed to, or the return type of the procedure it is
-returned from. So
+the parameter it is passed to, the return type of the procedure it is
+returned from, or the target of an assignment - a variable, a field
+.RI ( "d.xs = []" ),
+or an array element
+.RI ( "grid[i] = []" ),
+each of which knows the type of what it holds. So
 .B exists string[] xs = [];
 is an empty
 .BR string[] ,
@@ -1630,7 +1634,19 @@ The element type records the job's result type, so
 .B wait
 on an element yields it directly and
 .B "forall"
-works as usual. Every task in one array must share a result type; mixing a task
+works as usual. The array stores the uniform task handle, so an element taken
+back out with
+.B pop
+or
+.B remove
+is still a task:
+.BR send_off(jobs.pop()) ,
+.BR wait(jobs[i]) ,
+.BR wait_any(jobs)
+and a
+.B task[]
+field all work, including when the job returns nothing. Every task in one
+array must share a result type; mixing a task
 of
 .B int
 with a task of
@@ -1985,7 +2001,12 @@ fz: for more about this, try `fz --explain FZ0002`
 .PP
 The caret is labelled, so the underlined token says what is wrong with it rather
 than only what is wrong with the file. Tabs are expanded before the caret is
-placed, so the column is correct in a tab-indented file.
+placed, so the column is correct in a tab-indented file. An error in a file
+pulled in with
+.B use
+names that file in the
+.B -->
+line, not the file that imported it.
 .PP
 The common mistakes are named rather than reported. A declaration that forgot
 .B exists
