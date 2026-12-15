@@ -1,0 +1,33 @@
+// t_tui_ask - the prompt half of the terminal UI library, driven by stdin.
+// The harness strips the colour codes before comparing.
+
+use "../lib/tui1.fz";
+
+overt main() : void {
+	exists string name = ask_default("name", "anon");
+	println("name=" + name);
+	free(name);
+
+	exists string nick = ask_default("nick", "anon");
+	println("nick=" + nick);
+	free(nick);
+
+	exists bool a = confirm("sure?");
+	println("a=" + to_string(a));
+
+	exists bool b = confirm_yes("really?");
+	println("b=" + to_string(b));
+
+	exists bool c = confirm("sure?");
+	println("c=" + to_string(c));
+
+	exists int n = prompt_int("count", 1, 5);
+	println("n=" + to_string(n));
+
+	exists string[] opts = ["alpha", "beta", "gamma"];
+	exists int pick = select_menu("pick", opts);
+	println("pick=" + to_string(pick) + " " + opts[pick]);
+	free(opts);
+}
+
+main();

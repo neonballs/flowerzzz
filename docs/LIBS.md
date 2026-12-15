@@ -1,6 +1,6 @@
 # The flowerzzz libraries
 
-Twenty-five libraries under `lib/`, three of which are the proof checker. None of
+Twenty-six libraries under `lib/`, three of which are the proof checker. None of
 them is a builtin: every one is ordinary flowerzzz that compiles to the same auditable
 C as your own code. Read them, fork them, copy a function out — that is the
 point of the language.
@@ -411,6 +411,58 @@ free(t); free(g);
 +-------+---+
 | alpha | 1 |
 +-------+---+
+```
+
+---
+
+## tui1 — terminal UI
+
+Colour, cursor movement, boxes, progress bars, spinners and prompts. Two ways to
+colour text: the code itself (`ansi_red()`, an owned string) or the text already
+wrapped (`red("hi")`). Everything that returns a string is owned — `free()` it.
+Everything that prints allocates nothing for you. Skeletons own their fields:
+`free(bar)` when done.
+
+| function | result |
+|---|---|
+| `ansi_red()` … `ansi_bright_white()`, `ansi_bg_*()` | the SGR escape as an owned string |
+| `sgr(n)`, `fg256(n)`, `bg256(n)`, `rgb(r, g, b)`, `bg_rgb(r, g, b)` | any code, 256-colour or 24-bit |
+| `paint(code, text)`, `bold/dim/italic/underline/reverse/red/…` | text wrapped in the code + reset |
+| `strip_ansi(s)`, `visible_len(s)` | ANSI-aware measuring |
+| `truncate_visible(s, w, ell)`, `pad_visible_right/left(s, w)`, `center_text(s, w)` | ANSI-aware cutting and padding |
+| `cursor_up/down/left/right(n)`, `move_to(r, c)`, `clear_line()`, `clear_screen()`, `alt_screen_on/off()` | cursor and screen |
+| `badge_line(tag, code, msg)`, `badge(...)`, `ok/warn/err/info/note/debug(msg)` | tagged status lines |
+| `hrule(w)`, `divider(label, w)`, `kv(key, val, key_width)` | rules and aligned key/value lines |
+| `box_text(title, lines)`, `box_lines(title, lines)`, `box(title, body)`, `banner(title, sub)` | boxes and banners |
+| `progress_line(label, cur, total, w)`, `percent(cur, total)` | a bar as a plain string |
+| `ProgressBar(label, total, w)` | skeleton: `render`, `render_at`, `tick`, `inc`, `finish`, `set_chars`, `set_accent`, `set_row` |
+| `PacmanBar(label, total, w)` | skeleton: the Arch ILoveCandy bar (`C`/`c` chomping through `o` pellets) |
+| `Spinner(label)` | skeleton: `step`, `spin(n)`, `done(msg)`, `fail(msg)`, `set_preset("dots"|"arc"|"clock")` |
+| `ask(msg)`, `ask_default(msg, def)`, `prompt_int(msg, lo, hi)` | prompts; the answer is owned |
+| `confirm(msg)` `[y/N]`, `confirm_yes(msg)` `[Y/n]` | yes/no |
+| `select_menu(title, options)` | numbered menu, returns the 0-based index |
+| `checklist_text(title, items, states)`, `checklist(...)` | `[X]` / `[ ]` lines |
+| `tui_demo()` | a tour of the whole file |
+
+Bars and spinners draw at an absolute row with one `\x1b[row;1H\x1b[2K` write, so
+several can run at once without tearing each other's lines — give each its own
+`set_row(n)`.
+
+```java
+use "lib/tui1.fz";
+
+exists ProgressBar bar = new ProgressBar("render", 4, 20);
+bar.set_row(2);
+bar.render(2);                    // 50%
+free(bar);
+
+exists Spinner sp = new Spinner("thinking");
+sp.set_preset("arc");
+sp.spin(2);
+sp.done("done");                  // clears the line, prints [OK]
+free(sp);
+
+println(progress_line("load", 3, 4, 20));   // a plain owned string
 ```
 
 ---

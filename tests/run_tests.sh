@@ -126,6 +126,19 @@ checkin() {
     fail=$((fail+1))
   fi
 }
+# like checkin, but SGR colour codes are stripped from the output first
+checkin_plain() {
+  local name="$1" input="$2" expect="$3" got
+  got=$(printf "$input" | python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+  if [ "$got" = "$expect" ]; then
+    echo "  PASS  $name"; pass=$((pass+1))
+  else
+    echo "  FAIL  $name"
+    echo "        expected: $(echo "$expect" | tr '\n' '|')"
+    echo "        got:      $(echo "$got" | tr '\n' '|')"
+    fail=$((fail+1))
+  fi
+}
 checkex() {
   local name="$1" expect="$2" got err
   err=$(python3 flowerzzz.py --no-warn "examples/$name.fz" --run 2>&1 >/tmp/fz_ex_out)
@@ -265,6 +278,8 @@ check t_old     $'105'
 # the utility libraries
 check t_newlibs $'flag ok=true v=true n=true out=o.txt pos=2\nflag err=true missing value for --out\nfs file=true size=0\nfs gone=true\n  [PASS] add\n  [FAIL] str -> str: expected "b", got "a"\nsuite: 1/2 passed\ntestx clean=false\nurl https example.com 8080 /a/b top y=hi there\nenc=a%20b%26c\npool sum=499500 max=999 min=0 count7=1\ncsv rows=2 who=Doe, Jane round=true\njson ok=true a=1 b1=2 type=object keys=2 built={"name":"alpha","n":7}\npretty lines=4'
 check t_libs $'gcd(48,18)=6 lcm(4,6)=12\nprime(97)=true prime(91)=false\nprimes<20=2,3,5,7,11,13,17,19\nbinom(10,3)=120 modpow(2,100,1000)=376\n255 base16=ff\n1994 roman=MCMXCIV\nThe Quick Brown Fox\nhello_world_now\nhelloWorldNow\nhello-world-2026\nlevenshtein(kitten,sitting)=3\nabc...\n1,234,567\n$1,234,567.89\n3.142\n1.5 KB\n22nd\n1h 2m 5s\nemail=truefalse\nipv4=truefalse\nuuid=true\nluhn=truefalse\nurl=truefalse\nsorted=1,3,5,9\ntake2=5,3\nrot1=3,9,1,5\nmean=4.50\nstddev=3.416\nleap2024=true leap1900=false\nroundtrip=2026-12-07\nweekday=Monday\nplus30=2027-01-06\n/a/c/d\n/usr/bin\nc\naGVsbG8gd29ybGQ=\nhello world\nrand=89,30\ncsv rows=2 cell=x,y\na,b\n1,"x,y"\n+---+---+\n| k | v |\n+---+---+\n| a | 1 |\n+---+---+\njson ok=true\nname=alpha\nn=42\ntags=2\nemit={"name":"alpha","n":42,"tags":["a","b"]}\ndone'
+check t_tui $'red=<E>[31m\nreset=<E>[0m\nbright=<E>[96m\nbg=<E>[43m\nsgr=<E>[7m\nfg256=<E>[38;5;255m\nrgb=<E>[38;2;1;2;3m\nbold=<E>[1mhi<E>[0m\npaint=<E>[32mok<E>[0m\nwrap=<E>[34mb<E>[0m\nvisible=5\ncut=<E>[31mhello...<E>[0m\npadlen=5\n[  hi  ]\nbadge=<E>[1m<E>[36m[TAG]<E>[0m msg\n--- mid ---\n-----\n+------------+\n| T          |\n+------------+\n| one        |\n| two longer |\n+------------+\n+-------+\n| multi |\n+-------+\n| a     |\n| b     |\n+-------+\nbar=load [<E>[32m##<E>[0m------]  25%\npct=75 100\npb=bar [<E>[32m<E>[0m........]   0%\npb2=next [<E>[32m<E>[0m........]   0%\npac=pac [<E>[1m<E>[33mC<E>[0m o  o  o ]   0%\n| spin\n· spin\nchecklist=<E>[1mlist<E>[0m\n  <E>[32m[X]<E>[0m a\n  <E>[31m[ ]<E>[0m b\n\ndone\n'
+checkin_plain t_tui_ask 'tam\n\n\nyes\nmaybe\n\n3\nx\n9\n2\n' $'name [anon]:  name=tam\nnick [anon]:  nick=anon\nsure? [y/N] a=false\nreally? [Y/n] b=true\nsure? [y/N] [WARN] Please answer \'y\' or \'n\'.\nsure? [y/N] c=false\ncount [1..5]:  n=3\npick\n  1) alpha\n  2) beta\n  3) gamma\nSelect [1-3]: [ERR] Invalid selection. Try again.\nSelect [1-3]: [ERR] Invalid selection. Try again.\nSelect [1-3]: pick=1 beta\n'
 check t_output  $'load.. done\nx=42\nabc\n3.5\ntrue'
 checkexit t_exit 3 $'before'
 checkexit t_exit0 0 $'before'

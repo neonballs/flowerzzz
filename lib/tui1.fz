@@ -1,0 +1,1226 @@
+// lib/tui1.fz - terminal UI: colour, cursor, boxes, bars, spinners, prompts.
+//
+// use "lib/tui1.fz";
+//
+// Two ways to colour text, both here so you never have to remember an escape:
+//
+//   ansi_red()      the code itself      "\x1b[31m"        (free() it)
+//   red("hi")       the text wrapped     "\x1b[31mhi\x1b[0m"
+//
+// Everything that returns a string hands you an owned value: free() it.
+// Everything that prints (badge, ok, box, render, ...) allocates nothing you
+// have to release. Skeletons own their fields; free(bar) when you are done.
+//
+// A tour of the whole file: tui_demo();
+
+// --- colour codes -----------------------------------------------------------
+
+// any SGR code: sgr(1) bold, sgr(31) red, sgr(41) red background
+overt sgr(int code) : string {
+	exists string n = to_string(code);
+	exists string out = "\x1b[" + n + "m";
+	free(n);
+	return out;
+}
+
+overt ansi_reset() : string { return "\x1b[0m"; }
+overt ansi_bold() : string { return "\x1b[1m"; }
+overt ansi_dim() : string { return "\x1b[2m"; }
+overt ansi_italic() : string { return "\x1b[3m"; }
+overt ansi_underline() : string { return "\x1b[4m"; }
+overt ansi_blink() : string { return "\x1b[5m"; }
+overt ansi_reverse() : string { return "\x1b[7m"; }
+overt ansi_hidden() : string { return "\x1b[8m"; }
+overt ansi_strike() : string { return "\x1b[9m"; }
+
+overt ansi_black() : string { return "\x1b[30m"; }
+overt ansi_red() : string { return "\x1b[31m"; }
+overt ansi_green() : string { return "\x1b[32m"; }
+overt ansi_yellow() : string { return "\x1b[33m"; }
+overt ansi_blue() : string { return "\x1b[34m"; }
+overt ansi_magenta() : string { return "\x1b[35m"; }
+overt ansi_cyan() : string { return "\x1b[36m"; }
+overt ansi_white() : string { return "\x1b[37m"; }
+
+overt ansi_bright_black() : string { return "\x1b[90m"; }
+overt ansi_bright_red() : string { return "\x1b[91m"; }
+overt ansi_bright_green() : string { return "\x1b[92m"; }
+overt ansi_bright_yellow() : string { return "\x1b[93m"; }
+overt ansi_bright_blue() : string { return "\x1b[94m"; }
+overt ansi_bright_magenta() : string { return "\x1b[95m"; }
+overt ansi_bright_cyan() : string { return "\x1b[96m"; }
+overt ansi_bright_white() : string { return "\x1b[97m"; }
+
+overt ansi_bg_black() : string { return "\x1b[40m"; }
+overt ansi_bg_red() : string { return "\x1b[41m"; }
+overt ansi_bg_green() : string { return "\x1b[42m"; }
+overt ansi_bg_yellow() : string { return "\x1b[43m"; }
+overt ansi_bg_blue() : string { return "\x1b[44m"; }
+overt ansi_bg_magenta() : string { return "\x1b[45m"; }
+overt ansi_bg_cyan() : string { return "\x1b[46m"; }
+overt ansi_bg_white() : string { return "\x1b[47m"; }
+
+overt ansi_bg_bright_black() : string { return "\x1b[100m"; }
+overt ansi_bg_bright_red() : string { return "\x1b[101m"; }
+overt ansi_bg_bright_green() : string { return "\x1b[102m"; }
+overt ansi_bg_bright_yellow() : string { return "\x1b[103m"; }
+overt ansi_bg_bright_blue() : string { return "\x1b[104m"; }
+overt ansi_bg_bright_magenta() : string { return "\x1b[105m"; }
+overt ansi_bg_bright_cyan() : string { return "\x1b[106m"; }
+overt ansi_bg_bright_white() : string { return "\x1b[107m"; }
+
+// 256-colour palette: 0-15 the base 16, 16-231 the cube, 232-255 greys
+overt fg256(int n) : string {
+	exists string ns = to_string(clamp(n, 0, 255));
+	exists string out = "\x1b[38;5;" + ns + "m";
+	free(ns);
+	return out;
+}
+
+overt bg256(int n) : string {
+	exists string ns = to_string(clamp(n, 0, 255));
+	exists string out = "\x1b[48;5;" + ns + "m";
+	free(ns);
+	return out;
+}
+
+// 24-bit colour
+overt rgb(int r, int g, int b) : string {
+	exists string rs = to_string(clamp(r, 0, 255));
+	exists string gs = to_string(clamp(g, 0, 255));
+	exists string bs = to_string(clamp(b, 0, 255));
+	exists string out = "\x1b[38;2;" + rs + ";" + gs + ";" + bs + "m";
+	free(rs);
+	free(gs);
+	free(bs);
+	return out;
+}
+
+overt bg_rgb(int r, int g, int b) : string {
+	exists string rs = to_string(clamp(r, 0, 255));
+	exists string gs = to_string(clamp(g, 0, 255));
+	exists string bs = to_string(clamp(b, 0, 255));
+	exists string out = "\x1b[48;2;" + rs + ";" + gs + ";" + bs + "m";
+	free(rs);
+	free(gs);
+	free(bs);
+	return out;
+}
+
+// --- wrapping text ----------------------------------------------------------
+
+// paint(code, text) -> code + text + reset. The general form.
+overt paint(string code, string text) : string {
+	exists string rst = ansi_reset();
+	exists string out = code + text + rst;
+	free(rst);
+	return out;
+}
+
+// old name, kept so nothing that used it breaks
+overt wrap_color(string color_code, string text) : string {
+	return paint(color_code, text);
+}
+
+overt bold(string text) : string { return paint("\x1b[1m", text); }
+overt dim(string text) : string { return paint("\x1b[2m", text); }
+overt italic(string text) : string { return paint("\x1b[3m", text); }
+overt underline(string text) : string { return paint("\x1b[4m", text); }
+overt reverse(string text) : string { return paint("\x1b[7m", text); }
+overt black(string text) : string { return paint("\x1b[30m", text); }
+overt red(string text) : string { return paint("\x1b[31m", text); }
+overt green(string text) : string { return paint("\x1b[32m", text); }
+overt yellow(string text) : string { return paint("\x1b[33m", text); }
+overt blue(string text) : string { return paint("\x1b[34m", text); }
+overt magenta(string text) : string { return paint("\x1b[35m", text); }
+overt cyan(string text) : string { return paint("\x1b[36m", text); }
+overt white(string text) : string { return paint("\x1b[37m", text); }
+overt gray(string text) : string { return paint("\x1b[90m", text); }
+
+// --- measuring and cutting (ANSI-aware) -------------------------------------
+
+// remove every ESC[...<final> sequence from s
+overt strip_ansi(string s) : string {
+	exists string out = "";
+	exists int i = 0;
+	exists int n = s.len;
+	while (i < n) {
+		exists int b = s.byte_at(i);
+		if (b == 27 && i + 1 < n && s.byte_at(i + 1) == 91) {
+			i = i + 2;
+			while (i < n) {
+				exists int c = s.byte_at(i);
+				i = i + 1;
+				if (c >= 64 && c <= 126) { break; }
+			}
+		} else {
+			exists string ch = s[i];
+			out += ch;
+			free(ch);
+			i = i + 1;
+		}
+	}
+	return out;
+}
+
+// how many columns s takes up on screen
+overt visible_len(string s) : int {
+	exists string plain = strip_ansi(s);
+	exists int n = plain.len;
+	free(plain);
+	return n;
+}
+
+// cut to width visible columns, keeping the escapes, appending ellipsis
+overt truncate_visible(string s, int width, string ellipsis) : string {
+	if (width <= 0) { return ""; }
+	if (visible_len(s) <= width) { return s.copy(); }
+	exists int keep = width - visible_len(ellipsis);
+	if (keep < 0) { keep = 0; }
+	exists string out = "";
+	exists int i = 0;
+	exists int shown = 0;
+	exists int n = s.len;
+	while (i < n && shown < keep) {
+		exists int b = s.byte_at(i);
+		if (b == 27 && i + 1 < n && s.byte_at(i + 1) == 91) {
+			exists int start = i;
+			i = i + 2;
+			while (i < n) {
+				exists int c = s.byte_at(i);
+				i = i + 1;
+				if (c >= 64 && c <= 126) { break; }
+			}
+			exists string seq = s.substr(start, i);
+			out += seq;
+			free(seq);
+		} else {
+			exists string ch = s[i];
+			out += ch;
+			free(ch);
+			shown = shown + 1;
+			i = i + 1;
+		}
+	}
+	out += ellipsis;
+	exists string rst = ansi_reset();
+	out += rst;
+	free(rst);
+	return out;
+}
+
+// pad on the right until width visible columns (never cuts)
+overt pad_visible_right(string s, int width) : string {
+	exists int w = visible_len(s);
+	if (w >= width) { return s.copy(); }
+	exists string sp = " ".repeat(width - w);
+	exists string out = s + sp;
+	free(sp);
+	return out;
+}
+
+overt pad_visible_left(string s, int width) : string {
+	exists int w = visible_len(s);
+	if (w >= width) { return s.copy(); }
+	exists string sp = " ".repeat(width - w);
+	exists string out = sp + s;
+	free(sp);
+	return out;
+}
+
+overt center_text(string s, int width) : string {
+	exists int w = visible_len(s);
+	if (w >= width) { return s.copy(); }
+	exists int total = width - w;
+	exists int left = total / 2;
+	exists int right = total - left;
+	exists string ls = " ".repeat(left);
+	exists string rs = " ".repeat(right);
+	exists string out = ls + s + rs;
+	free(ls);
+	free(rs);
+	return out;
+}
+
+// --- cursor and screen ------------------------------------------------------
+
+overt cursor_hide() : void { print("\x1b[?25l"); flush(); }
+overt cursor_show() : void { print("\x1b[?25h"); flush(); }
+overt cursor_home() : void { print("\x1b[H"); flush(); }
+overt cursor_save() : void { print("\x1b[s"); flush(); }
+overt cursor_restore() : void { print("\x1b[u"); flush(); }
+
+overt cursor_up(int n) : void {
+	if (n > 0) {
+		exists string seq = "\x1b[" + to_string(n) + "A";
+		print(seq);
+		flush();
+		free(seq);
+	}
+}
+
+overt cursor_down(int n) : void {
+	if (n > 0) {
+		exists string seq = "\x1b[" + to_string(n) + "B";
+		print(seq);
+		flush();
+		free(seq);
+	}
+}
+
+overt cursor_right(int n) : void {
+	if (n > 0) {
+		exists string seq = "\x1b[" + to_string(n) + "C";
+		print(seq);
+		flush();
+		free(seq);
+	}
+}
+
+overt cursor_left(int n) : void {
+	if (n > 0) {
+		exists string seq = "\x1b[" + to_string(n) + "D";
+		print(seq);
+		flush();
+		free(seq);
+	}
+}
+
+overt move_to(int row, int col) : void {
+	exists int r = max(1, row);
+	exists int c = max(1, col);
+	exists string rs = to_string(r);
+	exists string cs = to_string(c);
+	exists string seq = "\x1b[" + rs + ";" + cs + "H";
+	print(seq);
+	flush();
+	free(rs);
+	free(cs);
+	free(seq);
+}
+
+overt clear_line() : void { print("\r\x1b[2K"); flush(); }
+overt clear_to_eol() : void { print("\x1b[K"); flush(); }
+overt clear_to_bol() : void { print("\x1b[1K"); flush(); }
+overt clear_screen() : void { print("\x1b[2J\x1b[H"); flush(); }
+overt bell() : void { print("\x07"); flush(); }
+
+// the alternate screen: draw a full-screen app, then give the shell back
+overt alt_screen_on() : void {
+	print("\x1b[?1049h\x1b[H");
+	flush();
+}
+
+overt alt_screen_off() : void {
+	print("\x1b[?1049l");
+	flush();
+}
+
+// --- badges and rules -------------------------------------------------------
+
+// badge_line("TAG", ansi_cyan(), "text") -> the coloured line, no newline
+overt badge_line(string tag, string color_code, string msg) : string {
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+	exists string line = "";
+	line += bld;
+	line += color_code;
+	line += "[";
+	line += tag;
+	line += "]";
+	line += rst;
+	line += " ";
+	line += msg;
+	free(bld);
+	free(rst);
+	return line;
+}
+
+overt badge(string tag, string color_code, string msg) : void {
+	exists string line = badge_line(tag, color_code, msg);
+	println(line);
+	free(line);
+}
+
+overt ok(string msg) : void {
+	exists string c = ansi_green();
+	badge("OK", c, msg);
+	free(c);
+}
+
+overt warn(string msg) : void {
+	exists string c = ansi_yellow();
+	badge("WARN", c, msg);
+	free(c);
+}
+
+overt err(string msg) : void {
+	exists string c = ansi_red();
+	badge("ERR", c, msg);
+	free(c);
+}
+
+overt info(string msg) : void {
+	exists string c = ansi_cyan();
+	badge("INFO", c, msg);
+	free(c);
+}
+
+overt note(string msg) : void {
+	exists string c = ansi_blue();
+	badge("NOTE", c, msg);
+	free(c);
+}
+
+overt debug(string msg) : void {
+	exists string c = ansi_dim();
+	badge("DEBUG", c, msg);
+	free(c);
+}
+
+// a plain rule of '-' across width columns
+overt hrule(int width) : void {
+	exists string line = "-".repeat(max(1, width));
+	println(line);
+	free(line);
+}
+
+// "----- label -----" centred inside total_width, or a bare rule for ""
+overt divider(string label, int total_width) : void {
+	exists int w = max(8, total_width);
+	if (label.len == 0) {
+		exists string line = "-".repeat(w);
+		println(line);
+		free(line);
+		return;
+	}
+	exists string padded = " " + label + " ";
+	if (padded.len >= w) {
+		println(padded);
+		free(padded);
+		return;
+	}
+	exists int rem = w - padded.len;
+	exists int left = rem / 2;
+	exists int right = rem - left;
+	exists string lbar = "-".repeat(left);
+	exists string rbar = "-".repeat(right);
+	exists string out = lbar + padded + rbar;
+	println(out);
+	free(padded);
+	free(lbar);
+	free(rbar);
+	free(out);
+}
+
+// a "key  value" line with the value column aligned at key_width
+overt kv(string key, string value, int key_width) : void {
+	exists int w = max(key_width, visible_len(key));
+	exists string cell = pad_visible_right(key, w);
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+	exists string line = "";
+	line += bld;
+	line += cell;
+	line += rst;
+	line += "  ";
+	line += value;
+	println(line);
+	free(cell);
+	free(bld);
+	free(rst);
+	free(line);
+}
+
+// --- boxes ------------------------------------------------------------------
+
+// the whole box as one owned string, every line ending in \n
+overt box_text(string title, string[] lines) : string {
+	exists int inner = visible_len(title);
+	exists int i = 0;
+	while (i < lines.len) {
+		exists int w = visible_len(lines[i]);
+		if (w > inner) { inner = w; }
+		i = i + 1;
+	}
+	inner = inner + 2;
+	exists string bar = "-".repeat(inner);
+	exists string top = "+" + bar + "+";
+
+	exists string out = "";
+	out += top;
+	out += "\n";
+
+	exists string t_tmp = " " + title;
+	exists string pad_t = pad_visible_right(t_tmp, inner);
+	free(t_tmp);
+	out += "|";
+	out += pad_t;
+	out += "|\n";
+	out += top;
+	out += "\n";
+
+	i = 0;
+	while (i < lines.len) {
+		exists string tmp = " " + lines[i];
+		exists string pad_l = pad_visible_right(tmp, inner);
+		free(tmp);
+		out += "|";
+		out += pad_l;
+		out += "|\n";
+		free(pad_l);
+		i = i + 1;
+	}
+
+	out += top;
+	out += "\n";
+	free(bar);
+	free(top);
+	free(pad_t);
+	return out;
+}
+
+// print a titled box around each line
+overt box_lines(string title, string[] lines) : void {
+	exists string out = box_text(title, lines);
+	print(out);
+	free(out);
+}
+
+// one-call box: body may span several lines
+overt box(string title, string body) : void {
+	exists string[] lines = body.split("\n");
+	box_lines(title, lines);
+	free(lines);
+}
+
+// a double-rule banner with the title over the subtitle
+overt banner(string title, string subtitle) : void {
+	exists int inner = max(visible_len(title), visible_len(subtitle)) + 4;
+	exists string border = "=".repeat(inner);
+
+	exists int t_pad_total = inner - visible_len(title);
+	exists int t_left = t_pad_total / 2;
+	exists int t_right = t_pad_total - t_left;
+	exists string tl = " ".repeat(t_left);
+	exists string tr = " ".repeat(t_right);
+
+	exists int s_pad_total = inner - visible_len(subtitle);
+	exists int s_left = s_pad_total / 2;
+	exists int s_right = s_pad_total - s_left;
+	exists string sl = " ".repeat(s_left);
+	exists string sr = " ".repeat(s_right);
+
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+	exists string top = "+" + border + "+";
+	exists string line1 = "|" + tl + bld + title + rst + tr + "|";
+	exists string line2 = "|" + sl + subtitle + sr + "|";
+
+	println(top);
+	println(line1);
+	println(line2);
+	println(top);
+
+	free(border);
+	free(tl);
+	free(tr);
+	free(sl);
+	free(sr);
+	free(bld);
+	free(rst);
+	free(top);
+	free(line1);
+	free(line2);
+}
+
+// --- progress bars ----------------------------------------------------------
+
+// percent clamped to 0..100, with total 0 treated as "already done"
+overt percent(int current, int total) : int {
+	if (total <= 0) { return 100; }
+	return (clamp(current, 0, total) * 100) / total;
+}
+
+// a bar as a plain owned string - no skeleton, no cursor movement
+//   println(progress_line("load", 3, 4, 20));
+overt progress_line(string label, int current, int total, int width) : string {
+	exists int tot = max(1, total);
+	exists int w = max(5, width);
+	exists int cur = clamp(current, 0, tot);
+	exists int filled = (cur * w) / tot;
+	exists int empty = w - filled;
+	exists int pct = (cur * 100) / tot;
+
+	exists string f_str = "#".repeat(filled);
+	exists string e_str = "-".repeat(empty);
+	exists string pct_raw = to_string(pct);
+	exists string pct_str = pad_left(pct_raw, 3, " ");
+	exists string grn = ansi_green();
+	exists string rst = ansi_reset();
+
+	exists string line = "";
+	line += label;
+	line += " [";
+	line += grn;
+	line += f_str;
+	line += rst;
+	line += e_str;
+	line += "] ";
+	line += pct_str;
+	line += "%";
+
+	free(f_str);
+	free(e_str);
+	free(pct_raw);
+	free(pct_str);
+	free(grn);
+	free(rst);
+	return line;
+}
+
+overt skeleton ProgressBar {
+	hermetic string label;
+	hermetic int total;
+	hermetic int width;
+	hermetic int current;
+	hermetic string fill_char;
+	hermetic string empty_char;
+	hermetic string accent;
+	hermetic int row;
+
+	overt ProgressBar(string lbl, int tot, int w) {
+		my.label = lbl;
+		my.total = max(1, tot);
+		my.width = max(5, w);
+		my.current = 0;
+		my.fill_char = "#";
+		my.empty_char = "-";
+		my.accent = "\x1b[32m";
+		my.row = 1;
+	}
+
+	overt set_chars(string f, string e) : void {
+		if (f.len > 0) { my.fill_char = f; }
+		if (e.len > 0) { my.empty_char = e; }
+	}
+
+	// the colour of the filled part, e.g. bar.set_accent(ansi_cyan())
+	overt set_accent(string code) : void {
+		if (code.len > 0) { my.accent = code; }
+	}
+
+	overt set_label(string lbl) : void { my.label = lbl; }
+
+	overt set_total(int tot) : void {
+		my.total = max(1, tot);
+		my.current = clamp(my.current, 0, my.total);
+	}
+
+	overt format_line(int cur_in) : string {
+		exists int cur = clamp(cur_in, 0, my.total);
+		exists int filled = (cur * my.width) / my.total;
+		exists int empty = my.width - filled;
+		exists int pct = (cur * 100) / my.total;
+
+		exists string f_str = my.fill_char.repeat(filled);
+		exists string e_str = my.empty_char.repeat(empty);
+		exists string pct_raw = to_string(pct);
+		exists string pct_str = pad_left(pct_raw, 3, " ");
+		exists string rst = ansi_reset();
+
+		exists string line = "";
+		line += my.label;
+		line += " [";
+		line += my.accent;
+		line += f_str;
+		line += rst;
+		line += e_str;
+		line += "] ";
+		line += pct_str;
+		line += "%";
+
+		free(f_str);
+		free(e_str);
+		free(pct_raw);
+		free(pct_str);
+		free(rst);
+		return line;
+	}
+
+	overt set_row(int r) : void {
+		my.row = max(1, r);
+	}
+
+	// Absolute-position redraw: one write syscall, so parallel tasks can't
+	// tear each other's lines and every bar gets its own row.
+	overt render_at(int cur_in, int r) : void {
+		my.current = clamp(cur_in, 0, my.total);
+		exists string body = my.format_line(my.current);
+		exists string rs = to_string(max(1, r));
+		exists string line = "\x1b[" + rs + ";1H\x1b[2K" + body;
+		print(line);
+		flush();
+		free(rs);
+		free(body);
+		free(line);
+	}
+
+	overt render(int cur_in) : void {
+		my.render_at(cur_in, my.row);
+	}
+
+	// advance by n (default 1) and redraw
+	overt tick(int n) : void {
+		my.current = clamp(my.current + n, 0, my.total);
+		my.render_at(my.current, my.row);
+	}
+
+	overt inc() : void { my.tick(1); }
+
+	overt finish() : void {
+		my.render_at(my.total, my.row);
+	}
+
+	// fill, then print a message on the next line
+	overt finish_with(string msg) : void {
+		my.render_at(my.total, my.row);
+		exists string rs = to_string(my.row);
+		exists string seq = "\x1b[" + rs + ";1H\x1b[2K";
+		print(seq);
+		println(msg);
+		flush();
+		free(rs);
+		free(seq);
+	}
+
+	overt to_string() : string {
+		return my.format_line(my.current);
+	}
+}
+
+// --- Arch ILoveCandy Pacman bar ---------------------------------------------
+
+overt skeleton PacmanBar {
+	hermetic string label;
+	hermetic int total;
+	hermetic int width;
+	hermetic int row;
+
+	overt PacmanBar(string lbl, int tot, int w) {
+		my.label = lbl;
+		my.total = max(1, tot);
+		my.width = max(5, w);
+		my.row = 1;
+	}
+
+	overt set_label(string lbl) : void { my.label = lbl; }
+	overt set_row(int r) : void { my.row = max(1, r); }
+
+	overt format_line(int current) : string {
+		exists int cur = clamp(current, 0, my.total);
+		exists int pos = (cur * my.width) / my.total;
+		exists int pct = (cur * 100) / my.total;
+
+		exists string eaten = "-".repeat(pos);
+		exists string yel = ansi_yellow();
+		exists string bld = ansi_bold();
+		exists string rst = ansi_reset();
+
+		exists string mouth = "C";
+		if (cur % 2 == 1) {
+			mouth = "c";
+		}
+		if (cur == my.total) {
+			mouth = "-";
+		}
+
+		exists string pellets = "";
+		exists int rem = my.width - pos;
+		forall j in range(0, rem) {
+			if (j % 3 == 1) {
+				pellets += "o";
+			} else {
+				pellets += " ";
+			}
+		}
+
+		exists string pct_raw = to_string(pct);
+		exists string pct_str = pad_left(pct_raw, 3, " ");
+
+		exists string line = "";
+		line += my.label;
+		line += " [";
+		line += eaten;
+		line += bld;
+		line += yel;
+		line += mouth;
+		line += rst;
+		line += pellets;
+		line += "] ";
+		line += pct_str;
+		line += "%";
+
+		free(eaten);
+		free(yel);
+		free(bld);
+		free(rst);
+		free(mouth);
+		free(pellets);
+		free(pct_raw);
+		free(pct_str);
+		return line;
+	}
+
+	// same absolute-position trick as ProgressBar, so many bars can run at once
+	overt render_at(int current, int r) : void {
+		exists string body = my.format_line(current);
+		exists string rs = to_string(max(1, r));
+		exists string line = "\x1b[" + rs + ";1H\x1b[2K" + body;
+		print(line);
+		flush();
+		free(rs);
+		free(body);
+		free(line);
+	}
+
+	overt render(int current) : void {
+		my.render_at(current, my.row);
+	}
+
+	overt finish() : void {
+		my.render_at(my.total, my.row);
+		exists string rs = to_string(my.row);
+		exists string seq = "\x1b[" + rs + ";1H\x1b[2K";
+		print(seq);
+		println("");
+		flush();
+		free(rs);
+		free(seq);
+	}
+
+	overt to_string() : string {
+		return my.format_line(0);
+	}
+}
+
+// --- spinner ----------------------------------------------------------------
+
+overt skeleton Spinner {
+	hermetic string label;
+	hermetic int tick;
+	hermetic string[] frames;
+	hermetic string accent;
+
+	overt Spinner(string lbl) {
+		my.label = lbl;
+		my.tick = 0;
+		my.frames = ["|", "/", "-", "\\"];
+		my.accent = "\x1b[36m";
+	}
+
+	overt set_label(string lbl) : void { my.label = lbl; }
+
+	overt set_accent(string code) : void {
+		if (code.len > 0) { my.accent = code; }
+	}
+
+	overt set_frames(string[] next_frames) : void {
+		if (next_frames.len > 0) {
+			free(my.frames);
+			my.frames = next_frames.copy();
+		}
+	}
+
+	// "ascii" (the default), "dots", "arc" or "clock"
+	overt set_preset(string name) : void {
+		if (name == "dots") {
+			exists string[] f = ["·", "•", "●", "•"];
+			my.set_frames(f);
+			free(f);
+		}
+		if (name == "arc") {
+			exists string[] f = ["◜", "◠", "◝", "◞", "◡", "◟"];
+			my.set_frames(f);
+			free(f);
+		}
+		if (name == "clock") {
+			exists string[] f = ["🕐", "🕑", "🕒", "🕓", "🕔", "🕕"];
+			my.set_frames(f);
+			free(f);
+		}
+	}
+
+	overt step() : void {
+		exists string frame = my.frames[my.tick % my.frames.len];
+		exists string rst = ansi_reset();
+
+		exists string line = "\r\x1b[2K";
+		line += my.accent;
+		line += frame;
+		line += rst;
+		line += " ";
+		line += my.label;
+
+		print(line);
+		flush();
+
+		my.tick = my.tick + 1;
+
+		free(frame);
+		free(rst);
+		free(line);
+	}
+
+	// n steps in one call, so a loop body can be a single line
+	overt spin(int n) : void {
+		exists int i = 0;
+		while (i < n) {
+			my.step();
+			i = i + 1;
+		}
+	}
+
+	overt done(string done_msg) : void {
+		clear_line();
+		ok(done_msg);
+	}
+
+	overt fail(string fail_msg) : void {
+		clear_line();
+		err(fail_msg);
+	}
+
+	overt to_string() : string {
+		exists string frame = my.frames[my.tick % my.frames.len];
+		exists string out = frame + " " + my.label;
+		free(frame);
+		return out;
+	}
+}
+
+// --- prompts ----------------------------------------------------------------
+
+// print msg in bold and read one line; the answer is owned, free() it
+overt ask(string msg) : string {
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+
+	exists string p = "";
+	p += bld;
+	p += msg;
+	p += rst;
+	p += " ";
+
+	print(p);
+	flush();
+
+	exists string ans = read_line();
+
+	free(bld);
+	free(rst);
+	free(p);
+
+	return ans;
+}
+
+// ask, but an empty line means def
+overt ask_default(string msg, string def) : string {
+	exists string p = "";
+	p += msg;
+	p += " [";
+	p += def;
+	p += "]: ";
+	exists string ans = ask(p);
+	exists string t = ans.trim();
+	free(ans);
+	free(p);
+	if (t.len == 0) {
+		free(t);
+		return def.copy();
+	}
+	return t;
+}
+
+// "is this a plain decimal integer?" - accepts a leading '-'
+overt is_number(string s) : bool {
+	if (s.len == 0) { return false; }
+	exists int i = 0;
+	if (s.byte_at(0) == 45) {
+		if (s.len == 1) { return false; }
+		i = 1;
+	}
+	while (i < s.len) {
+		exists int b = s.byte_at(i);
+		if (b < 48 || b > 57) { return false; }
+		i = i + 1;
+	}
+	return true;
+}
+
+// ask until the answer is a whole number between lo and hi (inclusive)
+overt prompt_int(string msg, int lo, int hi) : int {
+	exists string rng = "[" + to_string(lo) + ".." + to_string(hi) + "]";
+	exists string p = "";
+	p += msg;
+	p += " ";
+	p += rng;
+	p += ": ";
+	exists int value = lo;
+	while (true) {
+		exists string ans = ask(p);
+		exists string t = ans.trim();
+		free(ans);
+		exists bool good = is_number(t);
+		exists int v = 0;
+		if (good) {
+			v = t.to_int();
+			if (v < lo || v > hi) { good = false; }
+		}
+		free(t);
+		if (good) {
+			value = v;
+			break;
+		}
+		err("that is not a number in range - try again.");
+	}
+	free(rng);
+	free(p);
+	return value;
+}
+
+// the shared yes/no loop: def is the answer for an empty line
+overt ask_yes(string prompt, bool def) : bool {
+	exists bool result = def;
+	while (true) {
+		exists string ans = ask(prompt);
+		exists string lower = ans.lower();
+		exists string t = lower.trim();
+		free(ans);
+		free(lower);
+		if (t.len == 0) {
+			result = def;
+			free(t);
+			break;
+		}
+		if (t == "y" || t == "yes") {
+			result = true;
+			free(t);
+			break;
+		}
+		if (t == "n" || t == "no") {
+			result = false;
+			free(t);
+			break;
+		}
+		free(t);
+		warn("Please answer 'y' or 'n'.");
+	}
+	return result;
+}
+
+// [y/N] - an empty answer is no
+overt confirm(string msg) : bool {
+	exists string p = msg + " [y/N]";
+	exists bool r = ask_yes(p, false);
+	free(p);
+	return r;
+}
+
+// [Y/n] - an empty answer is yes
+overt confirm_yes(string msg) : bool {
+	exists string p = msg + " [Y/n]";
+	exists bool r = ask_yes(p, true);
+	free(p);
+	return r;
+}
+
+// numbered menu; returns the 0-based index, or -1 for an empty list
+overt select_menu(string title, string[] options) : int {
+	if (options.len == 0) { return -1; }
+
+	exists string cyn = ansi_cyan();
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+
+	exists string header = "";
+	header += bld;
+	header += cyn;
+	header += title;
+	header += rst;
+	println(header);
+	free(header);
+
+	forall i in range(0, options.len) {
+		exists string num = to_string(i + 1);
+		exists string line = "  ";
+		line += cyn;
+		line += num;
+		line += ")";
+		line += rst;
+		line += " ";
+		line += options[i];
+		println(line);
+		free(num);
+		free(line);
+	}
+
+	free(cyn);
+	free(bld);
+	free(rst);
+
+	exists string max_str = to_string(options.len);
+	exists string pmsg = "";
+	pmsg += "Select [1-";
+	pmsg += max_str;
+	pmsg += "]:";
+
+	exists int selection = -1;
+	while (true) {
+		exists string ans = ask(pmsg);
+		exists string t = ans.trim();
+		free(ans);
+		exists bool good = is_number(t);
+		exists int c = 0;
+		if (good) {
+			c = t.to_int();
+			if (c < 1 || c > options.len) { good = false; }
+		}
+		free(t);
+		if (good) {
+			selection = c - 1;
+			break;
+		}
+		err("Invalid selection. Try again.");
+	}
+
+	free(max_str);
+	free(pmsg);
+
+	return selection;
+}
+
+// --- checklists -------------------------------------------------------------
+
+// the checklist as one owned string (every line ending in \n)
+overt checklist_text(string title, string[] items, bool[] states) : string {
+	exists string bld = ansi_bold();
+	exists string rst = ansi_reset();
+	exists string grn = ansi_green();
+	exists string red = ansi_red();
+
+	exists string out = "";
+	out += bld;
+	out += title;
+	out += rst;
+	out += "\n";
+
+	exists int count = min(items.len, states.len);
+
+	forall i in range(0, count) {
+		exists string mark = "";
+		if (states[i]) {
+			mark += grn;
+			mark += "[X]";
+			mark += rst;
+		} else {
+			mark += red;
+			mark += "[ ]";
+			mark += rst;
+		}
+		out += "  ";
+		out += mark;
+		out += " ";
+		out += items[i];
+		out += "\n";
+		free(mark);
+	}
+
+	free(bld);
+	free(rst);
+	free(grn);
+	free(red);
+	return out;
+}
+
+overt checklist(string title, string[] items, bool[] states) : void {
+	exists string out = checklist_text(title, items, states);
+	print(out);
+	free(out);
+}
+
+// --- a tour of the whole file ------------------------------------------------
+
+overt tui_demo() : void {
+	banner("flowerzzz tui1", "terminal UI helpers");
+	ok("green badge");
+	warn("yellow badge");
+	err("red badge");
+	info("cyan badge");
+	note("blue badge");
+	debug("dim badge");
+	divider("section", 40);
+	hrule(40);
+
+	exists string[] swatches = ["red", "green", "yellow", "blue", "magenta", "cyan"];
+	exists string line = "";
+	forall i in range(0, swatches.len) {
+		exists string c = ansi_red();
+		if (i == 1) { c = ansi_green(); }
+		if (i == 2) { c = ansi_yellow(); }
+		if (i == 3) { c = ansi_blue(); }
+		if (i == 4) { c = ansi_magenta(); }
+		if (i == 5) { c = ansi_cyan(); }
+		line += c;
+		line += swatches[i];
+		line += " ";
+		free(c);
+	}
+	exists string rst = ansi_reset();
+	line += rst;
+	println(line);
+	free(rst);
+	free(line);
+
+	exists string[] rows = ["first line", "second line, a bit longer"];
+	box_lines("box title", rows);
+	free(rows);
+	box("multi-line box", "one\ntwo\nthree");
+
+	exists string pl = progress_line("load", 3, 4, 20);
+	println(pl);
+	free(pl);
+	kv("name", "flowerzzz", 8);
+	kv("version", "6.0.0", 8);
+
+	free(swatches);
+
+	exists string sample = red("red") + " " + green("green") + " " + bold("bold");
+	println(sample);
+	exists string plain = strip_ansi(sample);
+	println("visible=" + to_string(visible_len(sample)) + " plain=" + plain);
+	free(plain);
+
+	exists string cut = truncate_visible(sample, 9, "...");
+	println(cut);
+	free(cut);
+	free(sample);
+
+	exists ProgressBar bar = new ProgressBar("render", 4, 20);
+	bar.set_row(1);
+	bar.render(2);
+	println("");
+	free(bar);
+
+	exists Spinner sp = new Spinner("thinking");
+	sp.set_preset("arc");
+	sp.spin(2);
+	sp.done("spinner done");
+	free(sp);
+
+	exists bool[] states = [true, false];
+	exists string[] items = ["first thing", "second thing"];
+	checklist("checklist", items, states);
+	free(items);
+	free(states);
+}

@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.0.0**.
+Current version: **6.0.1**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1217,6 +1217,7 @@ b64x.fz       base64 encode/decode and basic-auth headers
 randx.fz      seeded 32-bit LCG: shuffle, sample, uuid
 csvx.fz       RFC 4180 CSV reader/writer: quotes, embedded commas and newlines (5.3.0)
 tablex.fz     box tables from a grid of strings
+tui1.fz       terminal UI: colour, cursor, boxes, progress bars, spinners, prompts
 jsonx.fz      JSON over a flat arena: parse, inspect, pretty-print, build (5.3.0)
 httpx.fz      HTTP client over curl: GET, POST, headers, status
 flagx.fz      --flag / -abc / --opt=value / -- parsing into a Flags skeleton (5.3.0)
@@ -1235,18 +1236,14 @@ summary, so the README is a convenience and never the source of truth:
 
 ```
 $ fz pkg list
-STANDARD LIBRARIES (25)
+STANDARD LIBRARIES (26)
   /home/you/.local/share/flowerzzz/lib
   NAME     LINES  SUMMARY
   algox    264  set and sequence operations over int[] and float[].
   b64x     134  base64, for text.
   csvx     185  RFC 4180 CSV reader and writer.
+  tui1    1226  terminal UI: colour, cursor, boxes, bars, spinners, prompts.
   ...
-
-USER PACKAGES (1)
-  /home/you/.local/share/fz/packages
-  NAME     LINES  SUMMARY
-  tui1     606  terminal UI helpers, progress bars, spinners
 ```
 
 `fz pkg list --std` shows only the shipped libraries, `--user` only yours.

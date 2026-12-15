@@ -1,3 +1,26 @@
+## 6.0.1 — `lib/tui1.fz`
+
+Terminal UI in the standard library: colour, cursor control, boxes, bars,
+spinners and prompts. One file, no builtins, free() everything you own.
+
+```
+use "lib/tui1.fz";
+
+println(progress_line("load", 3, 4, 20));   // a plain owned string
+exists ProgressBar bar = new ProgressBar("render", 4, 20);
+bar.set_row(2); bar.tick(1); free(bar);     // absolute-row redraw
+```
+
+New over the 606-line user package it replaces: `sgr`, `fg256`, `bg256`,
+`rgb`/`bg_rgb`, `paint` and the `bold/red/green/...` text wrappers; ANSI-aware
+`strip_ansi`, `visible_len`, `truncate_visible`, `pad_visible_right/left`,
+`center_text`; the full cursor set plus `alt_screen_on/off`; `banner`,
+`divider`, `kv`, `hrule`; `percent`; `ProgressBar` (`render_at`, `tick`,
+`inc`, `finish`, `finish_with`, `set_chars`, `set_accent`); `PacmanBar`
+(`render_at`, `set_row`); `Spinner` (`set_preset("dots"|"arc"|"clock")`,
+`spin`, `done`, `fail`); and the prompts `ask`, `ask_default`, `prompt_int`,
+`confirm`, `confirm_yes`, `select_menu`, `checklist`. `tui_demo()` tours it.
+
 ## 6.0.0 — `fz repl`
 
 An interactive session, and the history that goes with it.

@@ -1,0 +1,97 @@
+// t_tui - the terminal UI library: codes, measuring, boxes, bars, spinners.
+//
+// The escapes are rewritten to <E> so the suite can diff them as text.
+
+use "../lib/tui1.fz";
+
+// print label=value with every ESC shown as <E>
+overt show(string label, string s) : void {
+	exists string t = s.replace("\x1b", "<E>");
+	println(label + "=" + t);
+	free(t);
+}
+
+overt main() : void {
+	// --- colour codes
+	show("red", ansi_red());
+	show("reset", ansi_reset());
+	show("bright", ansi_bright_cyan());
+	show("bg", ansi_bg_yellow());
+	show("sgr", sgr(7));
+	show("fg256", fg256(300));
+	show("rgb", rgb(1, 2, 3));
+
+	// --- wrapped text
+	show("bold", bold("hi"));
+	show("paint", paint(ansi_green(), "ok"));
+	show("wrap", wrap_color(ansi_blue(), "b"));
+
+	// --- measuring
+	println("visible=" + to_string(visible_len(red("hello"))));
+	exists string cut = truncate_visible(red("hello world"), 8, "...");
+	show("cut", cut);
+	free(cut);
+	exists string pad = pad_visible_right(red("ab"), 5);
+	println("padlen=" + to_string(visible_len(pad)));
+	free(pad);
+	exists string cen = center_text("hi", 6);
+	println("[" + cen + "]");
+	free(cen);
+
+	// --- badges and rules
+	show("badge", badge_line("TAG", ansi_cyan(), "msg"));
+	divider("mid", 11);
+	hrule(5);
+
+	// --- boxes
+	exists string[] lines = ["one", "two longer"];
+	exists string bt = box_text("T", lines);
+	print(bt);
+	free(bt);
+	free(lines);
+	box("multi", "a\nb");
+
+	// --- bars
+	show("bar", progress_line("load", 1, 4, 8));
+	println("pct=" + to_string(percent(3, 4)) + " " + to_string(percent(0, 0)));
+
+	exists ProgressBar pb = new ProgressBar("bar", 4, 8);
+	pb.set_chars("=", ".");
+	exists string s1 = pb.to_string();
+	show("pb", s1);
+	free(s1);
+	pb.set_label("next");
+	exists string s2 = pb.to_string();
+	show("pb2", s2);
+	free(s2);
+	free(pb);
+
+	exists PacmanBar pk = new PacmanBar("pac", 6, 9);
+	exists string s3 = pk.to_string();
+	show("pac", s3);
+	free(s3);
+	free(pk);
+
+	exists Spinner sp = new Spinner("spin");
+	exists string s4 = sp.to_string();
+	println(s4);
+	free(s4);
+	sp.set_preset("dots");
+	exists string s5 = sp.to_string();
+	println(s5);
+	free(s5);
+	free(sp);
+
+	// --- checklist
+	exists bool[] st = [true, false];
+	exists string[] it = ["a", "b"];
+	exists string cl = checklist_text("list", it, st);
+	show("checklist", cl);
+	free(cl);
+	free(it);
+	free(st);
+
+	println("done");
+}
+
+main();

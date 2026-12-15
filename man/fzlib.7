@@ -278,6 +278,66 @@ commas and embedded newlines, with LF or CRLF endings.
 .BR columns ,
 .BR hline .
 Renders a grid of strings as a boxed table.
+.SS tui1
+.BR ansi_red ,
+.BR ansi_reset ,
+.BR sgr ,
+.BR fg256 ,
+.BR bg256 ,
+.BR rgb ,
+.BR paint ,
+.BR bold ,
+.BR red ,
+.BR strip_ansi ,
+.BR visible_len ,
+.BR truncate_visible ,
+.BR pad_visible_right ,
+.BR center_text ,
+.BR cursor_hide ,
+.BR move_to ,
+.BR clear_line ,
+.BR alt_screen_on ,
+.BR badge_line ,
+.BR badge ,
+.BR ok ,
+.BR warn ,
+.BR err ,
+.BR hrule ,
+.BR divider ,
+.BR kv ,
+.BR box_text ,
+.BR box_lines ,
+.BR box ,
+.BR banner ,
+.BR progress_line ,
+.BR percent ,
+.BR ProgressBar ,
+.BR PacmanBar ,
+.BR Spinner ,
+.BR ask ,
+.BR ask_default ,
+.BR prompt_int ,
+.BR confirm ,
+.BR confirm_yes ,
+.BR select_menu ,
+.BR checklist_text ,
+.BR checklist ,
+.BR tui_demo .
+Terminal UI: SGR colour codes and wrapped text, ANSI-aware measuring and
+cutting, cursor and alternate-screen control, badges, rules, boxes and
+banners, progress bars (plain string or the
+.B ProgressBar
+skeleton), the Arch ILoveCandy
+.B PacmanBar ,
+.B Spinner ,
+and the prompts
+.BR ask ,
+.BR prompt_int ,
+.BR confirm
+and
+.BR select_menu .
+Strings returned are owned and must be freed; printing helpers allocate
+nothing for the caller.
 .SS jsonx
 A JSON parser and serialiser over a flat arena: values are referred to by
 integer ids with first/next sibling links, so one
