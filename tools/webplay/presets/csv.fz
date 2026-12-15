@@ -1,0 +1,13 @@
+// csvx - quoted fields, embedded commas, CRLF, and a clean re-emit.
+use "lib/csvx.fz";
+
+overt main() : void {
+	exists string text = "name,role,note\r\nalice,ops,\"likes, commas\"\nbob,dev,\"said \"\"hi\"\"\"\n";
+	exists string[][] rows = parse(text);
+	println("records: " + to_string(rows.len));
+	forall i in range(0, rows.len) {
+		println("row " + to_string(i) + " -> " + rows[i].join(" | "));
+	}
+	println("--- re-emitted ---");
+	println(to_csv(rows));
+}

@@ -1,0 +1,22 @@
+// flagx + urlx - the argument parser and the URL splitter, both new in 5.3.0.
+use "lib/flagx.fz";
+use "lib/urlx.fz";
+
+overt main() : void {
+	exists string[] argv = ["-v", "--out=report.txt", "--mode", "fast", "input.csv", "extra.csv"];
+	exists Flags f = parse_flags(argv, ["mode"]);
+	println("ok          : " + to_string(f.ok()));
+	println("-v          : " + to_string(f.has("v")));
+	println("--out       : " + f.get("out", ""));
+	println("--mode      : " + f.get("mode", ""));
+	println("positionals : " + to_string(f.positional().len));
+	free(f);
+
+	println("");
+	exists Url u = parse_url("https://example.com:8080/docs/a%20b?x=1&name=hi%20there#top");
+	println("scheme=" + u.scheme + " host=" + u.host + " port=" + to_string(u.port));
+	println("path=" + u.path + " fragment=" + u.fragment);
+	println("decode: " + url_decode("a%20b%2Bc"));
+	println("encode: " + url_encode("a b+c"));
+	free(u);
+}

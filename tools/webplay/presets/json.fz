@@ -1,0 +1,19 @@
+// jsonx + tablex - parse with the real arena JSON, then draw a box table.
+use "lib/jsonx.fz";
+use "lib/tablex.fz";
+
+overt main() : void {
+	exists Json j = new Json();
+	exists int root = j.parse("{\"lang\":\"flowerzzz\",\"ver\":5.3,\"fast\":true}");
+	println("lang  : " + j.asString(j.get(root, "lang")));
+	println("ver   : " + j.asString(j.get(root, "ver")));
+	println("fast  : " + to_string(j.asBool(j.get(root, "fast"))));
+	println("emitted: " + j.emit(root));
+
+	exists string[][] rows = [["module", "purpose", "status"],
+		["jsonx", "arena JSON", "ok"],
+		["csvx", "RFC 4180", "ok"],
+		["tablex", "box tables", "ok"]];
+	println(render(rows, true));
+	free(j);
+}

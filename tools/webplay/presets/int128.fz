@@ -1,0 +1,14 @@
+// the 128-bit numeric types - exact, no rounding, signed.
+overt main() : void {
+	exists int128 max128 = 170141183460469231731687303715884105727;
+	println("max int128    = " + to_string(max128));
+	println("max - 1       = " + to_string(max128 - 1));
+	exists int128 b = 1000000000000000000;
+	println("10^18 * 10^18 = " + to_string(b * b));
+	println("max / 10^18   = " + to_string(max128 / b));
+	println("to_int128(42) = " + to_string(to_int128(42)));
+
+	exists float128 third = 1.0 / 3.0;
+	println("1/3           = " + to_string(third));
+	println("1/3 * 3       = " + to_string(third * 3.0));
+}

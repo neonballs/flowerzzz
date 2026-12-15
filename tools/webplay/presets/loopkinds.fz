@@ -1,0 +1,32 @@
+// three ways round a loop, and what each is for
+//
+//   fz examples/loopkinds.fz --run
+
+overt square(int n) : int { return n * n; }
+
+overt main() {
+	// 1. walk a collection
+	exists int[] xs = [2, 4, 6];
+	forall x in xs { print(to_string(x) + " "); }
+	println("");
+	free(xs);
+
+	// 2. count, with a step
+	forall i in range(0, 10, 3) { print(to_string(i) + " "); }
+	println("");
+	forall i in range(5, 0, -2) { print(to_string(i) + " "); }
+	println("");
+
+	// 3. the C loop, when the counter is doing more than counting
+	exists int total = 0;
+	for (exists int i = 1; i <= 4; i = i + 1) {
+		total = total + square(i);
+	}
+	println("1^2 + 2^2 + 3^2 + 4^2 = " + to_string(total));
+
+	// horseback as a function: start the work, keep the handle
+	exists task t = horseback(square, 12);
+	for (exists int i = 0; i < 2; i = i + 1) { print("."); }
+	println("");
+	println("square(12) = " + to_string(wait(t)));
+}

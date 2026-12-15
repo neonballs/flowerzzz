@@ -18,7 +18,7 @@ VERSION    := $(shell awk -F"'" '/^VERSION = /{print $$2}' flowerzzz.py)
 PYTHON     ?= python3
 PKG        := flowerzzz-$(VERSION)
 
-.PHONY: all test ide install uninstall dist slimdist slim clean help fmt
+.PHONY: all test ide install uninstall dist slimdist slim clean help fmt playground
 
 all: test
 
@@ -39,6 +39,10 @@ ide:
 fmt:
 	@python3 fzfmt.py examples lib tests
 	@echo "formatted examples lib tests"
+
+# build the single-file browser playground (Pyodide) for the current VERSION
+playground:
+	@$(PYTHON) tools/mkplayground.py
 
 install:
 	@echo "installing to $(PREFIX)"

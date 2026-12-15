@@ -1,0 +1,26 @@
+// try / catch / fail + the testx assertion runner.
+use "lib/testx.fz";
+
+overt divide(int a, int b) : int {
+	if (b == 0) { fail("cannot divide " + to_string(a) + " by zero"); }
+	return a / b;
+}
+
+overt main() : void {
+	println("12 / 4 = " + to_string(divide(12, 4)));
+	try {
+		println("12 / 0 = " + to_string(divide(12, 0)));
+		println("unreachable - fail() unwinds to catch");
+	} catch (e) {
+		println("caught: " + e);
+	}
+
+	exists TestSuite s = new TestSuite("division");
+	try { assert_eq_int(divide(9, 3), 3, "9/3"); s.pass("9/3"); }
+	catch (e) { s.record_fail("9/3", e); }
+	try { assert_eq_int(divide(1, 0), 0, "1/0 raises"); s.pass("1/0 raises"); }
+	catch (e) { s.record_fail("1/0 raises", e); }
+	exists bool all_ok = s.summary();
+	println("all ok: " + to_string(all_ok));
+	free(s);
+}
