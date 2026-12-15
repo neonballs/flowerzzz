@@ -1,0 +1,16 @@
+// old() captures a parameter only; a local needs its own snapshot
+overt skeleton W {
+	hermetic int x;
+	overt W() { my.x = 0; }
+	overt bump(int n) : int {
+		exists int local = n;
+		my.x += local;
+		ensure my.x >= old(local);
+		return my.x;
+	}
+}
+overt main() : void {
+	exists W w = new W();
+	println(to_string(w.bump(2)));
+	free(w);
+}

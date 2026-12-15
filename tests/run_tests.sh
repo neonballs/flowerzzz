@@ -212,6 +212,8 @@ check t_i64arr  $'3\n1000000000\n3000000000\n6000000000\n2000000000\n1000000000\
 check t_hexesc  $'ABC\nA=A tab[\t]done\n3\nutf8 \xc3\xa9 ok\n["] [\\]\nno escape: no'
 check t_conv    $'705032704\n42\n3\n-3\n9000000000000000000\n4e+18\n2469135780246\ntrue'
 
+check t_method_ensure $'5\n8\n10\n210\nplain 210'
+checkerr e_old_local  "old(local): only a parameter can be captured at entry"
 checkerr e_hermetic   "hermetic"
 checkerr e_hexshort   "expected two hex digits after"
 checkerr e_hexbad     "expected two hex digits after"

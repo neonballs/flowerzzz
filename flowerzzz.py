@@ -3954,17 +3954,39 @@ class Compiler:
             return False
         return params[idx][1] in h[key]
 
+    def begin_fn(self, ret, ctx, params=()):
+        """Reset every per-function codegen table.
+
+        A procedure body, a skeleton method, the constructor and fz_main_body
+        all go through this. Without it a method inherits the previous one's
+        state: an `ensure` captured with the previous method's locals (the C
+        backend then emits it with variables that are not in scope), an owned
+        array name, a borrow binding, an old() snapshot or a defer.
+        """
+        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, ret, ctx, 0
+        self.loop_kinds = []
+        self.for_labels = []
+        self.loop_depths = []
+        self.iter_names = []
+        self.moved = {}
+        self.owned_arrays = set()
+        self.borrowed = set()
+        self.ensures = []
+        self.old_map = {}
+        self.scopes = []
+        self.params = {nm for _, nm, _ in params}
+        self.param_types = {nm: t for t, nm, _ in params}
+        self.result_slot = None
+        self.catch_vars = set()
+
     def emit_method(self, n, s, m, cname_override=None):
         """Emit one method body as a C function returning the lines.
 
         `cname_override` names a monomorphised copy of a generic method; the
         parameters have already been substituted with the concrete skeleton."""
         out = []
-        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, m['ret'], (n, s), 0
-        self.loop_kinds = []
-        self.for_labels = []
-        self.moved = {}
-        self.params = {nm for _, nm, _ in m['params']}
+        self.begin_fn(m['ret'], (n, s), m['params'])
+        self.curfile = s.get('file', self.fname)
         env = Env(cls=n)
         env.vars['my'] = (('class', n), 'my')
         seen = set()
@@ -3972,8 +3994,10 @@ class Compiler:
             if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
             if nm == 'my': raise FzError("a parameter cannot be called 'my'", ln)
             seen.add(nm); env.put(nm, t)
+        self._prepare_old(m['body'], env)
         self.block(m['body'], env)
         if m['ret'] == ('void',):
+            self.emit_ensures()
             self.emit('return;')
         self.flush()
         mp = ', '.join(['%s *my' % n] + ['%s v_%s' % (ctype(t), nm) for t, nm, _ in m['params']])
@@ -4008,10 +4032,7 @@ class Compiler:
         ftypes = {f['name']: f['type'] for f in s['fields']}
 
         # constructor
-        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, (n, s), 0
-        self.loop_kinds = []
-        self.for_labels = []
-        self.moved = {}
+        self.begin_fn(None, (n, s), self.ctor_params(s))
         env = Env(cls=n)
         env.vars['my'] = (('class', n), 'my')
         for t, nm, _ in self.ctor_params(s):
@@ -4077,7 +4098,7 @@ class Compiler:
                 args = node.get('args') or []
                 if len(args) != 1 or args[0].get('t') != 'Var':
                     raise FzError('old() takes one parameter name', node.get('line', 0))
-                names.add(args[0]['name'])
+                names.setdefault(args[0]['name'], node.get('line', 0))
                 return {'t': 'Var', 'name': '__old_' + args[0]['name'],
                         'line': node.get('line', 0)}
             return {k: self._rewrite_old(v, names) for k, v in node.items()}
@@ -4087,7 +4108,7 @@ class Compiler:
 
     def _prepare_old(self, body, env):
         """snapshot every parameter named in an ensure's old() at entry"""
-        names = set()
+        names = {}          # name -> the line of the old() that asked for it
         def walk(node):
             if isinstance(node, dict):
                 if node.get('t') == 'Ensure':
@@ -4100,7 +4121,15 @@ class Compiler:
         walk(body)
         for nm in sorted(names):
             if nm not in self.param_types:
-                raise FzError("old(%s): only a parameter can be captured at entry" % nm, 0)
+                raise FzError("old(%s): only a parameter can be captured at entry" % nm,
+                              names[nm],
+                              label='old(%s)' % nm,
+                              help='old() snapshots a parameter at entry; for a '
+                                   'local take the snapshot yourself before the '
+                                   'statement that changes it',
+                              notes=['`exists int before = x;` then compare in the '
+                                     'ensure: `ensure x >= before;`',
+                                     'old() works only inside an ensure'])
             t = self.param_types[nm]
             snap = '__old_' + nm
             self.old_map[nm] = snap
@@ -4108,22 +4137,13 @@ class Compiler:
             env.put(snap, t)
 
     def fn_body(self, f):
-        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, f['ret'], None, 0
-        self.loop_kinds = []
-        self.for_labels = []
-        self.moved = {}
-        self.params = {nm for _, nm, _ in f['params']}
-        self.owned_arrays = set()  # C names of local arrays we own outright
-        self.borrowed = set()   # match bindings in this procedure
-        self.ensures = []
+        self.begin_fn(f['ret'], None, f['params'])
         self.curfile = f.get('file', self.fname)
         env = Env()
         seen = set()
         for t, nm, ln in f['params']:
             if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
             seen.add(nm); env.put(nm, t)
-        self.param_types = {nm: t for t, nm, _ in f['params']}
-        self.old_map = {}
         self._prepare_old(f['body'], env)
         self.block(f['body'], env)
         if f['ret'] == ('void',):
@@ -4137,14 +4157,10 @@ class Compiler:
         return out
 
     def main_body(self):
-        self.buf, self.temps, self.ind, self.ret, self.ctx, self.loops = [], [], 1, None, None, 0
-        self.loop_kinds = []
-        self.for_labels = []
-        self.moved = {}
-        self.old_map = {}
+        self.begin_fn(None, None)
+        self.curfile = self.fname
         env = Env()
         self.scopes = [[]]
-        self.owned_arrays = set()
         for st in self.main:
             self.curfile = st.get('file', self.fname)
             self.stmt(st, env)
@@ -6536,7 +6552,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.2.0'
+VERSION = '6.2.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

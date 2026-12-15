@@ -1,0 +1,42 @@
+// an ensure belongs to the method that declares it, not to the skeleton
+overt skeleton W {
+	hermetic int x;
+	overt W(int n) {
+		require n >= 0;
+		my.x = n;
+		ensure my.x >= 0;
+	}
+	overt add(int n) : void {
+		exists int before = my.x;
+		my.x += n;
+		ensure my.x >= before;
+		ensure my.x >= 0;
+	}
+	overt get() : int {
+		ensure my.x >= 0;
+		return my.x;
+	}
+	overt twice(int n) : int {
+		ensure my.x >= old(n);
+		my.x += n;
+		if (n > 100) {
+			return my.x;
+		}
+		return my.x;
+	}
+	overt plain() : string {
+		return "plain " + to_string(my.x);
+	}
+}
+overt main() : void {
+	exists W w = new W(5);
+	println(to_string(w.get()));
+	w.add(3);
+	println(to_string(w.get()));
+	println(to_string(w.twice(2)));
+	println(to_string(w.twice(200)));
+	exists string s = w.plain();
+	println(s);
+	free(s);
+	free(w);
+}

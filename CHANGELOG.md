@@ -1,3 +1,26 @@
+## 6.2.1 — an `ensure` belongs to its own method
+
+A skeleton method inherited the previous method's per-function codegen state.
+The visible symptom: an `ensure` declared in `add_work` was emitted into
+`describe()` and `to_string()` as well, with `add_work`'s locals - so the C
+backend refused the program with `'v_prev_load' undeclared`.
+
+`begin_fn()` now resets every per-function table in one place, and the four
+places that start a function body (a procedure, a skeleton method, the
+constructor, `fz_main`) all call it. That covers `ensures`, `owned_arrays`,
+`borrowed`, `old_map`, `param_types`, `params`, `scopes`, `loop_depths`,
+`iter_names`, `loop_kinds`, `for_labels`, `moved`, `result_slot` and
+`catch_vars`.
+
+Also:
+* a method's `ensure` is now emitted on every return path, including the
+  implicit one at the end of a `void` method, and `old(param)` works inside a
+  method's ensure (it was only prepared for free procedures)
+* `old(x)` on a local now points at the `ensure` line and says to take the
+  snapshot yourself, instead of a bare message with no source position
+
+Tests: `t_method_ensure`, `e_old_local`.
+
 ## 6.2.0 — bytes: a mutable byte buffer
 
 `bytes` is a growable, mutable buffer of raw bytes 0-255, owned like a string.
