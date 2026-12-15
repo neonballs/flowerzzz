@@ -1,0 +1,203 @@
+// cpux.fz - parallel array reductions over the horseback worker pool.
+//
+// use "cpux.fz";
+// Splits work across pool_threads() workers without copying read-only arrays.
+
+// --- Worker procedures (must be overt for horseback) ---
+
+overt _cpu_sum_int_slice(int[] xs, int lo, int hi) : int {
+	exists int acc = 0;
+	for (exists int i = lo; i < hi; i++) {
+		acc = acc + xs[i];
+	}
+	return acc;
+}
+
+overt _cpu_min_int_slice(int[] xs, int lo, int hi) : int {
+	exists int best = xs[lo];
+	for (exists int i = lo + 1; i < hi; i++) {
+		if (xs[i] < best) {
+			best = xs[i];
+		}
+	}
+	return best;
+}
+
+overt _cpu_max_int_slice(int[] xs, int lo, int hi) : int {
+	exists int best = xs[lo];
+	for (exists int i = lo + 1; i < hi; i++) {
+		if (xs[i] > best) {
+			best = xs[i];
+		}
+	}
+	return best;
+}
+
+overt _cpu_count_gt_int_slice(int[] xs, int lo, int hi, int target) : int {
+	exists int hits = 0;
+	for (exists int i = lo; i < hi; i++) {
+		if (xs[i] > target) {
+			hits++;
+		}
+	}
+	return hits;
+}
+
+overt _cpu_sum_float_slice(float[] xs, int lo, int hi) : float {
+	exists float acc = 0.0;
+	for (exists int i = lo; i < hi; i++) {
+		acc = acc + xs[i];
+	}
+	return acc;
+}
+
+// --- Host helpers ---
+
+hermetic _worker_count(int n) : int {
+	exists int w = pool_threads();
+	if (w < 1) {
+		return 1;
+	}
+	if (n < w) {
+		return n;
+	}
+	return w;
+}
+
+overt cpu_sum_int(int[] xs) : int {
+	if (xs.len == 0) {
+		return 0;
+	}
+	exists int workers = _worker_count(xs.len);
+	exists int base = xs.len / workers;
+	exists int rem = xs.len % workers;
+	exists task<int>[] jobs = [];
+	exists int pos = 0;
+
+	for (exists int w = 0; w < workers; w++) {
+		exists int span = base;
+		if (w < rem) {
+			span++;
+		}
+		jobs.push(horseback _cpu_sum_int_slice(xs, pos, pos + span));
+		pos = pos + span;
+	}
+
+	exists int total = 0;
+	forall t in jobs {
+		total = total + wait(t);
+	}
+	free(jobs);
+	return total;
+}
+
+overt cpu_min_int(int[] xs) : int {
+	require xs.len > 0;
+	exists int workers = _worker_count(xs.len);
+	exists int base = xs.len / workers;
+	exists int rem = xs.len % workers;
+	exists task<int>[] jobs = [];
+	exists int pos = 0;
+
+	for (exists int w = 0; w < workers; w++) {
+		exists int span = base;
+		if (w < rem) {
+			span++;
+		}
+		jobs.push(horseback _cpu_min_int_slice(xs, pos, pos + span));
+		pos = pos + span;
+	}
+
+	exists int best = wait(jobs[0]);
+	for (exists int i = 1; i < jobs.len; i++) {
+		exists int cand = wait(jobs[i]);
+		if (cand < best) {
+			best = cand;
+		}
+	}
+	free(jobs);
+	return best;
+}
+
+overt cpu_max_int(int[] xs) : int {
+	require xs.len > 0;
+	exists int workers = _worker_count(xs.len);
+	exists int base = xs.len / workers;
+	exists int rem = xs.len % workers;
+	exists task<int>[] jobs = [];
+	exists int pos = 0;
+
+	for (exists int w = 0; w < workers; w++) {
+		exists int span = base;
+		if (w < rem) {
+			span++;
+		}
+		jobs.push(horseback _cpu_max_int_slice(xs, pos, pos + span));
+		pos = pos + span;
+	}
+
+	exists int best = wait(jobs[0]);
+	for (exists int i = 1; i < jobs.len; i++) {
+		exists int cand = wait(jobs[i]);
+		if (cand > best) {
+			best = cand;
+		}
+	}
+	free(jobs);
+	return best;
+}
+
+overt cpu_count_gt_int(int[] xs, int target) : int {
+	if (xs.len == 0) {
+		return 0;
+	}
+	exists int workers = _worker_count(xs.len);
+	exists int base = xs.len / workers;
+	exists int rem = xs.len % workers;
+	exists task<int>[] jobs = [];
+	exists int pos = 0;
+
+	for (exists int w = 0; w < workers; w++) {
+		exists int span = base;
+		if (w < rem) {
+			span++;
+		}
+		jobs.push(horseback _cpu_count_gt_int_slice(xs, pos, pos + span, target));
+		pos = pos + span;
+	}
+
+	exists int hits = 0;
+	forall t in jobs {
+		hits = hits + wait(t);
+	}
+	free(jobs);
+	return hits;
+}
+
+overt cpu_sum_float(float[] xs) : float {
+	if (xs.len == 0) {
+		return 0.0;
+	}
+	exists int workers = _worker_count(xs.len);
+	exists int base = xs.len / workers;
+	exists int rem = xs.len % workers;
+	exists task<float>[] jobs = [];
+	exists int pos = 0;
+
+	for (exists int w = 0; w < workers; w++) {
+		exists int span = base;
+		if (w < rem) {
+			span++;
+		}
+		jobs.push(horseback _cpu_sum_float_slice(xs, pos, pos + span));
+		pos = pos + span;
+	}
+
+	exists float total = 0.0;
+	forall t in jobs {
+		total = total + wait(t);
+	}
+	free(jobs);
+	return total;
+}
+

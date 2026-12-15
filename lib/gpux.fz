@@ -1,0 +1,153 @@
+// gpux.fz - element-wise GPU helpers over blacksmith (metal_of / forge / thaw).
+//
+// use "gpux.fz";
+// Every helper uploads, runs one kernel, downloads an owned array, and frees GPU buffers.
+
+// --- Kernels (must be overt, single numeric type in and out) ---
+
+overt _gpu_add_i(int a, int b) : int {
+	return a + b;
+}
+
+overt _gpu_mul_i(int a, int b) : int {
+	return a * b;
+}
+
+overt _gpu_scale_shift_i(int x, int scale, int shift) : int {
+	return x * scale + shift;
+}
+
+overt _gpu_clamp_i(int x, int lo, int hi) : int {
+	if (x < lo) {
+		return lo;
+	}
+	if (x > hi) {
+		return hi;
+	}
+	return x;
+}
+
+overt _gpu_add_f(float a, float b) : float {
+	return a + b;
+}
+
+overt _gpu_mul_f(float a, float b) : float {
+	return a * b;
+}
+
+overt _gpu_lerp_f(float a, float b, float t) : float {
+	return a + (b - a) * t;
+}
+
+// --- Host helpers (return owned arrays; caller must free() them) ---
+
+overt gpu_add_int(int[] a, int[] b) : int[] {
+	require a.len == b.len;
+	exists metal ma = metal_of(a);
+	exists metal mb = metal_of(b);
+	exists metal mr = forge(_gpu_add_i, ma, mb);
+	exists int[] out = thaw(mr);
+	free(ma);
+	free(mb);
+	free(mr);
+	return out;
+}
+
+overt gpu_mul_int(int[] a, int[] b) : int[] {
+	require a.len == b.len;
+	exists metal ma = metal_of(a);
+	exists metal mb = metal_of(b);
+	exists metal mr = forge(_gpu_mul_i, ma, mb);
+	exists int[] out = thaw(mr);
+	free(ma);
+	free(mb);
+	free(mr);
+	return out;
+}
+
+overt gpu_affine_int(int[] xs, int scale, int shift) : int[] {
+	exists int[] scales = [];
+	exists int[] shifts = [];
+	scales.fill(scale);
+	for (exists int i = 0; i < xs.len; i++) {
+		scales.push(scale);
+		shifts.push(shift);
+	}
+	exists metal mx = metal_of(xs);
+	exists metal ms = metal_of(scales);
+	exists metal mb = metal_of(shifts);
+	exists metal mr = forge(_gpu_scale_shift_i, mx, ms, mb);
+	exists int[] out = thaw(mr);
+	free(mx);
+	free(ms);
+	free(mb);
+	free(mr);
+	free(scales);
+	free(shifts);
+	return out;
+}
+
+overt gpu_clamp_int(int[] xs, int lo, int hi) : int[] {
+	exists int[] los = [];
+	exists int[] his = [];
+	for (exists int i = 0; i < xs.len; i++) {
+		los.push(lo);
+		his.push(hi);
+	}
+	exists metal mx = metal_of(xs);
+	exists metal ml = metal_of(los);
+	exists metal mh = metal_of(his);
+	exists metal mr = forge(_gpu_clamp_i, mx, ml, mh);
+	exists int[] out = thaw(mr);
+	free(mx);
+	free(ml);
+	free(mh);
+	free(mr);
+	free(los);
+	free(his);
+	return out;
+}
+
+overt gpu_add_float(float[] a, float[] b) : float[] {
+	require a.len == b.len;
+	exists metal ma = metal_of(a);
+	exists metal mb = metal_of(b);
+	exists metal mr = forge(_gpu_add_f, ma, mb);
+	exists float[] out = thaw(mr);
+	free(ma);
+	free(mb);
+	free(mr);
+	return out;
+}
+
+overt gpu_mul_float(float[] a, float[] b) : float[] {
+	require a.len == b.len;
+	exists metal ma = metal_of(a);
+	exists metal mb = metal_of(b);
+	exists metal mr = forge(_gpu_mul_f, ma, mb);
+	exists float[] out = thaw(mr);
+	free(ma);
+	free(mb);
+	free(mr);
+	return out;
+}
+
+overt gpu_lerp_float(float[] a, float[] b, float t) : float[] {
+	require a.len == b.len;
+	exists float[] ts = [];
+	for (exists int i = 0; i < a.len; i++) {
+		ts.push(t);
+	}
+	exists metal ma = metal_of(a);
+	exists metal mb = metal_of(b);
+	exists metal mt = metal_of(ts);
+	exists metal mr = forge(_gpu_lerp_f, ma, mb, mt);
+	exists float[] out = thaw(mr);
+	free(ma);
+	free(mb);
+	free(mt);
+	free(mr);
+	free(ts);
+	return out;
+}
+
