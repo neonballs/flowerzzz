@@ -18,6 +18,7 @@ fz examples/dog.fz --ast          # dump the parse tree
 fz examples/dog.fz                # compile, print the binary path
 fz fmt examples/dog.fz            # format to the house style
 fz search split                   # look up a builtin without opening the man page
+fz repl                           # interactive session, with history
 fz build                          # build every [target] in flowerzzz.toml -> ./bin
 fz build server -- --release      # one target, extra flags forwarded
 ```
@@ -1456,12 +1457,14 @@ before keeping it — so re-running it is safe.
 ```
 flowerzzz.py          compiler (lexer -> parser -> checker -> C emitter)
 fzfmt.py              source formatter (`fz fmt`)
+fzrepl.py             interactive session (`fz repl`)
 fzsearch.py           indexed documentation search (`fz search`)
 fz                    CLI wrapper script
 runtime/fz_runtime.h  C runtime: strings, arrays, maps, thread pool, alloc registry
 examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
                       blacksmith, threeways, etc.)
 tests/run_tests.sh    test suite (fails on any leaked allocation - the leak report is kept, not discarded)
+tests/t_repl.sh       repl checks: state, echo, hoisting, history
 man/fz.1              compiler manual page
 man/fzlib.7           library reference manual page
 docs/INTERNALS.md     compiler internals documentation
