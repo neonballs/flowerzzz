@@ -44,7 +44,7 @@ def use_roots(base):
             out.append(r)
     return out
 
-def _sync_runtime_header(cpath):
+def _sync_runtime_header(cpath, quiet=False):
     """Keep the fz_runtime.h next to the generated C in step with ours.
 
     The C says #include "fz_runtime.h", and a quoted include is resolved against
@@ -84,7 +84,7 @@ def _sync_runtime_header(cpath):
         # file - a build script, a test harness - this line is noise that
         # pollutes the captured output, so it stays quiet there. The stale
         # header warning below is a real problem and is never suppressed.
-        if sys.stderr.isatty():
+        if sys.stderr.isatty() and not quiet:
             sys.stderr.write('fz: placed fz_runtime.h next to %s\n'
                              % os.path.basename(cpath))
     else:

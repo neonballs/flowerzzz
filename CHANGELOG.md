@@ -34,6 +34,14 @@ multi-line block is kept as one entry rather than as its lines.
 **Commands.** `:help`, `:quit`/`:q`, `:clear`/`:reset`, `:src` (print the
 program so far), `:save FILE` (write it out as a runnable `.fz`).
 
+**What an entry is.** The parser decides, not a guess: an entry that parses as
+one expression statement is echoed through `println`, a call is echoed when it
+returns something and run plainly when it does not, and everything else is a
+statement. That is what makes `ra++` an increment (a statement) rather than a
+broken `println(ra++)`, and `println("hi")` still work. A line that is only a
+comment is a no-op. The repl also stops printing the `fz: placed fz_runtime.h`
+line - it is noise in a session that rebuilds every keystroke.
+
 **The cost, stated plainly.** The whole session is replayed on every entry, so
 state persists but side effects repeat: an earlier `println` is hidden, an
 earlier `write_file` is not. The child is built with `tcc` when installed,

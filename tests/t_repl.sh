@@ -41,6 +41,14 @@ case "$got" in
   *) echo "  FAIL  repl :clear forgets the session"; echo "        got: $got"; fail=$((fail+1)) ;;
 esac
 
+check "increment is a statement" "1" \
+  "$(printf 'exists int ra = 0;\nra++\nra\n:quit\n' | replin --no-history | tail -1)"
+check "comment is a no-op" "3" \
+  "$(printf '//rat\n1 + 2\n:quit\n' | replin --no-history | tail -1)"
+check "no runtime-header chatter" "0" \
+  "$(printf 'exists int ra = 0;\n:quit\n' | replin --no-history |
+     grep -c 'fz_runtime.h' || true)"
+
 # a failed entry leaves the session usable and reports the line as typed
 err=$(printf 'exists int y = ;\n:quit\n' | replin --no-history)
 case "$err" in

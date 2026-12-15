@@ -124,8 +124,10 @@ fz> add(41)
 42
 ```
 
-An entry that is not a statement is treated as an expression and echoed for
-you - `1 + 2` is wrapped as `println(1 + 2)` and prints `3`.  A line beginning
+An entry that parses as an expression is echoed for you - `1 + 2` is wrapped
+as `println(1 + 2)` and prints `3`, and a call is echoed when it returns
+something.  A statement is a statement: `ra++` increments, `x = 5` assigns, a
+`for` loop runs.  A line that is only a comment is a no-op.  A line beginning
 `use` is hoisted to the top of the program; one beginning `overt` or `hermetic`
 is hoisted out of `main` as a top-level declaration, so a skeleton or a
 procedure you define stays defined.  An unbalanced `{` or `(` keeps reading at

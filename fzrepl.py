@@ -84,6 +84,66 @@ def history_path():
     return os.path.join(base, 'flowerzzz', 'repl_history')
 
 
+def _strip_comments(text):
+    """Remove // and /* */ comments, leaving string literals alone.  A line
+    that is nothing but a comment has nothing to compile."""
+    out = []
+    i, n = 0, len(text)
+    in_str = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1]); i += 2; continue
+            if c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True; out.append(c); i += 1; continue
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            if j < 0:
+                break
+            i = j
+            continue
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            if j < 0:
+                break
+            i = j + 2
+            continue
+        out.append(c); i += 1
+    return ''.join(out)
+
+
+def _classify(t):
+    """Is this entry a bare expression to echo, or a statement to run?
+
+    Guessing from the text is not good enough: `ra++` and `ra` look alike, and
+    `x;` compiles fine as a discarded statement.  So parse it with the real
+    parser: an entry whose body is one ExprStmt that is not a call is an
+    expression, and gets wrapped in println.  Anything else - a call, an
+    assignment, a declaration, a loop - is a statement.
+    """
+    body = t if t.endswith((';', '}')) else t + ';'
+    src = 'overt main() : void {\n' + body + '\n}\n'
+    try:
+        items = F.Parser(F.lex(src, '<repl>'), '<repl>').parse_program()
+        for it in items:
+            if it.get('t') == 'Function' and it.get('name') == 'main':
+                stmts = it['body'].get('body', [])
+                if len(stmts) == 1 and stmts[0].get('t') == 'ExprStmt':
+                    if stmts[0]['e'].get('t') == 'Call':
+                        return 'call'   # echo it if it returns something
+                    return 'expr'
+                return 'stmt'
+    except Exception:
+        return 'stmt'      # let the normal path report the error
+    return 'stmt'
+
+
 def _dedent(text):
     """Strip the common leading whitespace from a multi-line entry, so a
     block typed at the continuation prompt re-indents cleanly."""
@@ -203,7 +263,7 @@ class Session:
         csrc = comp.generate()
         with open(self.cpath, 'w') as fh:
             fh.write(csrc)
-        F._sync_runtime_header(self.cpath)
+        F._sync_runtime_header(self.cpath, quiet=True)
         r = subprocess.run(self._ccargs(), capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError('the C backend refused this:\n' + r.stderr.strip())
@@ -232,7 +292,7 @@ class Session:
 
     def _error_text(self, exc, block_line, original=''):
         text = F.format_error(exc, self.src)
-        # the frame is the session program; report the line within the block
+        # the frame is the session program; report the line within the entry
         # the user just typed rather than the line in the rebuilt whole
         rel = (exc.line - block_line + 1) if exc.line else 0
         if rel > 0:
@@ -241,19 +301,31 @@ class Session:
             if m:
                 gen = m.group(1)
             shift = len(gen) - len(gen.lstrip()) if gen else 0
-            col = max(1, (exc.col or 1) - shift)
+            # a wrapped entry (`println(x)`) puts the column off by the length
+            # of the prefix on its first line
+            prefix = 0
+            if rel == 1 and original:
+                cand = getattr(self, '_last_cand', '') or ''
+                cfirst = cand.splitlines()[0] if cand else ''
+                idx = cfirst.find(original.splitlines()[0].strip())
+                if idx > 0:
+                    prefix = idx
+            col = max(1, (exc.col or 1) - shift - prefix)
             text = text.replace('%s:%d:%d' % (self.src, exc.line, exc.col or 1),
                                 '<repl>:%d:%d' % (rel, col))
             text = text.replace('%s:%d:' % (self.src, exc.line),
                                 '<repl>:%d:%d' % (rel, col))
-            text = re.sub(r'^ \d+ \|.*$', lambda mm: ' %d | %s' % (rel, original),
+            olines = original.splitlines() or ['']
+            oline = olines[rel - 1] if 0 < rel <= len(olines) else olines[0]
+            text = re.sub(r'^ \d+ \|.*$', lambda mm: ' %d | %s' % (rel, oline),
                           text, count=1, flags=re.M)
-            if shift:
-                # the frame now shows the line as typed, which has `shift`
-                # fewer columns of indent: pull the caret back to match
+            cut = shift + prefix
+            if cut:
+                # the frame now shows the entry as typed, which has `cut` fewer
+                # columns of decoration: pull the caret back to match
                 text = re.sub(r'^( *\| )( *)(\^)',
                               lambda mm: mm.group(1)
-                              + mm.group(2)[shift:] + mm.group(3),
+                              + mm.group(2)[cut:] + mm.group(3),
                               text, count=1, flags=re.M)
         else:
             text = text.replace(self.src, '<repl>')
@@ -286,6 +358,7 @@ class Session:
         ('err', FzError, block_line)."""
         block_line = self._block_start(kind)
         self._last_block = block_line
+        self._last_cand = cand
         if kind == 'body':
             # the marker goes in front of the new statement, and the statement
             # is not in self.body yet - so only its own output follows it
@@ -330,50 +403,49 @@ class Session:
         t = text.strip()
         if not t:
             return ''
+        t = _strip_comments(t).strip()
+        if not t:
+            return ''          # a comment on its own: nothing to do
 
         if t.startswith('use ') or _first_word(t) in ('overt', 'hermetic'):
             kind = 'prelude' if t.startswith('use ') else 'decls'
             cands = [t] if t.endswith((';', '}')) else [t + ';']
-            last = None
             for c in cands:
                 r = self._try(kind, c)
                 if r[0] == 'ok':
                     return '' if r[2] == '' else r[2]
-                last = r
-                break
-            return self._render_failure(last, t)
+                return self._render_failure(r, t)
+            return ''
 
-        fw = _first_word(t)
-        is_assign = bool(re.search(r'(?<![=!<>])=(?!=)', t))
-        if fw in STMT_WORDS or is_assign:
-            cands = [t] if t.endswith((';', '}')) else [t + ';']
-            if t.endswith(';'):
-                cands.append('println(%s);' % t.rstrip(';').rstrip())
-        else:
-            cands = ['println(%s);' % t.rstrip(';').rstrip()]
-            cands.append(t if t.endswith((';', '}')) else t + ';')
-
-        first = None
-        last = None
-        for c in cands:
-            r = self._try('body', c)
+        # The parser decides: a bare expression is echoed, a statement runs.
+        # `ra++` is a statement; `ra` is an expression; `f(x);` is a call - and
+        # a call is echoed when it returns something, run plainly when it does
+        # not (println("hi") would not survive being wrapped in println).
+        kind = _classify(t)
+        stmt = t if t.endswith((';', '}')) else t + ';'
+        if kind in ('expr', 'call'):
+            r = self._try('body', 'println(%s);' % t.rstrip(';').rstrip())
             if r[0] == 'ok':
                 if r[3] != 0:
                     # compiled, ran, failed: _try did not keep it
                     msg = r[2].strip() or 'the program exited %d' % r[3]
                     return self._runtime_text(msg)
                 return r[1] + (r[2] + '\n' if r[2] else '')
-            if first is None:
-                first = r
-            last = r
-            # only 'this expression produces no value' earns a second try
-            # (the println() wrapper); any other error is the real one
-            if r[0] != 'err' or 'produces no value' not in r[1].msg:
-                break
-        if first is not None and first[0] == 'err' and \
-                'produces no value' in first[1].msg:
-            return self._render_failure(last, t)
-        return self._render_failure(first or last, t)
+            if kind == 'call':
+                r = self._try('body', stmt)     # a void call: just run it
+                if r[0] == 'ok':
+                    if r[3] != 0:
+                        msg = r[2].strip() or 'the program exited %d' % r[3]
+                        return self._runtime_text(msg)
+                    return r[1] + (r[2] + '\n' if r[2] else '')
+            return self._render_failure(r, t)
+        r = self._try('body', stmt)
+        if r[0] == 'ok':
+            if r[3] != 0:
+                msg = r[2].strip() or 'the program exited %d' % r[3]
+                return self._runtime_text(msg)
+            return r[1] + (r[2] + '\n' if r[2] else '')
+        return self._render_failure(r, t)
 
     def _runtime_text(self, msg):
         """A runtime error names a line in the rebuilt program; map it back to
