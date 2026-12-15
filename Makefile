@@ -47,6 +47,7 @@ install:
 	install -m 0644 runtime/fz_runtime.h  $(DESTDIR)$(DATADIR)/fz_runtime.h
 	install -m 0644 fzsearch.py           $(DESTDIR)$(DATADIR)/fzsearch.py
 	install -m 0644 fzfmt.py              $(DESTDIR)$(DATADIR)/fzfmt.py
+	install -m 0644 fzrepl.py             $(DESTDIR)$(DATADIR)/fzrepl.py
 	install -m 0644 fzbuild.py            $(DESTDIR)$(DATADIR)/fzbuild.py
 	install -m 0644 fzpkg.py              $(DESTDIR)$(DATADIR)/fzpkg.py
 	$(PYTHON) tools/mkindex.py            $(DESTDIR)$(DATADIR)/index.json
@@ -84,6 +85,7 @@ slim:
 	    --add-data "$(CURDIR)/runtime/fz_runtime.h:runtime" \
 	    --add-data "$(CURDIR)/lib:lib" --add-data "$(CURDIR)/index.json:." --add-data "$(CURDIR)/man:man" \
 	    --hidden-import fzfmt --hidden-import fzsearch \
+	    --hidden-import fzrepl \
 	    --distpath dist --workpath build/slim --specpath build/slim \
 	    "$(CURDIR)/slim_main.py"
 	@echo "dist/fz-slim"

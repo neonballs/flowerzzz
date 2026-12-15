@@ -576,6 +576,13 @@ printf '%s\n' "$_pkg" | grep -v ' passed, ' | sed 's/^/ /'
 pass=$((pass + $(printf '%s' "$_pkg" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
 fail=$((fail + $(printf '%s' "$_pkg" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
 
+# fz repl: state, echo, hoisting, history
+echo
+_repl=$(bash tests/t_repl.sh 2>&1)
+printf '%s\n' "$_repl" | grep -v ' passed, ' | sed 's/^/ /'
+pass=$((pass + $(printf '%s' "$_repl" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
+fail=$((fail + $(printf '%s' "$_repl" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
+
 # the diagnostics suite: message text, carets, help lines, warnings
 echo
 _diag=$(bash tests/run_diag.sh 2>&1)

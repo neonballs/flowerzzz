@@ -6024,7 +6024,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '5.6.0'
+VERSION = '6.0.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -6032,6 +6032,7 @@ usage: fz FILE [options]
        fz fmt [--check|--diff] [--tabs|--spaces N] FILE...
        fz build [TARGET...] [--clean|--list] [-- FLAGS...]
        fz search QUERY [--audit]
+       fz repl [--history FILE] [--no-history] [--cc CC]
        fz pkg add|list|help|remove|path|export|import ...
 
   -o, --output PATH   write the generated C here (default: FILE with .c)
@@ -6229,6 +6230,10 @@ def main():
     if argv[0] == 'fmt':
         import fzfmt
         return fzfmt.main(argv[1:])
+
+    if argv[0] == 'repl':
+        import fzrepl
+        return fzrepl.main(argv[1:])
 
     if argv[0] == 'build':
         import fzbuild

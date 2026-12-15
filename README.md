@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **5.6.0**.
+Current version: **6.0.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -104,6 +104,57 @@ The index is built from two sources:
 ```
 
 It reports builtins missing from the man pages, phantom entries in the man pages that do not exist in the compiler, and signature mismatches.
+
+## Interactive: `fz repl`
+
+flowerzzz has no interpreter, so the repl is the compiler in a loop: every line
+you type is appended to a program, the program is rebuilt and run, and only
+the new line's output is shown.  That is what makes state survive between
+prompts.
+
+```
+$ fz repl
+fz> exists int x = 5;
+fz> x = x + 1;
+fz> x
+6
+fz> overt add(int a) : int { return a + 1; }
+fz> add(41)
+42
+```
+
+An entry that is not a statement is treated as an expression and echoed for
+you - `1 + 2` is wrapped as `println(1 + 2)` and prints `3`.  A line beginning
+`use` is hoisted to the top of the program; one beginning `overt` or `hermetic`
+is hoisted out of `main` as a top-level declaration, so a skeleton or a
+procedure you define stays defined.  An unbalanced `{` or `(` keeps reading at
+the `..>` prompt until it closes.
+
+Because the whole session is replayed, state persists but side effects repeat:
+an earlier `println` is hidden, an earlier `write_file` is not.
+
+Commands, entered at the prompt:
+
+| command | what it does |
+|---|---|
+| `:help` | list the commands |
+| `:quit`, `:q` | leave (Ctrl-D does the same) |
+| `:clear`, `:reset` | forget every statement and start again |
+| `:src` | print the program built so far |
+| `:save FILE` | write that program to FILE as a runnable `.fz` |
+| `:history` | number the history entries |
+| `:delete` | empty the history file |
+
+History lives in `~/.local/share/flowerzzz/repl_history` (or
+`$FZ_REPL_HISTORY`, or `--history FILE`), one entry per line, and is read at
+start-up and written on every entry, so the up-arrow works across sessions as
+well as inside one.  `!12`, `!-3` and `!!` re-run a history entry, shell
+style; a multi-line block is kept as one entry.
+
+The child program is built with `tcc` when it is installed and `gcc`
+otherwise, so the C compiler is the one part of the loop you can feel.  A run
+that takes longer than 30 seconds is killed, and the child does not inherit the
+terminal's input, so a program that calls `read_line` sees end of file.
 
 ## Editor
 
@@ -1388,7 +1439,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v5.6.0
+## What's not in v6.0.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

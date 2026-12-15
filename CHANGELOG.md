@@ -1,3 +1,46 @@
+## 6.0.0 — `fz repl`
+
+An interactive session, and the history that goes with it.
+
+`fz repl` is the compiler in a loop: each entry is appended to a program, the
+program is rebuilt and run, and only the new entry's output is printed.
+
+```
+$ fz repl
+fz> exists int x = 5;
+fz> x = x + 1;
+fz> x
+6
+fz> overt add(int a) : int { return a + 1; }
+fz> add(41)
+42
+```
+
+**Entries.** A statement stays a statement. Anything else is treated as an
+expression and wrapped in `println` for you, so `1 + 2` prints `3` and `x`
+prints its value. `use "strx.fz";` is hoisted to the top of the program, and a
+line beginning `overt` or `hermetic` is hoisted out of `main` as a top-level
+declaration, so a skeleton or procedure you define stays defined. An unbalanced
+`{` or `(` keeps reading at the `..>` prompt until it closes. A compile error
+is reported against the line you typed - the frame is the entry, not the
+rebuilt whole - and a failed entry is not kept.
+
+**History.** `~/.local/share/flowerzzz/repl_history` (`$FZ_REPL_HISTORY`, or
+`--history FILE`), one entry per line, read at start-up and written on every
+entry, so the up-arrow works across sessions. `!12`, `!-3` and `!!` re-run an
+entry, shell style. `:history` numbers them, `:delete` empties the file, and a
+multi-line block is kept as one entry rather than as its lines.
+
+**Commands.** `:help`, `:quit`/`:q`, `:clear`/`:reset`, `:src` (print the
+program so far), `:save FILE` (write it out as a runnable `.fz`).
+
+**The cost, stated plainly.** The whole session is replayed on every entry, so
+state persists but side effects repeat: an earlier `println` is hidden, an
+earlier `write_file` is not. The child is built with `tcc` when installed,
+`gcc` otherwise; runs longer than 30 seconds are killed; stdin is not inherited.
+Leak reports are dropped from repl runs, because a session that declares an
+array and never frees it is normal here.
+
 ## 5.6.0 — `^` for exponents, and `i++` in a `for` step
 
 Two small things that every other language has and this one did not.

@@ -2131,6 +2131,100 @@ flowerzzz: index 5 out of bounds for length 1
   at a.fz:3
 .EE
 .RE
+.SH THE REPL
+.B fz repl
+opens an interactive session.  flowerzzz has no interpreter, so the repl is
+built out of the compiler: every line you type is appended to a program, the
+program is rebuilt and run, and only the output of the new line is shown.
+State therefore survives between prompts.
+.PP
+.nf
+    $ fz repl
+    fz> exists int x = 5;
+    fz> x = x + 1;
+    fz> x
+    6
+    fz> overt add(int a) : int { return a + 1; }
+    fz> add(41)
+    42
+.fi
+.PP
+An entry that is not a statement is treated as an expression and wrapped in
+.B println
+for you, so
+.B 1 + 2
+prints 3.  A line beginning
+.B use
+is hoisted to the top of the program, and one beginning
+.B overt
+or
+.B hermetic
+is hoisted out of
+.B main
+as a top-level declaration, so a skeleton or procedure you define stays
+defined.  An unbalanced
+.B {
+or
+.B (
+keeps reading at the
+.B ..>
+prompt until it closes.
+.PP
+Because the whole session is replayed, state persists but side effects repeat:
+an earlier
+.B println
+is hidden, an earlier
+.B write_file
+is not.
+.PP
+Commands, entered at the prompt:
+.TP
+.B :help
+List the commands.
+.TP
+.B :quit ", " :q
+Leave.  Ctrl-D does the same.
+.TP
+.B :clear ", " :reset
+Forget every statement and start again.
+.TP
+.B :src
+Print the program built so far.
+.TP
+.B :save FILE
+Write that program to FILE as a runnable .fz.
+.TP
+.B :history
+Number the history entries.
+.TP
+.B :delete
+Empty the history file.
+.PP
+History is kept in
+.BR ~/.local/share/flowerzzz/repl_history
+(or
+.BR $FZ_REPL_HISTORY ,
+or the file named by
+.BR --history ),
+one entry per line, and is read at start-up and written on every entry, so
+the up-arrow works across sessions as well as inside one.
+.B !12
+,
+.B !-3
+and
+.B !!
+re-run a history entry, shell style.  A history entry is kept as it was
+typed, so a multi-line block stays one entry.
+.PP
+The child program is built with
+.B tcc
+when it is installed and
+.B gcc
+otherwise; the C compiler is the one part of the loop you can feel.  A run
+that takes longer than 30 seconds is killed.  The child does not inherit the
+terminal's standard input, so a program that calls
+.B read_line
+sees end of file.
 .SH FILES
 .TP
 .B ~/Downloads/flowerzzz/runtime/fz_runtime.h
@@ -2143,6 +2237,9 @@ The compiler. Lexer, parser, checker and C emitter in one file.
 .TP
 .B ~/Downloads/flowerzzz/examples/
 Four worked programs: hello, loops, dog, strings.
+.TP
+.B ~/.local/share/flowerzzz/repl_history
+The repl's history, one JSON string per line so a multi-line entry survives.
 .TP
 .B ~/Downloads/flowerzzz/tests/run_tests.sh
 The test suite: six behavioural tests and four programs that must be rejected.
