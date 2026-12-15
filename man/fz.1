@@ -465,6 +465,22 @@ it.  An array of strings returned by
 owns every string inside it; one
 .B free
 releases the whole thing.
+.SS Bytes
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+bytes_new	bytes bytes_new(int n)	n bytes, zero\-filled
+to_bytes	bytes to_bytes(string)	an owned copy of the string's bytes
+.TE
+.PP
+A
+.B bytes
+is a mutable buffer of raw bytes, owned like a string: one
+.B free
+releases the header and its buffer.  Element values are 0\-255, and the
+buffer length can change.
 .SS Arrays
 .TS
 lb lb lb
@@ -552,6 +568,34 @@ counts characters, not bytes, so a two\-byte character is one entry.
 .B to_int
 aborts with a message and a line number rather than returning 0, because a
 silent 0 from a typo is worse than a stop.
+.SS Methods on a bytes
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+push	void b.push(int v)	append one byte (0\-255)
+pop	int b.pop()	remove and return the last; aborts if empty
+clear	void b.clear()	drop every byte, keep the buffer
+resize	void b.resize(int n)	grow with zeros, or truncate
+fill	void b.fill(int v)	set every byte to v
+reverse	void b.reverse()	reverse in place
+copy	bytes b.copy()	an independent duplicate
+to_string	string b.to_string()	an owned string of the same bytes
+find	int b.find(int v)	first index of a byte, or \-1
+slice	bytes b.slice(int lo, int hi)	a new bytes for lo .. hi\-1
+concat	void b.concat(bytes other)	append another bytes in place
+cmp	int b.cmp(bytes other)	\-1, 0 or 1
+show	string b.show()	quoted and escaped, for printing
+.TE
+.PP
+.B b.len
+is a property, not a call, and
+.B b[i]
+reads or writes one byte as an int.  Writing is checked: the index must be
+in range and the value must fit in a byte.
+.B b.slice
+returns an owned allocation; the rest mutate in place.
 .SS Methods on an array
 .TS
 lb lb lb
@@ -1465,6 +1509,51 @@ to_string(x);                               // int, bool, string, float, or a sk
 .PP
 Every procedure that returns a string returns a fresh owned one. Nothing is
 mutated in place, because nothing is shared behind your back.
+.SS Bytes
+A
+.B bytes
+is a growable, mutable buffer of bytes 0\-255 \- the type to reach for when a
+string is the wrong shape: binary data, a network frame, a file, a hash.
+.PP
+.EX
+exists bytes b = b"hi\ex41";      // a literal: 3 bytes, owned
+b[0] = 72;                        // write one byte
+b.push(33);                       // append
+println(to_string(b.len));        // 4
+println(b.to_string());           // HiA!
+free(b);
+.EE
+.PP
+\fBb"..."\fR
+is a literal the way a plain string is: same escapes, same
+.B \exNN
+handling \- but the value is a fresh
+.B bytes
+you own, so you can write to it.
+.BR to_string(b)
+and
+.BR b.to_string()
+give a string, and
+.BR to_bytes(s)
+goes the other way.  Every other operation is a method or an index; see
+.I Methods on a bytes
+above.
+.PP
+A
+.B bytes
+is not an array.  There is no
+.BR bytes[] ,
+and indexing a
+.B bytes
+gives an
+.B int
+\- the byte as a number \- so
+.BR b[i]
+never allocates.  A value outside 0\-255, or an index outside the length, is a
+run\-time stop with the source line, not a silent wrap.
+.PP
+.B b.len
+is a field.
 .SS Control flow
 .PP
 .RS 4

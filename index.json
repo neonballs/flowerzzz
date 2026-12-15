@@ -1,5 +1,5 @@
 {
- "version": "6.1.0",
+ "version": "6.2.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -555,6 +555,149 @@
    "section": "b64x",
    "file": "lib/b64x.fz",
    "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "clear",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "drop every byte, keeping the buffer",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "cmp",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "compare two bytes: -1, 0 or 1",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "concat",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "append another bytes in place",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "copy",
+   "owner": "bytes",
+   "sig": "bytes b.copy()",
+   "meaning": "an independent duplicate",
+   "section": "Methods on a bytes",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "fill",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "set every byte to the same value",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "find",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "index of a byte, or -1",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "pop",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "remove and return the last byte",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "push",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "append one byte (0 to 255)",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "resize",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "set the length: grow with zeros or truncate",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "reverse",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "reverse the bytes in place",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "show",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "a quoted, escaped string for printing",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "slice",
+   "owner": "bytes",
+   "sig": "bytes b.slice(int lo, int hi)",
+   "meaning": "a new bytes holding lo .. hi-1",
+   "section": "Methods on a bytes",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "method",
+   "name": "to_string",
+   "owner": "bytes",
+   "sig": "",
+   "meaning": "an owned string holding the same bytes",
+   "section": "",
+   "file": "",
+   "returns": "",
    "args": []
   },
   {
@@ -1384,6 +1527,19 @@
    "returns": "int",
    "args": [
     "int[]"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "bytes_new",
+   "owner": "global",
+   "sig": "bytes bytes_new(int)",
+   "meaning": "a new bytes of n zero bytes",
+   "section": "Bytes",
+   "file": "fz.1",
+   "returns": "bytes",
+   "args": [
+    "int"
    ]
   },
   {
@@ -2288,6 +2444,19 @@
    "file": "fz.1",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "to_bytes",
+   "owner": "global",
+   "sig": "bytes to_bytes(string)",
+   "meaning": "an owned bytes holding a string's bytes",
+   "section": "Bytes",
+   "file": "fz.1",
+   "returns": "bytes",
+   "args": [
+    "string"
+   ]
   },
   {
    "kind": "procedure",
@@ -8086,6 +8255,7 @@
    "desc": "whole number, 64-bit",
    "members": [
     "abs",
+    "bytes_new",
     "min",
     "max",
     "clamp",
@@ -8189,6 +8359,24 @@
     "bytes"
    ]
   },
+  "bytes": {
+   "desc": "a mutable byte buffer, owned; frees with free()",
+   "members": [
+    "push",
+    "pop",
+    "clear",
+    "resize",
+    "fill",
+    "reverse",
+    "copy",
+    "to_string",
+    "find",
+    "slice",
+    "concat",
+    "cmp",
+    "show"
+   ]
+  },
   "array": {
    "desc": "growable list of one element type",
    "members": [
@@ -8245,6 +8433,8 @@
    "desc": "always in scope, no declaration needed",
    "members": [
     "abs",
+    "bytes_new",
+    "to_bytes",
     "min",
     "max",
     "clamp",

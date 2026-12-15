@@ -38,6 +38,7 @@ def method_lists(src):
         ('string', r"a string has no procedure %r - it has (.*?)' % nm"),
         ('map', r"a map has no procedure %r - it has (.*?)' % nm"),
         ('array', r"an array has no procedure %r - it has (.*?)' % nm"),
+        ('bytes', r"a bytes has no procedure %r - it has (.*?)' % nm"),
     ]:
         m = re.search(pat, src, re.S)
         if not m:
@@ -54,6 +55,7 @@ TYPES = {
     'float': ('64-bit floating point, fmod and friends', []),
     'bool': ('true or false', []),
     'string': ('UTF-8 text, owned; frees with free()', []),
+    'bytes': ('a mutable byte buffer, owned; frees with free()', []),
     'array': ('growable list of one element type', []),
     'map': ('key -> value, string keys', []),
     'void': ('no value', []),

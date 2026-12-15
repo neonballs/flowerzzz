@@ -497,8 +497,10 @@ def lex(src, fname):
             if nl:
                 line += nl; bol = src.rfind('\n', i, j) + 1
             i = j + 2; continue
-        if c == '"':
+        if c == '"' or (c == 'b' and i + 1 < n and src[i + 1] == '"'):
+            kind = 'BYTES' if c == 'b' else 'STR'
             i += 1; buf = []
+            if kind == 'BYTES': i += 1      # step over the b, the quote is next
             while True:
                 if i >= n: raise FzError('unterminated string literal', line)
                 ch = src[i]
@@ -522,7 +524,7 @@ def lex(src, fname):
                     i += 1; break
                 if ch == '\n': raise FzError('newline inside a string literal', line)
                 buf.append(ch); i += 1
-            toks.append(('STR', ''.join(buf), line, col_of(i))); continue
+            toks.append((kind, ''.join(buf), line, col_of(i))); continue
         if c.isdigit():
             if c == '0' and i + 1 < n and src[i + 1] in 'xXbBoO':
                 base = {'x': 16, 'b': 2, 'o': 8}[src[i + 1].lower()]
@@ -767,6 +769,10 @@ class Parser:
         elif t[0] == 'KW' and t[1] in ('int', 'int64', 'int128', 'bool', 'string',
                                       'float', 'float128', 'void'):
             self.adv(); ty = (t[1],)
+        elif t[0] == 'ID' and t[1] == 'bytes' and not self.at('.', 1):
+            # a contextual type name, not a keyword: lib/fmtx.fz still has a
+            # function called bytes(n), and `s.bytes()` is a string method
+            self.adv(); ty = ('bytes',)
         elif t[0] == 'ID':
             self.adv()
             if t[1] in self.tparams:
@@ -782,6 +788,13 @@ class Parser:
                             'trait name'])
         while self.at('['):
             self.adv(); self.expect(']')
+            if ty == ('bytes',):
+                self.err('bytes is already a byte array - there is no bytes[]',
+                         help='one `bytes` holds any number of bytes: b.push(v), '
+                              'b[i], b.len',
+                         notes=['bytes_new(n) makes n zero bytes',
+                                'for a list of separate buffers use a skeleton '
+                                'or a map[int, bytes]'])
             if ty[0] == 'task' and not ty[2]:
                 # an array holds tasks as the uniform handle, so a declared
                 # task[] is that handle type - pop, push and wait(tasks[i])
@@ -1343,6 +1356,8 @@ class Parser:
             self.adv(); return {'t': 'Float', 'v': t[1], 'line': line}
         if t[0] == 'STR':
             self.adv(); return {'t': 'Str', 'v': t[1], 'line': line}
+        if t[0] == 'BYTES':
+            self.adv(); return {'t': 'BytesLit', 'v': t[1], 'line': line}
         if t[0] == 'KW' and t[1] in ('true', 'false'):
             self.adv(); return {'t': 'Bool', 'v': t[1] == 'true', 'line': line}
         if t[0] == 'KW' and t[1] == 'my':
@@ -1383,7 +1398,7 @@ class Parser:
 # ---------------------------------------------------------------- types
 CT = {'int': 'int', 'int64': 'long long', 'bool': 'int', 'string': 'FzString *',
       'void': 'void', 'float': 'double',
-      'int128': 'fz_i128', 'float128': 'long double'}
+      'int128': 'fz_i128', 'float128': 'long double', 'bytes': 'FzBytes *'}
 AK = {'int': 'int', 'int64': 'i64', 'string': 'str', 'bool': 'bool', 'float': 'float',
       'int128': 'i128', 'float128': 'f128'}
 
@@ -1564,6 +1579,8 @@ def arr_new(t, tv):
 # in the roff, so a builtin cannot exist without saying what it does. Keyed by
 # (owner, name) where a name means different things on different types.
 DOC = {
+    ('global', 'bytes_new'): 'a new bytes of n zero bytes',
+    ('global', 'to_bytes'): 'an owned bytes holding a string\'s bytes',
     ('global', 'abs'): 'absolute value',
     ('global', 'min'): 'smaller of two',
     ('global', 'max'): 'larger of two',
@@ -1678,6 +1695,20 @@ DOC = {
     ('map', 'keys'): 'a fresh array of the keys',
     ('map', 'values'): 'a fresh array of the values',
     ('map', 'len'): 'number of pairs',
+    ('bytes', 'push'): 'append one byte (0 to 255)',
+    ('bytes', 'pop'): 'remove and return the last byte',
+    ('bytes', 'clear'): 'drop every byte, keeping the buffer',
+    ('bytes', 'resize'): 'set the length: grow with zeros or truncate',
+    ('bytes', 'fill'): 'set every byte to the same value',
+    ('bytes', 'reverse'): 'reverse the bytes in place',
+    ('bytes', 'copy'): 'an independent duplicate',
+    ('bytes', 'to_string'): 'an owned string holding the same bytes',
+    ('bytes', 'find'): 'index of a byte, or -1',
+    ('bytes', 'slice'): 'a new bytes holding lo .. hi-1',
+    ('bytes', 'concat'): 'append another bytes in place',
+    ('bytes', 'cmp'): 'compare two bytes: -1, 0 or 1',
+    ('bytes', 'show'): 'a quoted, escaped string for printing',
+    ('bytes', 'len'): 'number of bytes',
 }
 
 # set when the program calls any gfx_* builtin; --gfx is then required
@@ -1693,6 +1724,10 @@ DEBUG_LINES = []
 STDLIB = {
     # name: {args: [types], ret: type, tmpl: C format with %s per argument}
     'abs':      {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_abs(%s)'},
+    'bytes_new': {'args': [('int',)], 'ret': ('bytes',),
+                  'tmpl': 'fz_bytes_new(%s, __FILE__, __LINE__)'},
+    'to_bytes': {'args': [('string',)], 'ret': ('bytes',),
+                 'tmpl': 'fz_bytes_of_str(%s)'},
     'min':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_min(%s, %s)'},
     'max':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_max(%s, %s)'},
     'clamp':    {'args': [('int',), ('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_clamp(%s, %s, %s)'},
@@ -1877,7 +1912,7 @@ FZ_FLOAT_LIT = re.compile(r'(?<![\w.])(\d+\.\d*(?:[eE][-+]?\d+)?)(?![\w.])')
 
 def is_owned(t):
     """true when a value of this type is a pointer you have to free"""
-    return t == ('string',) or t[0] in ('array', 'class', 'map', 'metal')
+    return t == ('string',) or t == ('bytes',) or t[0] in ('array', 'class', 'map', 'metal')
 
 
 # --- map type helpers: which tagged kind the runtime slot uses -------------------
@@ -1909,6 +1944,7 @@ def zero_of(t):
     """the C expression for 'no value here' of this type"""
     if t == ('float',): return '0.0'
     if t == ('string',): return 'fz_str_new("", 0)'
+    if t == ('bytes',): return 'fz_bytes_alloc(0)'
     return '0'
 
 
@@ -1923,6 +1959,7 @@ def free_stmt(name, t):
         return 'fz_task_handle_drop(%s);' % name
     if t[0] == 'metal': return 'fz_metal_free(%s);' % name
     if t == ('string',): return 'fz_str_free(%s);' % name
+    if t == ('bytes',): return 'fz_bytes_free(%s);' % name
     if t[0] == 'map': return 'fz_map_free(%s);' % name
     if t[0] == 'array':
         if t[1][0] == 'class':
@@ -1970,6 +2007,10 @@ STR_METHODS = [
     'split', 'count', 'replace', 'replace_first', 'strip_prefix',
     'strip_suffix', 'chars', 'lines', 'words', 'reverse', 'capitalize',
     'is_empty', 'is_digit', 'is_alpha', 'is_space', 'byte_at', 'bytes',
+]
+BYTES_METHODS = [
+    'push', 'pop', 'clear', 'resize', 'fill', 'reverse', 'copy', 'to_string',
+    'find', 'slice', 'concat', 'cmp', 'show', 'len',
 ]
 MAP_METHODS = ['set', 'get', 'get_or', 'has', 'remove', 'clear', 'keys',
                'values', 'len']
@@ -2225,6 +2266,15 @@ class Compiler:
             if k in COW_KINDS:
                 return 'fz_%sarr_share(%s)' % (k, c)
         return None
+
+    def bytes_mut(self, obj, ot, oc):
+        """receiver for an in-place write into a bytes: copy-on-write first
+        when the storage is one we own outright (a local or a field)."""
+        if obj is not None and (obj.get('t') == 'Field' or
+                                (obj.get('t') == 'Var' and oc in self.owned_arrays)):
+            self.emit('%s = fz_bytes_cow(%s);' % (oc, oc))
+            return oc
+        return self.materialize(oc, ot)
 
     def prep_mut(self, obj, ot, oc):
         """Receiver expression for an in-place array mutation. When the
@@ -3120,6 +3170,110 @@ class Compiler:
                       'capitalize, is_empty, is_digit, is_alpha, is_space, byte_at, bytes' % nm, ln,
                       help=did_you_mean(nm, STR_METHODS),
                       notes=['`len` is a field, not a call: `s.len`, not `s.len()`'])
+
+    def bytes_method(self, o, nm, node, env, oc, ot):
+        ln, fsrc, args = node['line'], self.srcname(), node['args']
+
+        def want_int(i, what):
+            if len(args) <= i:
+                raise FzError('%s needs %s' % (nm, what), ln)
+            c, ct, _ = self.expr(args[i], env)
+            self.need(c, args[i])
+            if ct != ('int',):
+                raise FzError('%s needs an int %s, not %s' % (nm, what, tname(ct)), ln,
+                              label=tname(ct),
+                              help='a byte value is an int from 0 to 255',
+                              notes=['convert with to_int() or to_int64() first'])
+            return c
+
+        def one_arg(what):
+            if len(args) != 1:
+                raise FzError('%s takes exactly one %s' % (nm, what), ln)
+
+        def no_args():
+            if args:
+                raise FzError('%s takes no arguments' % nm, ln)
+
+        if nm == 'push':
+            one_arg('byte')
+            c = want_int(0, 'byte')
+            self.emit('fz_bytes_push(%s, %s, "%s", %d);'
+                      % (self.bytes_mut(node['obj'], ot, oc), c, fsrc, ln))
+            return (None, ('void',), None)
+        if nm == 'pop':
+            no_args()
+            m = self.bytes_mut(node['obj'], ot, oc)
+            return ('fz_bytes_pop(%s, "%s", %d)' % (m, fsrc, ln), ('int',), None)
+        if nm == 'clear':
+            no_args()
+            m = self.bytes_mut(node['obj'], ot, oc)
+            self.emit('fz_bytes_clear(%s);' % m)
+            return (None, ('void',), None)
+        if nm == 'resize':
+            one_arg('length')
+            c = want_int(0, 'length')
+            m = self.bytes_mut(node['obj'], ot, oc)
+            self.emit('fz_bytes_resize(%s, %s, "%s", %d);' % (m, c, fsrc, ln))
+            return (None, ('void',), None)
+        if nm == 'fill':
+            one_arg('byte')
+            c = want_int(0, 'byte')
+            m = self.bytes_mut(node['obj'], ot, oc)
+            self.emit('fz_bytes_fill(%s, %s, "%s", %d);' % (m, c, fsrc, ln))
+            return (None, ('void',), None)
+        if nm == 'reverse':
+            no_args()
+            m = self.bytes_mut(node['obj'], ot, oc)
+            self.emit('fz_bytes_reverse(%s);' % m)
+            return (None, ('void',), None)
+        if nm == 'copy':
+            no_args()
+            return self.hold('fz_bytes_copy(%s)' % o, ('bytes',))
+        if nm == 'to_string':
+            no_args()
+            return self.hold('fz_bytes_str(%s)' % o, ('string',))
+        if nm == 'find':
+            one_arg('byte')
+            c = want_int(0, 'byte')
+            return ('fz_bytes_find(%s, %s)' % (o, c), ('int',), None)
+        if nm == 'slice':
+            if len(args) != 2:
+                raise FzError('slice takes a start and an end index', ln,
+                              help='slice(lo, hi) is the half-open range lo .. hi-1, '
+                                   'so slice(0, b.len) is the whole buffer',
+                              notes=['the result is a new bytes you own and must free()'])
+            lo = want_int(0, 'start index')
+            hi = want_int(1, 'end index')
+            return self.hold('fz_bytes_slice(%s, %s, %s, "%s", %d)'
+                             % (o, lo, hi, fsrc, ln), ('bytes',))
+        if nm == 'concat':
+            one_arg('bytes')
+            c, ct, _ = self.expr(args[0], env)
+            self.need(c, args[0])
+            if ct != ('bytes',):
+                raise FzError('concat needs another bytes, not %s' % tname(ct), ln,
+                              label=tname(ct),
+                              help='to append one byte write b.push(v)',
+                              notes=['to append a string write '
+                                     'b.concat(to_bytes(s))'])
+            m = self.bytes_mut(node['obj'], ot, oc)
+            self.emit('fz_bytes_concat(%s, %s);' % (m, self.materialize(c, ct)))
+            return (None, ('void',), None)
+        if nm == 'cmp':
+            one_arg('bytes')
+            c, ct, _ = self.expr(args[0], env)
+            self.need(c, args[0])
+            if ct != ('bytes',):
+                raise FzError('cmp needs another bytes, not %s' % tname(ct), ln,
+                              label=tname(ct))
+            return ('fz_bytes_cmp(%s, %s)' % (o, self.materialize(c, ct)),
+                    ('int',), None)
+        if nm == 'show':
+            no_args()
+            return self.hold('fz_bytes_show(%s)' % o, ('string',))
+        raise FzError('a bytes has no procedure %r - it has push, pop, clear, resize, fill, reverse, copy, to_string, find, slice, concat, cmp, show' % nm, ln,
+                      help=did_you_mean(nm, BYTES_METHODS),
+                      notes=['`len` is a field, not a call: `b.len`, not `b.len()`'])
 
     def map_method(self, o, t, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -4174,6 +4328,8 @@ class Compiler:
             env.put(node['name'], t)
             if t[0] == 'array' and arr_kind(t) in COW_KINDS:
                 self.owned_arrays.add('v_' + node['name'])
+            if t == ('bytes',):
+                self.owned_arrays.add('v_' + node['name'])
             self.flush()
 
         elif k == 'Horseback':
@@ -4305,8 +4461,28 @@ class Compiler:
                     if tmp: self.escape(tmp)
                     self.flush()
                     return
+                if ot[0] == 'bytes':
+                    if ct != ('int',):
+                        raise FzError('a byte holds an int from 0 to 255, not %s'
+                                      % tname(ct), node['line'],
+                                      label='%s' % tname(ct),
+                                      help='bytes elements are ints: write '
+                                           '`b[i] = to_int(x)` or `b[i] = 65`',
+                                      notes=['a byte value is checked at run time: '
+                                             '0 to 255'])
+                    ic, it_, _ = self.expr(tgt['idx'], env)
+                    if it_ != ('int',):
+                        raise FzError("an index must be int, not %s" % tname(it_),
+                                      node['line'])
+                    o = self.bytes_mut(tgt['obj'], ot, oc)
+                    iv = self.materialize(ic, ('int',))
+                    self.emit('fz_bytes_put(%s, %s, %s, "%s", %d);'
+                              % (o, iv, c, self.srcname(), node['line']))
+                    if tmp: self.escape(tmp)
+                    self.flush()
+                    return
                 if ot[0] != 'array':
-                    raise FzError("only an array or a map can be indexed", node['line'])
+                    raise FzError("only an array, a bytes or a map can be indexed", node['line'])
                 if not assignable(ot[1], ct):
                     raise FzError("array holds %s, not %s" % (tname(ot[1]), tname(ct)), node['line'])
                 c = widen(c, ct, ot[1])
@@ -4347,6 +4523,39 @@ class Compiler:
             elif tgt['t'] == 'Index':
                 oc, ot, _ = self.expr(tgt['obj'], env)
                 self.need(oc, tgt['obj'])
+                if ot[0] == 'bytes':
+                    if op not in ('+', '-', '*', '/', '%', '&', '|', '^^', '<<', '>>'):
+                        raise FzError('%s= cannot be done to a byte' % op, node['line'],
+                                      label='%s= on a byte' % op,
+                                      help='a byte takes += -= *= /= %%= and the '
+                                           'bitwise forms &= |= ^^= <<= >>=')
+                    ic, it_, _ = self.expr(tgt['idx'], env)
+                    if it_ != ('int',):
+                        raise FzError("an index must be int, not %s" % tname(it_),
+                                      node['line'])
+                    c, ct, tmp = self.expr(node['value'], env)
+                    self.need(c, node['value'])
+                    if ct not in (('int',), ('int64',), ('int128',)):
+                        raise FzError('a byte holds an int from 0 to 255, not %s'
+                                      % tname(ct), node['line'],
+                                      label='%s' % tname(ct),
+                                      help='the right-hand side of %s= must be an int'
+                                           % op)
+                    o = self.bytes_mut(tgt['obj'], ot, oc)
+                    iv = self.materialize(ic, ('int',))
+                    cur = 'fz_bytes_at(%s, %s, "%s", %d)' % (o, iv, self.srcname(), node['line'])
+                    if op == '/':
+                        val = 'fz_div(%s, (int)(%s), "%s", %d)' % (cur, c, self.srcname(), node['line'])
+                    elif op == '%':
+                        val = 'fz_mod(%s, (int)(%s), "%s", %d)' % (cur, c, self.srcname(), node['line'])
+                    else:
+                        cop = {'^^': '^'}.get(op, op)
+                        val = '((int)(%s) %s (int)(%s))' % (cur, cop, c)
+                    self.emit('fz_bytes_put(%s, %s, %s, "%s", %d);'
+                              % (o, iv, val, self.srcname(), node['line']))
+                    if tmp: self.escape(tmp)
+                    self.flush()
+                    return
                 if ot[0] != 'array':
                     raise FzError('only an array can be indexed', node['line'])
                 ic, it_, _ = self.expr(tgt['idx'], env)
@@ -4361,7 +4570,22 @@ class Compiler:
                 raise FzError('cannot assign to that', node['line'])
             c, ct, tmp = self.expr(node['value'], env)
             self.need(c, node['value'])
-            if tt == ('string',) and op == '+':
+            if tt == ('bytes',) and op == '+':
+                if ct != ('bytes',):
+                    raise FzError('cannot append %s to a bytes' % tname(ct), node['line'],
+                                  label='%s' % tname(ct),
+                                  help='+= on a bytes takes another bytes; for one '
+                                       'byte write b.push(v)',
+                                  notes=['for a string write b += to_bytes(s)'])
+                self.emit('fz_bytes_concat(%s, %s);' % (lv, self.materialize(c, ct)))
+            elif tt == ('bytes',):
+                raise FzError('%s= cannot be done to a bytes' % op, node['line'],
+                              label='%s= on a bytes' % op,
+                              help='a bytes takes += (append another bytes) and '
+                                   'nothing else',
+                              notes=['to fill it write b.fill(0), to resize it '
+                                     'b.resize(n)'])
+            elif tt == ('string',) and op == '+':
                 if ct not in (('string',), ('int',), ('bool',), ('float',)):
                     raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
                 fn = {('string',): 'fz_str_append_ss', ('int',): 'fz_str_append_si',
@@ -4868,6 +5092,12 @@ class Compiler:
         if k == 'Float': return (node['v'], ('float',), None)
         if k == 'Bool': return ('1' if node['v'] else '0', ('bool',), None)
         if k == 'Str': return (self.lit(node['v']), ('string',), None)
+        if k == 'BytesLit':
+            # a fresh heap copy of the literal's bytes: `b"..."` is an owned,
+            # mutable value, not the read-only static FzString a "..." is
+            return self.hold('fz_bytes_from(%s, %d)'
+                             % (cstr(node['v']), len(sbytes(node['v']))),
+                             ('bytes',))
 
         if k == 'Var':
             if node['name'] == 'result' and self.result_slot is not None:
@@ -4948,6 +5178,16 @@ class Compiler:
                 return (fn % (a, b), (num,), None)
 
             if op == '+':
+                if lt == ('bytes',) or rt == ('bytes',):
+                    if lt == ('bytes',) and rt == ('bytes',):
+                        return self.hold('fz_bytes_join(%s, %s)' % (lc, rc),
+                                         ('bytes',))
+                    raise FzError('+ on bytes needs two bytes, got %s and %s'
+                                  % (tname(lt), tname(rt)), node['line'],
+                                  label='%s + %s' % (tname(lt), tname(rt)),
+                                  help='to add one byte write b.push(65), to add a '
+                                       'string write b.concat(to_bytes(s))',
+                                  notes=['+ makes a new bytes; += appends in place'])
                 if lt == ('string',) or rt == ('string',):
                     table = {
                         (('string',), ('string',)): 'fz_concat_ss',
@@ -5015,7 +5255,15 @@ class Compiler:
                         ('int',), None)
 
             if op in ('==', '!='):
-                if lt == ('string',) and rt == ('string',):
+                if lt == ('bytes',) and rt == ('bytes',):
+                    e = 'fz_bytes_eq(%s, %s)' % (lc, rc)
+                elif lt == ('bytes',) or rt == ('bytes',):
+                    raise FzError('cannot compare %s with %s'
+                                  % (tname(lt), tname(rt)), node['line'],
+                                  label='%s vs %s' % (tname(lt), tname(rt)),
+                                  help='bytes compares with bytes only - '
+                                       'b == to_bytes("x") or b.to_string() == s')
+                elif lt == ('string',) and rt == ('string',):
                     e = 'fz_str_eq(%s, %s)' % (lc, rc)
                 elif lt == rt and lt in (('int',), ('bool',)):
                     e = '(%s == %s)' % (lc, rc)
@@ -5112,6 +5360,16 @@ class Compiler:
                               help=did_you_mean(node['name'], ['len'])
                                    or '`len` is the only field a string has',
                               notes=['`len` is a field, not a call: `s.len`'])
+            if ot[0] == 'bytes':
+                if node['name'] == 'len':
+                    return ('%s->len' % self.materialize(oc, ot), ('int',), None)
+                raise FzError('a bytes has no field %r - only len'
+                              % node['name'], node['line'],
+                              col=node.get('col', 0), width=len(node['name']),
+                              label='no such field',
+                              help=did_you_mean(node['name'], ['len'])
+                                   or '`len` is the only field a bytes has',
+                              notes=['`len` is a field, not a call: `b.len`'])
             if ot[0] == 'array':
                 if node['name'] == 'len':
                     o = self.materialize(oc, ot)
@@ -5158,13 +5416,16 @@ class Compiler:
                 if ot[2] == ('string',):
                     return self.hold(call, ('string',))
                 return (call, ot[2], None)
-            if ot[0] not in ('array', 'string'):
-                raise FzError('only an array, a string or a map can be indexed, not %s'
+            if ot[0] not in ('array', 'string', 'bytes'):
+                raise FzError('only an array, a string, a bytes or a map can be indexed, not %s'
                               % tname(ot), node['line'])
             ic, it_, _ = self.expr(node['idx'], env)
             if it_ != ('int',):
                 raise FzError('an index must be int, not %s' % tname(it_), node['line'])
             o = self.materialize(oc, ot)
+            if ot == ('bytes',):
+                return ('fz_bytes_at(%s, %s, "%s", %d)'
+                        % (o, ic, self.srcname(), node['line']), ('int',), None)
             if ot == ('string',):
                 return self.hold('fz_str_char(%s, %s, "%s", %d)'
                                  % (o, ic, self.srcname(), node['line']), ('string',))
@@ -5283,6 +5544,8 @@ class Compiler:
                 return self.task_method(o, ot, nm, node, env)
             if ot == ('string',):
                 return self.str_method(o, nm, node, env)
+            if ot == ('bytes',):
+                return self.bytes_method(o, nm, node, env, oc, ot)
             if ot[0] == 'map':
                 return self.map_method(o, ot, nm, node, env)
             if ot[0] == 'array':
@@ -5580,6 +5843,13 @@ class Compiler:
                 if fn is None and t[0] == 'class':
                     self.emit('fz_print_str(%s);' % self.skel_to_string(t, c, node))
                     return (None, ('void',), None)
+                if fn is None and t == ('bytes',):
+                    raise FzError('cannot print a bytes', node['line'],
+                                  label='bytes',
+                                  help='print b.to_string() for the raw bytes, or '
+                                       'b.show() for a quoted, escaped form',
+                                  notes=['a bytes is arbitrary binary - it has no '
+                                         'printable form of its own'])
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -5597,6 +5867,13 @@ class Compiler:
                 if fn is None and t[0] == 'class':
                     self.emit('fz_println_str(%s);' % self.skel_to_string(t, c, node))
                     return (None, ('void',), None)
+                if fn is None and t == ('bytes',):
+                    raise FzError('cannot print a bytes', node['line'],
+                                  label='bytes',
+                                  help='print b.to_string() for the raw bytes, or '
+                                       'b.show() for a quoted, escaped form',
+                                  notes=['a bytes is arbitrary binary - it has no '
+                                         'printable form of its own'])
                 if fn is None:
                     raise FzError('cannot print a %s' % tname(t), node['line'])
                 self.emit('%s(%s);' % (fn, c))
@@ -5611,7 +5888,8 @@ class Compiler:
                       ('int128',): 'fz_str_of_i128',
                       ('bool',): 'fz_str_of_bool', ('string',): 'fz_str_copy',
                       ('float',): 'fz_str_of_float',
-                      ('float128',): 'fz_str_of_f128'}.get(t)
+                      ('float128',): 'fz_str_of_f128',
+                      ('bytes',): 'fz_bytes_str'}.get(t)
                 if fn is None and t[0] == 'class':
                     # the object is borrowed, not consumed: leave tmp on the
                     # free list, only the returned string is ours.
@@ -5643,8 +5921,8 @@ class Compiler:
                                   'named task - a named task is freed when main ends',
                                   node['line'])
                 if not handle and t[0] not in ('array', 'class', 'map', 'metal') \
-                        and t != ('string',):
-                    raise FzError('free() only works on a string, an array, a map, a '
+                        and t not in (('string',), ('bytes',)):
+                    raise FzError('free() only works on a string, a bytes, an array, a map, a '
                                   'skeleton, a metal or a task handle - %s is not '
                                   'owned by anything' % tname(t), node['line'])
                 self.emit(free_stmt(c, t))
@@ -6258,7 +6536,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.1.0'
+VERSION = '6.2.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -6551,7 +6829,7 @@ def main():
                         _names.append(_m.group(1))
                 _libs[_stem] = sorted(n for n in set(_names) if not n.startswith('_') and not n.startswith('fz_'))
         _types = ['int', 'int64', 'int128', 'float', 'float128', 'bool', 'string',
-                  'void', 'map', 'task']
+                  'bytes', 'void', 'map', 'task']
         _builtins = sorted(set(STDLIB) | set(FSTDLIB))
         sys.stdout.write(_json.dumps({
             'version': VERSION,

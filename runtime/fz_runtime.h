@@ -3632,4 +3632,212 @@ static FzF128Arr *fz_f128arr_cow(FzF128Arr *a) {
     return c;
 }
 
+/* ---------------- bytes: a mutable, owned byte buffer ---------------- */
+
+typedef struct FzBytes { int rc; unsigned char *d; int len; int cap; } FzBytes;
+
+/* exactly n bytes, zero-filled; cap is at least 8 so push() does not thrash */
+static FzBytes *fz_bytes_alloc(int n) {
+    FzBytes *b = (FzBytes *)fz_alloc(sizeof(FzBytes), "bytes");
+    b->rc = 1;
+    b->len = n;
+    b->cap = n < 8 ? 8 : n;
+    b->d = (unsigned char *)fz_alloc((size_t)b->cap, "bytes.body");
+    return b;
+}
+
+static void fz_bytes_range_panic(const char *what, int i, int len,
+                                 const char *file, int line) {
+    char msg[192];
+    snprintf(msg, sizeof msg, "%s: index %d is out of range (length %d)", what, i, len);
+    fz_panic(msg, file, line);
+}
+
+static FzBytes *fz_bytes_new(int n, const char *file, int line) {
+    if (n < 0) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "bytes_new: length %d is negative", n);
+        fz_panic(msg, file, line);
+    }
+    return fz_bytes_alloc(n);
+}
+
+static FzBytes *fz_bytes_from(const void *p, int n) {
+    FzBytes *b = fz_bytes_alloc(n);
+    if (n > 0 && p) memcpy(b->d, p, (size_t)n);
+    return b;
+}
+
+static FzBytes *fz_bytes_of_str(FzString *s) {
+    if (!s) return fz_bytes_alloc(0);
+    return fz_bytes_from(s->data, s->len);
+}
+
+static FzString *fz_bytes_str(FzBytes *b) {
+    if (!b) return fz_str_new("", 0);
+    return fz_str_new((const char *)b->d, b->len);
+}
+
+static FzBytes *fz_bytes_copy(FzBytes *b) {
+    if (!b) return NULL;
+    return fz_bytes_from(b->d, b->len);
+}
+
+static FzBytes *fz_bytes_share(FzBytes *b) {
+    if (b) __atomic_add_fetch(&b->rc, 1, __ATOMIC_RELAXED);
+    return b;
+}
+
+static void fz_bytes_free(FzBytes *b) {
+    if (!b) return;
+    if (__atomic_sub_fetch(&b->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
+    unsigned char *d = b->d;
+    if (!fz_release(b)) return;   /* already freed: a no-op */
+    fz_release(d);
+}
+
+static FzBytes *fz_bytes_cow(FzBytes *b) {
+    if (!b || __atomic_load_n(&b->rc, __ATOMIC_RELAXED) == 1) return b;
+    FzBytes *c = fz_bytes_copy(b);
+    fz_bytes_free(b);
+    return c;
+}
+
+static void fz_bytes_reserve(FzBytes *b, int need) {
+    if (need <= b->cap) return;
+    int cap = b->cap < 8 ? 8 : b->cap;
+    while (cap < need) cap *= 2;
+    b->d = (unsigned char *)fz_realloc(b->d, (size_t)cap);
+    memset(b->d + b->cap, 0, (size_t)(cap - b->cap));
+    b->cap = cap;
+}
+
+/* set the length to n: growing zero-fills, shrinking keeps the memory */
+static void fz_bytes_grow(FzBytes *b, int n) {
+    if (n > b->len) {
+        fz_bytes_reserve(b, n);
+        memset(b->d + b->len, 0, (size_t)(n - b->len));
+    }
+    b->len = n;
+}
+
+static void fz_bytes_resize(FzBytes *b, int n, const char *file, int line) {
+    if (n < 0) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "resize: length %d is negative", n);
+        fz_panic(msg, file, line);
+    }
+    fz_bytes_grow(b, n);
+}
+
+static int fz_bytes_at(FzBytes *b, int i, const char *file, int line) {
+    if (i < 0 || i >= b->len) fz_bytes_range_panic("bytes", i, b->len, file, line);
+    return (int)b->d[i];
+}
+
+static void fz_bytes_put(FzBytes *b, int i, int v, const char *file, int line) {
+    if (i < 0 || i >= b->len) fz_bytes_range_panic("bytes", i, b->len, file, line);
+    if (v < 0 || v > 255) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "byte value %d does not fit in a byte (0 to 255)", v);
+        fz_panic(msg, file, line);
+    }
+    b->d[i] = (unsigned char)v;
+}
+
+static void fz_bytes_push(FzBytes *b, int v, const char *file, int line) {
+    if (v < 0 || v > 255) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "push: %d does not fit in a byte (0 to 255)", v);
+        fz_panic(msg, file, line);
+    }
+    fz_bytes_reserve(b, b->len + 1);
+    b->d[b->len++] = (unsigned char)v;
+}
+
+static int fz_bytes_pop(FzBytes *b, const char *file, int line) {
+    if (b->len == 0) fz_panic("pop on an empty bytes", file, line);
+    return (int)b->d[--b->len];
+}
+
+static void fz_bytes_clear(FzBytes *b) { b->len = 0; }
+
+static void fz_bytes_fill(FzBytes *b, int v, const char *file, int line) {
+    if (v < 0 || v > 255) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "fill: %d does not fit in a byte (0 to 255)", v);
+        fz_panic(msg, file, line);
+    }
+    if (b->len) memset(b->d, v, (size_t)b->len);
+}
+
+static FzBytes *fz_bytes_slice(FzBytes *b, int lo, int hi, const char *file, int line) {
+    if (lo < 0 || hi < lo || hi > b->len) {
+        char msg[192];
+        snprintf(msg, sizeof msg,
+                 "slice(%d, %d) is out of range for a bytes of length %d",
+                 lo, hi, b->len);
+        fz_panic(msg, file, line);
+    }
+    return fz_bytes_from(b->d + lo, hi - lo);
+}
+
+static void fz_bytes_concat(FzBytes *b, FzBytes *o) {
+    if (!o || o->len == 0) return;
+    fz_bytes_reserve(b, b->len + o->len);
+    memcpy(b->d + b->len, o->d, (size_t)o->len);
+    b->len += o->len;
+}
+
+static FzBytes *fz_bytes_join(FzBytes *a, FzBytes *b) {
+    FzBytes *r = fz_bytes_from(a ? a->d : (const unsigned char *)"", a ? a->len : 0);
+    fz_bytes_concat(r, b);
+    return r;
+}
+
+static int fz_bytes_cmp(FzBytes *a, FzBytes *b) {
+    int n = a->len < b->len ? a->len : b->len;
+    int c = n ? memcmp(a->d, b->d, (size_t)n) : 0;
+    if (c) return c < 0 ? -1 : 1;
+    if (a->len == b->len) return 0;
+    return a->len < b->len ? -1 : 1;
+}
+
+static int fz_bytes_eq(FzBytes *a, FzBytes *b) {
+    if (!a || !b) return a == b;
+    return a->len == b->len && (a->len == 0 || memcmp(a->d, b->d, (size_t)a->len) == 0);
+}
+
+static void fz_bytes_reverse(FzBytes *b) {
+    for (int i = 0, j = b->len - 1; i < j; i++, j--) {
+        unsigned char t = b->d[i]; b->d[i] = b->d[j]; b->d[j] = t;
+    }
+}
+
+static int fz_bytes_find(FzBytes *b, int v) {
+    if (v < 0 || v > 255) return -1;
+    for (int i = 0; i < b->len; i++) if (b->d[i] == (unsigned char)v) return i;
+    return -1;
+}
+
+/* a printable stand-in: "b\"41 42 ff\"" - used by println() only */
+static FzString *fz_bytes_show(FzBytes *b) {
+    int cap = b->len * 3 + 8, n = 0;
+    char *buf = (char *)fz_alloc((size_t)cap, "string.body");
+    buf[n++] = 'b'; buf[n++] = '"';
+    for (int i = 0; i < b->len && n < cap - 6; i++) {
+        unsigned char c = b->d[i];
+        if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+            buf[n++] = (char)c;
+        } else {
+            snprintf(buf + n, (size_t)(cap - n), "\\x%02x", c);
+            n += 4;
+        }
+    }
+    buf[n++] = '"';
+    FzString *r = fz_str_new(buf, n);
+    fz_release(buf);
+    return r;
+}
+
 #endif /* FZ_RUNTIME_H */

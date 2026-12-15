@@ -1,0 +1,6 @@
+// a byte value outside 0-255 stops the program with the source line
+overt main() : void {
+	exists bytes f = b"ok";
+	f[0] = 300;
+	println("unreachable");
+}

@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.1.0**.
+Current version: **6.2.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -209,6 +209,7 @@ tooling consume to stay in sync with the compiler.
 | shifts | `a << b`, `a >> b` (arithmetic on signed types) |
 | compound bitwise | `&=`, `\|=`, `^^=`, `<<=`, `>>=` |
 | hex / binary / octal literals | `0xFF`, `0b1010_1010`, `0o755` |
+| a byte buffer | `bytes` — `b"..."`, `b[i]`, `b.push(v)`, `b.len` |
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
 | collect its result later | `exists task t = horseback(f, x);` … `wait(t)` |
@@ -527,6 +528,57 @@ and the legal digits.
 **Formatting.** `fz fmt` treats every one of these as a binary operator except
 `~`, which hugs its operand: `~a` and `~15`, but `a & b` and `a << 2`. The
 formatter round-trips the whole family unchanged.
+
+## Bytes (6.2.0)
+
+`bytes` is a growable, mutable buffer of raw bytes 0–255 — the type to reach
+for when a string is the wrong shape: binary data, a network frame, a file, a
+hash. It is owned like a string: one `free` releases the header and the
+buffer.
+
+```java
+exists bytes b = b"hi\x41";   // a literal: 3 bytes, owned
+println(to_string(b.len));    // 3
+println(to_string(b[0]));     // 104   'h' — indexing gives an int
+b[0] = 72;                    // 'H'
+b.push(33);                   // '!'  append
+println(b.to_string());       // HiA!
+println(b.show());            // b"HiA!"  quoted, escaped
+free(b);
+```
+
+**Literals.** `b"..."` is a literal the way `"..."` is: same escapes, same
+`\xNN` handling — but the value is a fresh `bytes` you own, so you can write
+to it. `to_bytes(s)` copies a string's bytes, and `to_string(b)` or
+`b.to_string()` gives a string back.
+
+**Indexing.** `b[i]` reads a byte as an `int`, `b[i] = v` writes one. Both are
+checked at run time: an index outside `0 .. b.len-1` or a value outside
+0–255 stops the program with the source line, never a silent wrap. `b.len` is
+a field, not a call.
+
+**Methods.** `push(v)` `pop()` `clear()` `resize(n)` `fill(v)` `reverse()`
+`copy()` `to_string()` `find(v)` `slice(lo, hi)` `concat(other)` `cmp(other)`
+`show()`. `slice` and `copy` return a fresh `bytes` you own; the rest mutate
+in place.
+
+```java
+exists bytes z = bytes_new(4);   // four zero bytes
+z.fill(0x2e);                    // "...."
+z.resize(6);                     // grows with zeros
+exists bytes c = z.slice(1, 3);
+c.reverse();
+println(to_string(z.find(0x2e)));  // 0
+```
+
+**Operators.** `+` makes a new `bytes` from two, `+=` appends in place,
+`==` / `!=` compare byte by byte. `+` with anything but another `bytes` is a
+compile error that points at `push` / `to_bytes`.
+
+**Not an array.** There is no `bytes[]` — a `bytes` is already a byte array,
+and `b[i]` never allocates. For separate buffers use a skeleton or a
+`map[int, bytes]`. `println(b)` is refused: print `b.to_string()` for the raw
+bytes or `b.show()` for the escaped form.
 
 ## Strings
 
@@ -1504,13 +1556,17 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.1.0
+## What's not in v6.2.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
   exist as of 4.5.0 (`overt identity<T>(T x) : T`); generic skeletons and
   generic choices do not.
 * Map values cannot be arrays or nested maps.
+* No `bytes[]` — a `bytes` is already a byte array; use `b.slice(lo, hi)` for a
+  range and a skeleton or `map[int, bytes]` for several buffers.
+* No slice syntax (`b[1:3]`): write `b.slice(1, 3)`, and no `for` loop over a
+  `bytes` — count with `forall i in range(0, b.len)`.
 * No implicit narrowing conversions or truthiness (`if` and `while` require `bool`).
 * No true separate compilation (`fz -c` to `.o` and link): `fz build` compiles
   each target from source independently, so a shared library is re-parsed per
@@ -1524,7 +1580,7 @@ fzfmt.py              source formatter (`fz fmt`)
 fzrepl.py             interactive session (`fz repl`)
 fzsearch.py           indexed documentation search (`fz search`)
 fz                    CLI wrapper script
-runtime/fz_runtime.h  C runtime: strings, arrays, maps, thread pool, alloc registry
+runtime/fz_runtime.h  C runtime: strings, bytes, arrays, maps, thread pool, alloc registry
 examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
                       blacksmith, threeways, etc.)
 tests/run_tests.sh    test suite (fails on any leaked allocation - the leak report is kept, not discarded)

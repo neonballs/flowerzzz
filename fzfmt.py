@@ -96,8 +96,8 @@ def tokenize_line(line, in_block=False):
         if line.startswith('//', i):
             out.append(Tok('comment', line[i:].rstrip()))
             return out, False
-        if c == '"':
-            j = i + 1
+        if c == '"' or (c == 'b' and i + 1 < n and line[i + 1] == '"'):
+            j = i + (2 if c == 'b' else 1)
             while j < n:
                 if line[j] == '\\':
                     j += 2

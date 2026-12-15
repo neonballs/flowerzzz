@@ -1,3 +1,38 @@
+## 6.2.0 — bytes: a mutable byte buffer
+
+`bytes` is a growable, mutable buffer of raw bytes 0-255, owned like a string.
+It is a contextual type name, not a keyword, so `lib/fmtx.fz`'s `bytes(n)`
+helper and the `s.bytes()` string method keep working.
+
+```java
+exists bytes b = b"hi\x41";   // a literal: 3 bytes, owned
+b[0] = 72;                    // 'H'
+b.push(33);                   // '!'
+println(to_string(b.len));    // 4
+println(b.to_string());       // HiA!
+free(b);
+```
+
+* literals `b"..."` - same escapes and `\xNN` handling as a string, but a
+  fresh owned buffer you can write to
+* `b[i]` reads a byte as an int, `b[i] = v` writes one; both range-checked at
+  run time (index in `0..len-1`, value 0-255) with the source line
+* `b.len` field; methods `push` `pop` `clear` `resize` `fill` `reverse` `copy`
+  `to_string` `find` `slice` `concat` `cmp` `show`
+* `+` makes a new bytes, `+=` appends in place, `==` / `!=` compare contents
+* `bytes_new(n)` and `to_bytes(s)` builtins; `to_string(b)` gives a string
+* `bytes[]` is refused with a pointer at `b.slice`; `println(b)` is refused with
+  a pointer at `to_string` / `show`
+
+Runtime: `FzBytes { rc, d, len, cap }` with `fz_bytes_*` helpers (alloc, from,
+of_str, str, copy, cow, share, free, reserve, grow, resize, at, put, push, pop,
+clear, fill, slice, concat, join, cmp, eq, reverse, find, show).  The buffer is
+copy-on-write, so `b[i] = v` on a local never mutates a buffer a horseback job
+is reading.
+
+Tests: `t_bytesbuf` (29 lines of output, clean exit) and `t_bytes_abort` (a
+byte of 300 stops the program with exit 70 and the source line).
+
 ## 6.1.0 — bitwise operators, and a help line on every error
 
 `&` `|` `^^` `~` `<<` `>>` and the compound forms `&=` `|=` `^^=` `<<=` `>>=`.
