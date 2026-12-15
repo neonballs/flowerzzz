@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.0.1**.
+Current version: **6.1.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -60,8 +60,9 @@ at the top of a project. An unrecognised line is ignored rather than fatal.
 `fz fmt` is a *normaliser*: it fixes indentation, spacing, and blank-line hygiene while leaving every
 statement on the line you put it on so it never deletes comments or chosen line breaks. It is idempotent (`format(format(x)) == format(x)`).
 
-Operators are spaced only when binary, so `-x` and `!ok` stay tight while
-`a - b` opens up, and `/* ... */` block comments pass through intact.
+Operators are spaced only when binary, so `-x`, `!ok` and `~mask` stay tight
+while `a - b`, `a & b` and `a << 2` open up, and `/* ... */` block comments
+pass through intact.
 
 ## Looking things up: `fz search`
 
@@ -203,10 +204,10 @@ tooling consume to stay in sync with the compiler.
 | counting loop with a step | `forall i in range(a, b, step)` |
 | the loop from C | `for (exists int i = 0; i < n; i++)` |
 | exponent | `2 ^ 10` → `1024` (right-associative, tighter than `*`) |
-| bitwise AND / OR / XOR | `a & b`, `a | b`, `a ^^ b` (`^` is exponent, so XOR is `^^`) |
+| bitwise AND / OR / XOR | `a & b`, `a \| b`, `a ^^ b` (`^` is exponent, so XOR is `^^`) |
 | bitwise NOT | `~a` → `-(a + 1)` |
 | shifts | `a << b`, `a >> b` (arithmetic on signed types) |
-| compound bitwise | `&=`, `|=`, `^^=`, `<<=`, `>>=` |
+| compound bitwise | `&=`, `\|=`, `^^=`, `<<=`, `>>=` |
 | hex / binary / octal literals | `0xFF`, `0b1010_1010`, `0o755` |
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
@@ -467,6 +468,65 @@ not the two bytes of U+00FF; write multi-byte characters as their UTF-8 bytes.
 A lone byte that isn't valid UTF-8 is allowed and preserved exactly through
 compilation. It needs exactly two hex digits — `"\x4"` is an error, and so is
 `"\xZZ"`.
+
+## Bitwise operators (6.1.0)
+
+```java
+exists int a = 12;
+exists int b = 10;
+
+println(a & b);        // 8      AND
+println(a | b);        // 14     OR
+println(a ^^ b);       // 6      XOR
+println(~a);           // -13    NOT — every bit flipped, so ~x == -(x + 1)
+println(a << 2);       // 48     shift left
+println(a >> 2);       // 3      shift right
+println(-8 >> 1);      // -4     arithmetic: the sign bit is kept
+println(0xFF & 0x0F);  // 15     hex literal
+println(0b1010 | 0b0101); // 15  binary literal
+```
+
+**XOR is `^^`, not `^`.** `^` was already exponentiation (see Floats), and
+`2 ^ 3` has meant `8` since 5.6.0 — so the exclusive-or got the doubled form.
+There is no other collision: `~`, `<<` and `>>` are free, and `&&` / `||` stay
+logical.
+
+**Types.** Both sides are `int`, `int64` or `int128`, and the result keeps the
+wider width — `int64 << 40` stays `int64`. The shift count is always an `int`.
+`&`, `|` and `^^` also accept two `bool` and give a `bool` back; they do **not**
+short-circuit (that is what `&&` and `||` are for). Floats have no bit pattern
+here, so `1.5 & 3` is a compile error that tells you to convert with `to_int()`
+or `to_int64()` first.
+
+**Precedence follows C**, loosest to tightest: `||`, `&&`, `|`, `^^`, `&`,
+`== !=`, `< > <= >=`, `<< >>`, `+ -`, `* / %`, then unary `~` and `-`. So:
+
+```java
+println(1 + 2 << 3);     // 24   + binds tighter than <<
+println(1 << 4 | 3);     // 19   << binds tighter than |
+println(6 ^^ 3 & 5);     // 7    & binds tighter than ^^
+println(255 & ~15);      // 240  ~ binds tightest
+```
+
+**The shift count is checked, not undefined.** A count below 0 or at or above
+the width of the type (32, 64, 128) stops the program with the source line
+instead of wrapping around, and a left shift goes through the unsigned type so
+a signed overflow is not undefined behaviour.
+
+**Compound forms** — `&=`, `|=`, `^^=`, `<<=`, `>>=` — resolve their target
+once, exactly like `+=`, so `arr[f()] <<= 2` calls `f` once. On a `bool`,
+`&=` / `|=` / `^^=` need a `bool` on the right; the shift-assign forms need an
+integer.
+
+**Literals.** `0xFF` (hex), `0b1010_1010` (binary) and `0o755` (octal), with
+`_` allowed anywhere after the prefix as a separator. They are ordinary `int`
+literals, so they widen to `int64` / `int128` like any other — `exists int64
+big = 0xFFFFFFFFFF;` is fine. A bad digit is a lexer error that names the base
+and the legal digits.
+
+**Formatting.** `fz fmt` treats every one of these as a binary operator except
+`~`, which hugs its operand: `~a` and `~15`, but `a & b` and `a << 2`. The
+formatter round-trips the whole family unchanged.
 
 ## Strings
 
@@ -1444,7 +1504,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.0.0
+## What's not in v6.1.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
