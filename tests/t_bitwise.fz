@@ -1,0 +1,63 @@
+// bitwise operators: & | ^^ ~ << >> and the compound forms &= |= ^^= <<= >>=
+overt main() : void {
+    exists int a = 12;
+    exists int b = 10;
+    println(to_string(a & b));         // 8   AND
+    println(to_string(a | b));         // 14  OR
+    println(to_string(a ^^ b));        // 6   XOR
+    println(to_string(~a));            // -13 NOT  (~x == -(x+1))
+    println(to_string(a << 2));        // 48  SHL
+    println(to_string(a >> 2));        // 3   SHR
+    println(to_string(a >> 10));       // 0
+    println(to_string(-8 >> 1));       // -4  arithmetic shift keeps the sign
+    println(to_string(0xFF & 0x0F));   // 15  hex literals
+    println(to_string(0b1010 | 0b0101)); // 15 binary literals
+    println(to_string(1 << 4 | 3));    // 19  << binds tighter than |
+    println(to_string(255 & ~15));     // 240 ~ binds tightest
+    println(to_string(1 + 2 << 3));    // 24  + binds tighter than <<
+    println(to_string(6 ^^ 3 & 5));    // 7   & binds tighter than ^^
+
+    // bools: & | ^^ stay bool
+    exists bool p = true;
+    exists bool q = false;
+    println(to_string(p & q));         // false
+    println(to_string(p | q));         // true
+    println(to_string(p ^^ p));        // false
+    println(to_string(p ^^ q));        // true
+
+    // int64 and int128 keep their own width
+    exists int64 big = 1;
+    big = big << 40;
+    println(to_string(big));           // 1099511627776
+    println(to_string(big >> 40));     // 1
+    exists int128 w = 1;
+    w = w << 100;
+    println(to_string(w >> 100));      // 1
+    println(to_string((w >> 100) & 0xFF)); // 1
+
+    // compound forms
+    exists int m = 0;
+    m |= 5;                            // 5
+    m &= 13;                           // 5
+    m ^^= 2;                           // 7
+    m <<= 3;                           // 56
+    m >>= 1;                           // 28
+    println(to_string(m));
+    exists int s = 1;
+    s <<= 3;
+    println(to_string(s));             // 8
+    exists bool f = true;
+    f ^^= true;
+    println(to_string(f));             // false
+    exists int64 t = 3;
+    t <<= 40;
+    println(to_string(t >> 40));       // 3
+
+    // the target is evaluated once, like +=
+    exists int[] arr = [1, 2, 4];
+
+    exists int i = 0;
+    arr[i] <<= 3;
+    println(to_string(arr[0]));        // 8
+    free(arr);
+}

@@ -4,6 +4,8 @@ pass=0; fail=0
 check() {
   local name="$1" expect="$2" got
   got=$(python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null)
+  # $( ) drops trailing newlines; a $'...\n' expectation keeps one, so trim it
+  expect="${expect%$'\n'}"
   if [ "$got" = "$expect" ]; then
     echo "  PASS  $name"; pass=$((pass+1))
   else
@@ -130,6 +132,8 @@ checkin() {
 checkin_plain() {
   local name="$1" input="$2" expect="$3" got
   got=$(printf "$input" | python3 flowerzzz.py --no-warn "tests/$name.fz" --run 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+  # $( ) drops trailing newlines; a $'...\n' expectation keeps one, so trim it
+  expect="${expect%$'\n'}"
   if [ "$got" = "$expect" ]; then
     echo "  PASS  $name"; pass=$((pass+1))
   else
@@ -196,6 +200,7 @@ check t_math   $'7\n3\n9\n10\n-1\n7\n1024\ntrue\ntrue'
 check t_round  $'2\n3\n-3\n-2\n2\n-3\n7\n3\n-2\n7\n2\n-2\n50\n-50\n1325\n3.14\n1235\n-1\n0.333\n6.4'
 check t_emptyarr $'0\n0\n0\n0\n0\ndone'
 check t_arrlib $'22\n5\n1\n9\n0\n0'
+check t_bitwise $'8\n14\n6\n-13\n48\n3\n0\n-4\n15\n15\n19\n240\n24\n7\nfalse\ntrue\nfalse\ntrue\n1099511627776\n1\n1\n1\n28\n8\nfalse\n3\n8'
 checkclean t_arr_remove $'20\n2\n10\n30\naa 1'
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
@@ -614,10 +619,16 @@ fail=$((fail + $(printf '%s' "$_diag" | tail -1 | sed -n 's/.* \([0-9]*\) failed
 #   allowed to leak. Everything else must exit clean.
 echo
 _leak_ok=" t_i64arr t_libs t_newlibs "
+# interactive tests read a scripted stdin from checkin_plain above; with no
+# input on stdin their prompt loops spin forever, so the audit skips them.
+_leak_skip=" t_tui t_tui_ask "
 _lk_bad=0
 for f in tests/t_*.fz; do
   name=$(basename "$f" .fz)
-  if python3 flowerzzz.py --no-warn "$f" --run 2>&1 >/dev/null | grep -q 'leaked allocation'; then
+  case "$_leak_skip" in
+    *" $name "*) continue ;;
+  esac
+  if timeout 60 python3 flowerzzz.py --no-warn "$f" --run < /dev/null 2>&1 >/dev/null | grep -q 'leaked allocation'; then
     case "$_leak_ok" in
       *" $name "*) : ;;
       *) echo "  LEAK  $name"; _lk_bad=$((_lk_bad + 1)); pass=$((pass - 1)); fail=$((fail + 1)) ;;

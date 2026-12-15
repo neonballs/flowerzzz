@@ -993,6 +993,135 @@ A negative exponent on an integer type stops the program with the source line
 rather than returning a silent 0 \(em cast to
 .B float
 if you meant the fraction.
+.SS Bitwise operators
+.BR & ,
+.BR | ,
+.B ^^
+and
+.B ~
+work on bits, and
+.B <<
+and
+.B >>
+move them. The
+.B ^
+key is exponentiation, so exclusive-or is spelled
+.BR ^^ ;
+there is no other collision.
+.RS
+.IP "\(bu" 3
+.B "a & b"
+\(em AND.
+.IP "\(bu" 3
+.B "a | b"
+\(em OR.
+.IP "\(bu" 3
+.B "a ^^ b"
+\(em XOR.
+.IP "\(bu" 3
+.B "~a"
+\(em NOT: flips every bit, so
+.B ~x
+is
+.BR "-(x + 1)" ;
+.B ~0
+is
+.BR \-1 .
+.IP "\(bu" 3
+.B "a << b"
+\(em shift left by
+.B b
+bits, filling with zero.
+.IP "\(bu" 3
+.B "a >> b"
+\(em shift right by
+.B b
+bits. On a signed type this is arithmetic: the sign bit is kept, so
+.B -8 >> 1
+is
+.BR \-4 .
+.RE
+.PP
+They take
+.BR int ,
+.B int64
+or
+.B int128
+on both sides and keep the wider width; the shift is always by an
+.B int
+count.
+.BR & ,
+.B |
+and
+.B ^^
+also accept two
+.B bool
+and give a
+.B bool
+back, without short-circuiting, which is what
+.B &&
+and
+.B ||
+are for. Floats have no bit pattern here, so
+.B 1.5 & 3
+is a compile error telling you to convert with
+.BR to_int .
+.PP
+Precedence follows C: from loosest to tightest,
+.BR || ,
+.BR && ,
+.BR | ,
+.BR ^^ ,
+.BR & ,
+.BR "== !=" ,
+.BR "< > <= >=" ,
+.BR "<< >>" ,
+.BR "+ -" ,
+.BR "* / %" ,
+then unary
+.BR ~ " and " \-
+.
+So
+.B "1 + 2 << 3"
+is 24,
+.B "1 << 4 | 3"
+is 19 and
+.B "6 ^^ 3 & 5"
+is 7.
+.PP
+The shift count is checked at run time: a count below 0 or at or above the
+width of the type
+.RB ( 32 ,
+.B 64
+or
+.B 128 )
+stops the program with the source line instead of quietly wrapping, and the
+left shift goes through the unsigned type so a signed overflow is not
+undefined behaviour.
+.PP
+The compound forms
+.BR &= ,
+.BR |= ,
+.BR ^^= ,
+.BR <<=
+and
+.BR >>=
+resolve their target once, exactly like
+.BR += ,
+so
+.B "arr[f()] <<= 2"
+calls
+.B f
+once.
+.PP
+Hex, binary and octal literals are part of the same family:
+.BR 0xFF ,
+.B 0b1010_1010
+and
+.BR 0o755 ,
+with
+.B _
+as an optional separator.
 .SS Skeletons
 .B skeleton
 is the object construct. Every skeleton says whether it is

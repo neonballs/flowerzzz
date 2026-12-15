@@ -34,14 +34,16 @@ INDENT = '\t'
 
 # multi-char operators, longest first so that '==' wins over '='
 OPERATORS = [
-    '==', '!=', '<=', '>=', '&&', '||', '=>', '+=', '-=', '*=', '/=', '%=',
-    '++', '--',
-    '+', '-', '*', '/', '%', '^', '<', '>', '=', '!', '(', ')', '[', ']',
-    '{', '}', ';', ',', '.', ':',
+    '^^=', '<<=', '>>=',
+    '==', '!=', '<=', '>=', '&&', '||', '=>', '^^', '<<', '>>',
+    '+=', '-=', '*=', '/=', '%=', '&=', '|=', '++', '--',
+    '+', '-', '*', '/', '%', '^', '<', '>', '=', '!', '~', '&', '|',
+    '(', ')', '[', ']', '{', '}', ';', ',', '.', ':',
 ]
 
 BINARY = {
     '+', '-', '*', '/', '%', '^', '=', '+=', '-=', '*=', '/=', '%=',
+    '&=', '|=', '^^=', '<<=', '>>=', '&', '|', '^^', '<<', '>>',
     '==', '!=', '<', '>', '<=', '>=', '&&', '||', '=>',
 }
 
@@ -108,6 +110,13 @@ def tokenize_line(line, in_block=False):
             i = j
             continue
         if c.isdigit():
+            if c == '0' and i + 1 < n and line[i + 1] in 'xXbBoO':
+                j = i + 2
+                while j < n and (line[j].isalnum() or line[j] == '_'):
+                    j += 1
+                out.append(Tok('num', line[i:j]))
+                i = j
+                continue
             j = i
             while j < n and line[j].isdigit():
                 j += 1
@@ -215,7 +224,7 @@ def render(tokens):
 
         # identifier / number / string
         if out and not out[-1].endswith(' '):
-            if prev is not None and prev.kind == 'op' and prev.text in ('.', '(', '[', '!'):
+            if prev is not None and prev.kind == 'op' and prev.text in ('.', '(', '[', '!', '~'):
                 pass                      # tight
             else:
                 out.append(' ')

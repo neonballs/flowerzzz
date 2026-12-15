@@ -1,5 +1,5 @@
 {
- "version": "6.0.0",
+ "version": "6.1.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -555,6 +555,127 @@
    "section": "b64x",
    "file": "lib/b64x.fz",
    "returns": "string",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_cpu_count_gt_int_slice",
+   "owner": "cpux",
+   "sig": "int _cpu_count_gt_int_slice(int[] xs, int lo, int hi, int target)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_cpu_max_int_slice",
+   "owner": "cpux",
+   "sig": "int _cpu_max_int_slice(int[] xs, int lo, int hi)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_cpu_min_int_slice",
+   "owner": "cpux",
+   "sig": "int _cpu_min_int_slice(int[] xs, int lo, int hi)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_cpu_sum_float_slice",
+   "owner": "cpux",
+   "sig": "float _cpu_sum_float_slice(float[] xs, int lo, int hi)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_cpu_sum_int_slice",
+   "owner": "cpux",
+   "sig": "int _cpu_sum_int_slice(int[] xs, int lo, int hi)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_worker_count",
+   "owner": "cpux",
+   "sig": "int _worker_count(int n)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cpu_count_gt_int",
+   "owner": "cpux",
+   "sig": "int cpu_count_gt_int(int[] xs, int target)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cpu_max_int",
+   "owner": "cpux",
+   "sig": "int cpu_max_int(int[] xs)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cpu_min_int",
+   "owner": "cpux",
+   "sig": "int cpu_min_int(int[] xs)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cpu_sum_float",
+   "owner": "cpux",
+   "sig": "float cpu_sum_float(float[] xs)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cpu_sum_int",
+   "owner": "cpux",
+   "sig": "int cpu_sum_int(int[] xs)",
+   "meaning": "",
+   "section": "cpux",
+   "file": "lib/cpux.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -2281,6 +2402,160 @@
     "string",
     "string"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_add_f",
+   "owner": "gpux",
+   "sig": "float _gpu_add_f(float a, float b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_add_i",
+   "owner": "gpux",
+   "sig": "int _gpu_add_i(int a, int b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_clamp_i",
+   "owner": "gpux",
+   "sig": "int _gpu_clamp_i(int x, int lo, int hi)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_lerp_f",
+   "owner": "gpux",
+   "sig": "float _gpu_lerp_f(float a, float b, float t)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_mul_f",
+   "owner": "gpux",
+   "sig": "float _gpu_mul_f(float a, float b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_mul_i",
+   "owner": "gpux",
+   "sig": "int _gpu_mul_i(int a, int b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "_gpu_scale_shift_i",
+   "owner": "gpux",
+   "sig": "int _gpu_scale_shift_i(int x, int scale, int shift)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_add_float",
+   "owner": "gpux",
+   "sig": "float[] gpu_add_float(float[] a, float[] b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_add_int",
+   "owner": "gpux",
+   "sig": "int[] gpu_add_int(int[] a, int[] b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_affine_int",
+   "owner": "gpux",
+   "sig": "int[] gpu_affine_int(int[] xs, int scale, int shift)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_clamp_int",
+   "owner": "gpux",
+   "sig": "int[] gpu_clamp_int(int[] xs, int lo, int hi)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_lerp_float",
+   "owner": "gpux",
+   "sig": "float[] gpu_lerp_float(float[] a, float[] b, float t)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_mul_float",
+   "owner": "gpux",
+   "sig": "float[] gpu_mul_float(float[] a, float[] b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_mul_int",
+   "owner": "gpux",
+   "sig": "int[] gpu_mul_int(int[] a, int[] b)",
+   "meaning": "",
+   "section": "gpux",
+   "file": "lib/gpux.fz",
+   "returns": "int[]",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -8090,6 +8365,22 @@
     "basic_auth"
    ]
   },
+  "cpux": {
+   "desc": "library: use \"cpux.fz\";",
+   "members": [
+    "_cpu_sum_int_slice",
+    "_cpu_min_int_slice",
+    "_cpu_max_int_slice",
+    "_cpu_count_gt_int_slice",
+    "_cpu_sum_float_slice",
+    "_worker_count",
+    "cpu_sum_int",
+    "cpu_min_int",
+    "cpu_max_int",
+    "cpu_count_gt_int",
+    "cpu_sum_float"
+   ]
+  },
   "csvx": {
    "desc": "library: use \"csvx.fz\";",
    "members": [
@@ -8174,6 +8465,25 @@
     "quit",
     "end",
     "to_string"
+   ]
+  },
+  "gpux": {
+   "desc": "library: use \"gpux.fz\";",
+   "members": [
+    "_gpu_add_i",
+    "_gpu_mul_i",
+    "_gpu_scale_shift_i",
+    "_gpu_clamp_i",
+    "_gpu_add_f",
+    "_gpu_mul_f",
+    "_gpu_lerp_f",
+    "gpu_add_int",
+    "gpu_mul_int",
+    "gpu_affine_int",
+    "gpu_clamp_int",
+    "gpu_add_float",
+    "gpu_mul_float",
+    "gpu_lerp_float"
    ]
   },
   "hilbert": {

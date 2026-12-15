@@ -203,6 +203,11 @@ tooling consume to stay in sync with the compiler.
 | counting loop with a step | `forall i in range(a, b, step)` |
 | the loop from C | `for (exists int i = 0; i < n; i++)` |
 | exponent | `2 ^ 10` → `1024` (right-associative, tighter than `*`) |
+| bitwise AND / OR / XOR | `a & b`, `a | b`, `a ^^ b` (`^` is exponent, so XOR is `^^`) |
+| bitwise NOT | `~a` → `-(a + 1)` |
+| shifts | `a << b`, `a >> b` (arithmetic on signed types) |
+| compound bitwise | `&=`, `|=`, `^^=`, `<<=`, `>>=` |
+| hex / binary / octal literals | `0xFF`, `0b1010_1010`, `0o755` |
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
 | collect its result later | `exists task t = horseback(f, x);` … `wait(t)` |

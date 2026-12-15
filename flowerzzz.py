@@ -359,13 +359,90 @@ def _frame(kind, code, msg, line, col, fname, fallback_file, label=None, width=1
     return out
 
 
+# A short, specific hint for the error shapes that come up most often. When a
+# raise site did not attach its own `= help:`, the first pattern that matches
+# the message supplies one; failing that, the code's first hint from EXPLAIN
+# does. So no error is ever printed with no advice at all.
+HELP_HINTS = [
+    ('needs a bool',
+     'a condition has to be a bool - compare it: `if (x == 0)`, `if (s == "")`, '
+     '`if (!b)`. There is no truthiness.'),
+    ('needs two numbers',
+     'arithmetic needs a number on both sides: int, int64, int128, float or '
+     'float128. `+` also joins a string with a string, int, bool or float.'),
+    ('needs two integers',
+     'bitwise & | ^^ and the shifts << >> need int, int64 or int128 on both '
+     'sides. Floats have no bits - convert with to_int() first.'),
+    ('needs an integer',
+     'this operator needs an int, int64 or int128. Convert a float with '
+     'to_int() or to_int64(), and a string with to_int().'),
+    ('shift count',
+     'a shift count is a whole number of bits: 0 to 31 for int, 0 to 63 for '
+     'int64, 0 to 127 for int128. Anything else stops the program.'),
+    ('on floats is not defined',
+     'use fmod(x, y) for the remainder of two floats, or fdiv(x, y) for a '
+     'float quotient.'),
+    ('cannot put',
+     'a container keeps one type for its whole life. Convert with to_int(), '
+     'to_int64(), to_float() or to_string().'),
+    ('cannot join',
+     '`+` joins a string with a string, int, int64, bool, float or float128. '
+     'Convert other things with to_string() first.'),
+    ('takes no arguments',
+     'this procedure takes nothing - remove the arguments, and check its '
+     'signature with `man fzlib` or `fz --vocab`.'),
+    ('takes exactly',
+     'count the arguments against the signature: `man fzlib`, or `fz --vocab` '
+     'for the builtins.'),
+    ('is not a task',
+     'a task handle comes from `task f(x)` or `horseback f(x)`; `wait(t)` '
+     'takes that handle, not the procedure itself.'),
+    ('was already waited on',
+     'each task is waited on once - waiting twice would read freed memory.'),
+    ('does not handle',
+     'a `match` has to list every variant of the choice; add the missing arm.'),
+    ('cannot be used as',
+     'a skeleton conforms to a trait only when it has every procedure the '
+     'trait lists, `overt`, with the same parameter types and return type.'),
+    ('is never closed',
+     'every `{`, `(` and `[` needs its closer - find the one that is missing.'),
+    ('never closed',
+     'every `{`, `(` and `[` needs its closer - find the one that is missing.'),
+    ('leaked',
+     'an owned value (string, array, map, skeleton) must be freed exactly '
+     'once: `free(x)`.'),
+    ('declared twice',
+     'one block, one name - rename the second one, or wrap it in its own '
+     '`{ ... }` block.'),
+    ('already taken',
+     'pick a different name - names have to be unique in their scope.'),
+]
+
+
+def fallback_help(msg, code):
+    """one line of advice for a diagnostic that came without any"""
+    low = msg.lower()
+    for needle, hint in HELP_HINTS:
+        if needle in low:
+            return hint
+    hints = EXPLAIN.get(code, (None, None, []))[2]
+    return hints[0] if hints else None
+
+
 def format_error(e, fallback_file=None):
     """a rustc-style error: code, location, source frame, then the advice"""
-    out = _frame('error', error_code(e.msg), e.msg, e.line, e.col, e.fname,
+    code = error_code(e.msg)
+    out = _frame('error', code, e.msg, e.line, e.col, e.fname,
                  fallback_file, getattr(e, 'label', None), getattr(e, 'width', 1))
-    for h in getattr(e, 'help', []):
+    helps = list(getattr(e, 'help', []))
+    if not helps:
+        h = fallback_help(e.msg, code)
+        if h:
+            helps = [h]
+    for h in helps:
         out.append('   = help: ' + h)
-    for n in getattr(e, 'notes', []):
+    notes = list(getattr(e, 'notes', []))
+    for n in notes:
         out.append('   = note: ' + n)
     return '\n'.join(out)
 
@@ -391,9 +468,12 @@ KEYWORDS = {
     'map', 'horseback', 'task', 'wait', 'metal',
     'int128', 'float128', 'try', 'catch',
 }
-TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>',
-       '+=', '-=', '*=', '/=', '%=', '++', '--')
-ONE = set('+-*/%^<>!=(){}[];,. :'.replace(' ', ''))
+TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>', '^^', '<<', '>>',
+       '+=', '-=', '*=', '/=', '%=', '&=', '|=', '++', '--')
+# three-char operators: ^^= xor-assign, <<= >>= shift-assign
+THREE = ('^^=', '<<=', '>>=')
+# ^ is exponentiation, so bitwise xor is written ^^ (and ^^=).
+ONE = set('+-*/%^<>!=(){}[];,.~&|:'.replace(' ', ''))
 
 
 def lex(src, fname):
@@ -444,6 +524,19 @@ def lex(src, fname):
                 buf.append(ch); i += 1
             toks.append(('STR', ''.join(buf), line, col_of(i))); continue
         if c.isdigit():
+            if c == '0' and i + 1 < n and src[i + 1] in 'xXbBoO':
+                base = {'x': 16, 'b': 2, 'o': 8}[src[i + 1].lower()]
+                j = i + 2
+                while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
+                body = src[i + 2:j].replace('_', '')
+                digits = {16: '0123456789abcdefABCDEF', 2: '01', 8: '01234567'}[base]
+                if not body or any(ch not in digits for ch in body):
+                    raise FzError('bad base-%d literal %r' % (base, src[i:j]), line,
+                                  help='0x is hex (0-9 a-f), 0b is binary (0-1), '
+                                       '0o is octal (0-7)',
+                                  notes=['underscores are allowed as separators: '
+                                         '0xFF_FF, 0b1010_1010'])
+                toks.append(('INT', str(int(body, base)), line, col_of(i))); i = j; continue
             j = i
             while j < n and src[j].isdigit(): j += 1
             # 12.5 is a float; 12.len and arr[0].x stay int + member access
@@ -458,13 +551,27 @@ def lex(src, fname):
             w = src[i:j]
             toks.append(('KW' if w in KEYWORDS else 'ID', w, line, col_of(i))); i = j; continue
         hit = False
+        for p in THREE:
+            if src.startswith(p, i):
+                toks.append(('P', p, line, col_of(i))); i += 3; hit = True; break
+        if hit: continue
         for p in TWO:
             if src.startswith(p, i):
                 toks.append(('P', p, line, col_of(i))); i += 2; hit = True; break
         if hit: continue
         if c in ONE:
             toks.append(('P', c, line, col_of(i))); i += 1; continue
-        raise FzError('unexpected character %r' % c, line)
+        e = FzError('unexpected character %r' % c, line)
+        e.advise('flowerzzz operators are: + - * / % ^ < > <= >= == != && || '
+                 '& | ^^ ~ << >> and = += -= *= /= %= &= |= ^^= <<= >>=')
+        if c == '#':
+            e.with_notes('`#` is not a comment here - comments are `//` and `/* */`')
+        elif c in ('$', '@', '\\', '`'):
+            e.with_notes('there is no such character in flowerzzz source')
+        elif c == '?':
+            e.with_notes('there is no ternary operator - use `if` / `else`, and '
+                         '`try` / `catch` for errors')
+        raise e
     toks.append(('EOF', '', line, col_of(i)))
     return toks
 
@@ -1106,13 +1213,14 @@ class Parser:
         if self.at('='):
             line = self.line(); self.adv()
             return {'t': 'Assign', 'target': left, 'value': self.parse_assign(), 'line': line}
-        for op in ('+=', '-=', '*=', '/=', '%='):
+        for op in ('+=', '-=', '*=', '/=', '%=', '&=', '|=', '^^=',
+                   '<<=', '>>='):
             if self.at(op):
                 line = self.line(); self.adv()
                 rhs = self.parse_assign()
                 # x += e stays a Compound node: codegen resolves the target
                 # ONCE, so arr[f()] += 1 calls f() once, not twice.
-                return {'t': 'Compound', 'target': left, 'op': op[0],
+                return {'t': 'Compound', 'target': left, 'op': op[:-1],
                         'value': rhs, 'line': line}
         return left
     def parse_step(self):
@@ -1139,9 +1247,17 @@ class Parser:
             left = {'t': 'Bin', 'op': op, 'left': left, 'right': sub(), 'line': line}
         return left
     def parse_or(self): return self._bin(self.parse_and, ('||',))
-    def parse_and(self): return self._bin(self.parse_eq, ('&&',))
+    def parse_and(self): return self._bin(self.parse_bitor, ('&&',))
+    # C precedence for the bitwise family: | loosest, then ^^ (xor), then &,
+    # then the shifts, which bind tighter than the comparisons and looser
+    # than + -. So `a & b == c` is `a & (b == c)` and `a + 1 << 3` is
+    # `(a + 1) << 3`, exactly as in C.
+    def parse_bitor(self): return self._bin(self.parse_bitxor, ('|',))
+    def parse_bitxor(self): return self._bin(self.parse_bitand, ('^^',))
+    def parse_bitand(self): return self._bin(self.parse_eq, ('&',))
     def parse_eq(self): return self._bin(self.parse_cmp, ('==', '!='))
-    def parse_cmp(self): return self._bin(self.parse_add, ('<', '>', '<=', '>='))
+    def parse_cmp(self): return self._bin(self.parse_shift, ('<', '>', '<=', '>='))
+    def parse_shift(self): return self._bin(self.parse_add, ('<<', '>>'))
     def parse_add(self): return self._bin(self.parse_mul, ('+', '-'))
     def parse_mul(self): return self._bin(self.parse_unary, ('*', '/', '%'))
     def parse_pow(self):
@@ -1160,6 +1276,9 @@ class Parser:
         if self.at('-'):
             line = self.line(); self.adv()
             return {'t': 'Unary', 'op': '-', 'e': self.parse_unary(), 'line': line}
+        if self.at('~'):
+            line = self.line(); self.adv()
+            return {'t': 'Unary', 'op': '~', 'e': self.parse_unary(), 'line': line}
         return self.parse_pow()
     def parse_postfix(self):
         e = self.parse_primary()
@@ -4251,9 +4370,53 @@ class Compiler:
                 # append grows the buffer in place when it can, so a loop of
                 # appends is linear rather than quadratic
                 self.emit('%s = %s(%s, %s);' % (lv, fn, lv, c))
-            elif tt not in (('int',), ('int64',), ('float',)):
+            elif op in ('&', '|', '^^', '<<', '>>'):
+                ints = (('int',), ('int64',), ('int128',))
+                if op in ('&', '|', '^^') and tt == ('bool',):
+                    if ct != ('bool',):
+                        raise FzError('%s= on a bool needs a bool, got %s'
+                                      % (op, tname(ct)), node['line'],
+                                      label='%s= by %s' % (op, tname(ct)),
+                                      help='&= |= ^^= work on two bools or on two '
+                                           'integers - not on one of each',
+                                      notes=['compare first: `flag %s= (x > 0)`' % op])
+                    self.emit('%s = (%s) %s (%s);'
+                              % (lv, lv, {'&': '&', '|': '|', '^^': '!='}[op], c))
+                elif tt not in ints:
+                    raise FzError('%s= needs an integer, not %s'
+                                  % (op, tname(tt)), node['line'],
+                                  label='%s= on %s' % (op, tname(tt)),
+                                  help='bitwise assignment works on int, int64 and '
+                                       'int128; &= |= ^^= also work on bool')
+                elif op in ('<<', '>>'):
+                    if ct not in (('int',), ('int64',), ('int128',)):
+                        raise FzError('the shift count must be an integer, got %s'
+                                      % tname(ct), node['line'],
+                                      label='%s= by %s' % (op, tname(ct)),
+                                      help='write the count as an int, as in '
+                                           '`x %s= 3`' % op)
+                    fn = {('int',): ('fz_shl', 'fz_shr'),
+                          ('int64',): ('fz_shl64', 'fz_shr64'),
+                          ('int128',): ('fz_shl128', 'fz_shr128')}[tt]
+                    self.emit('%s = %s(%s, (long long)(%s), "%s", %d);'
+                              % (lv, fn[0 if op == '<<' else 1], lv, c,
+                                 self.srcname(), node['line']))
+                else:
+                    if ct not in ints:
+                        raise FzError('%s= needs an integer on the right, got %s'
+                                      % (op, tname(ct)), node['line'],
+                                      label='%s= by %s' % (op, tname(ct)),
+                                      help='bitwise %s= works on int, int64 and '
+                                           'int128 - convert with to_int() or '
+                                           'to_int64() first' % op)
+                    self.emit('%s = %s %s (%s);'
+                              % (lv, lv, {'&': '&', '|': '|', '^^': '^'}[op], c))
+            elif tt not in (('int',), ('int64',), ('int128',), ('float',)):
                 raise FzError('%s= only works on numbers and strings, not %s'
-                              % (op, tname(tt)), node['line'])
+                              % (op, tname(tt)), node['line'],
+                              label='%s= on %s' % (op, tname(tt)),
+                              help='compound assignment needs a number, a string '
+                                   '(+= only) or a bool (&= |= ^^=)')
             elif not assignable(tt, ct):
                 raise FzError('cannot put %s into %s' % (tname(ct), tname(tt)),
                               node['line'], label='%s' % tname(ct),
@@ -4270,7 +4433,12 @@ class Compiler:
             elif op == '*':
                 self.emit('%s = %s * %s;' % (lv, lv, c))
             else:
-                fn = 'fz_div' if op == '/' else 'fz_mod'
+                if tt == ('int128',):
+                    fn = 'fz_i128div' if op == '/' else 'fz_i128mod'
+                elif tt == ('int64',):
+                    fn = 'fz_i64div' if op == '/' else 'fz_i64mod'
+                else:
+                    fn = 'fz_div' if op == '/' else 'fz_mod'
                 self.emit('%s = %s(%s, %s, "%s", %d);'
                           % (lv, fn, lv, c, self.srcname(), node['line']))
             # NOT escape(tmp): a compound assignment only READS the value
@@ -4738,10 +4906,26 @@ class Compiler:
             c, t, _ = self.expr(node['e'], env)
             self.need(c, node['e'])
             if node['op'] == '!':
-                if t != ('bool',): raise FzError('! needs a bool, got %s' % tname(t), node['line'])
+                if t != ('bool',):
+                    raise FzError('! needs a bool, got %s' % tname(t), node['line'],
+                                  label='%s' % tname(t),
+                                  help='! negates a bool - compare a number or a '
+                                       'string first: `!(x == 0)`, `!(s == "")`')
                 return ('(!%s)' % c, ('bool',), None)
+            if node['op'] == '~':
+                if t not in (('int',), ('int64',), ('int128',)):
+                    raise FzError('~ needs an integer, got %s' % tname(t), node['line'],
+                                  label='%s' % tname(t),
+                                  help='~ flips the bits of an int, int64 or int128: '
+                                       '~0 is -1, ~x is -(x + 1)',
+                                  notes=['convert with to_int() / to_int64() first'])
+                return ('(~%s)' % c, t, None)
             if num_rank(t) is None:
-                raise FzError('unary - needs a number, got %s' % tname(t), node['line'])
+                raise FzError('unary - needs a number, got %s' % tname(t), node['line'],
+                              label='%s' % tname(t),
+                              help='- negates a number: int, int64, int128, float '
+                                   'or float128',
+                              notes=['convert with to_int() / to_float() first'])
             return ('(-%s)' % c, t, None)
 
         if k == 'Bin':
@@ -4858,8 +5042,58 @@ class Compiler:
 
             if op in ('&&', '||'):
                 if lt != ('bool',) or rt != ('bool',):
-                    raise FzError('%s needs two bools, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                    raise FzError('%s needs two bools, got %s and %s' % (op, tname(lt), tname(rt)), node['line'],
+                                  label='%s and %s' % (tname(lt), tname(rt)),
+                                  help='%s combines two conditions - compare first: '
+                                       '`if (a > 0 %s b > 0)`' % (op, op),
+                                  notes=['a number is not a bool: `x` alone is not a '
+                                         'condition, `x != 0` is',
+                                         '&& and || short-circuit; & and | on bools '
+                                         'do not'])
                 return ('(%s %s %s)' % (lc, op, rc), ('bool',), None)
+
+            if op in ('&', '|', '^^'):
+                # bool & bool / | / ^^ stay bool, like C's int-promoted bools
+                if lt == ('bool',) and rt == ('bool',):
+                    cop = {'&': '&', '|': '|', '^^': '!='}[op]
+                    return ('(%s %s %s)' % (lc, cop, rc), ('bool',), None)
+                num = numeric(lt, rt)
+                if num not in ('int', 'int64', 'int128'):
+                    raise FzError('%s needs two integers, got %s and %s'
+                                  % (op, tname(lt), tname(rt)), node['line'],
+                                  label='%s on %s and %s'
+                                        % (op, tname(lt), tname(rt)),
+                                  help='bitwise %s works on int, int64 and int128 '
+                                       '(and on two bools); it has no meaning for '
+                                       '%s' % (op, 'floats' if num else 'these types'),
+                                  notes=['floats have no bit pattern here - use '
+                                         'to_int() or to_int64() first',
+                                         'use && / || for conditions, & / | / ^^ '
+                                         'for bits'])
+                cop = {'&': '&', '|': '|', '^^': '^'}[op]
+                return ('(%s %s %s)' % (coerce(lc, lt, num), cop,
+                                        coerce(rc, rt, num)), (num,), None)
+
+            if op in ('<<', '>>'):
+                if lt not in (('int',), ('int64',), ('int128',)):
+                    raise FzError('%s needs an integer on the left, got %s'
+                                  % (op, tname(lt)), node['line'],
+                                  label='%s of %s' % (op, tname(lt)),
+                                  help='a shift moves the bits of an int, int64 or '
+                                       'int128 - nothing else has bits',
+                                  notes=['convert with to_int() or to_int64() first'])
+                if rt not in (('int',), ('int64',), ('int128',)):
+                    raise FzError('the shift count must be an integer, got %s'
+                                  % tname(rt), node['line'],
+                                  label='%s as a shift count' % tname(rt),
+                                  help='write the count as an int, as in `x %s 3`' % op,
+                                  notes=['a shift count is a whole number of bits'])
+                fn = {'int': ('fz_shl', 'fz_shr'),
+                      'int64': ('fz_shl64', 'fz_shr64'),
+                      'int128': ('fz_shl128', 'fz_shr128')}[lt[0]]
+                return ('%s(%s, (long long)(%s), "%s", %d)'
+                        % (fn[0] if op == '<<' else fn[1], lc, rc,
+                           self.srcname(), node['line']), (lt[0],), None)
 
             raise FzError('unknown operator %r' % op, node['line'])
 
@@ -6024,7 +6258,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.0.1'
+VERSION = '6.1.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

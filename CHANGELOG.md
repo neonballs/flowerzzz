@@ -1,3 +1,34 @@
+## 6.1.0 — bitwise operators, and a help line on every error
+
+`&` `|` `^^` `~` `<<` `>>` and the compound forms `&=` `|=` `^^=` `<<=` `>>=`.
+XOR is `^^` because `^` was already exponentiation. Precedence follows C, so
+`1 + 2 << 3` is 24 and `1 << 4 | 3` is 19. They take int, int64 or int128 and
+keep the wider width; `&` `|` `^^` also take two bools. Shift counts are
+checked at run time (0..31 / 0..63 / 0..127) and a left shift goes through the
+unsigned type, so neither is undefined behaviour. `~x` is `-(x + 1)`.
+
+Also new: hex, binary and octal literals — `0xFF`, `0b1010_1010`, `0o755`,
+underscores allowed as separators.
+
+Diagnostics: every error now prints a `= help:` line. Raise sites that had no
+advice of their own get a hint chosen by message shape (HELP_HINTS) and then,
+failing that, the first hint of the error's `fz --explain` entry — so no error
+is ever printed as a bare complaint. Type errors on `!`, `-`, `~`, `&&` `||`,
+the bitwise operators and their compound forms all name the offending type in
+the caret label and say how to convert.
+
+```
+error[FZ0003]: & needs two integers, got float and int
+  --> e.fz:4:1
+   |
+ 4 |     println(to_string(f & x));
+   = help: bitwise & works on int, int64 and int128 (and on two bools); it has no meaning for floats
+   = note: floats have no bit pattern here - use to_int() or to_int64() first
+```
+
+Tests: `t_bitwise` (28 lines of output covering the operators, both widths,
+bool, precedence, compound forms and array targets).
+
 ## 6.0.1 — `lib/tui1.fz`
 
 Terminal UI in the standard library: colour, cursor control, boxes, bars,

@@ -3149,6 +3149,60 @@ typedef unsigned long long fz_u128;
 typedef __int128 fz_i128;
 typedef unsigned __int128 fz_u128;
 #endif
+/* ---------------- bitwise ----------------
+   Shifts are checked, not undefined: a count outside the width of the type
+   stops the program with the source line instead of silently wrapping.
+   The left shift goes through the unsigned type so a signed overflow is not
+   undefined behaviour either. `>>` on a signed type is arithmetic (it keeps
+   the sign), which is what C does on every compiler we target. */
+static int fz_shl(int a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 32) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int (0 to 31)", b);
+        fz_panic(m, file, line);
+    }
+    return (int)((unsigned int)a << (int)b);
+}
+static int fz_shr(int a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 32) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int (0 to 31)", b);
+        fz_panic(m, file, line);
+    }
+    return a >> (int)b;
+}
+static long long fz_shl64(long long a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 64) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int64 (0 to 63)", b);
+        fz_panic(m, file, line);
+    }
+    return (long long)((unsigned long long)a << (int)b);
+}
+static long long fz_shr64(long long a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 64) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int64 (0 to 63)", b);
+        fz_panic(m, file, line);
+    }
+    return a >> (int)b;
+}
+static fz_i128 fz_shl128(fz_i128 a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 128) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int128 (0 to 127)", b);
+        fz_panic(m, file, line);
+    }
+    return (fz_i128)((fz_u128)a << (int)b);
+}
+static fz_i128 fz_shr128(fz_i128 a, long long b, const char *file, int line) {
+    if (b < 0 || b >= 128) {
+        char m[128];
+        snprintf(m, sizeof m, "shift count %lld is out of range for int128 (0 to 127)", b);
+        fz_panic(m, file, line);
+    }
+    return a >> (int)b;
+}
 static int fz_i128_digits(fz_i128 v, char *out) {
     char tmp[48]; int n = 0;
     int neg = v < 0;
