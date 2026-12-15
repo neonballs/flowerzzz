@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **5.4.0**.
+Current version: **5.6.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -147,7 +147,8 @@ tooling consume to stay in sync with the compiler.
 | loop over a collection | `forall x in ...` |
 | counting loop | `forall i in range(a, b)` → `a … b-1` |
 | counting loop with a step | `forall i in range(a, b, step)` |
-| the loop from C | `for (exists int i = 0; i < n; i = i + 1)` |
+| the loop from C | `for (exists int i = 0; i < n; i++)` |
+| exponent | `2 ^ 10` → `1024` (right-associative, tighter than `*`) |
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
 | collect its result later | `exists task t = horseback(f, x);` … `wait(t)` |
@@ -377,6 +378,7 @@ println(to_int(3.9));    // 3      truncates toward zero
 println(to_float(7));    // 7.0    explicit widening
 println(to_int64(7));    // 7      into the 64-bit range
 println(to_int(5000000000)); // 705032704   int64 -> int wraps
+println(2.0 ^ 0.5);      // 1.4142135623731  exponent (5.6.0)
 ```
 
 **`^` is exponentiation (5.6.0).** Right-associative and tighter than `*`, so `2 ^ 3 ^ 2` is 512 and `-2 ^ 2` is -4. It works on `int`, `int64`, `int128`, `float` and `float128`; a negative exponent on an integer type is a runtime error with the source line, not a silent 0 — use a float if you want the fraction.
@@ -587,6 +589,7 @@ forall item in xs { ... }                  // walk an array, in order
 forall i in range(0, 10) { ... }           // 0 1 2 3 4 5 6 7 8 9
 forall i in range(0, 10, 2) { ... }        // 0 2 4 6 8
 forall i in range(10, 0, -1) { ... }       // 10 9 8 7 6 5 4 3 2 1
+for (exists int i = 0; i < n; i++) { ... }         // ++ and -- work in the step
 for (exists int i = 0; i < n; i = i + 1) { ... }
 ```
 
@@ -602,7 +605,7 @@ exists int i = 0;
 for (i = 0; i < n; i = i + 1) { ... }               // reuse a counter you own
 ```
 
-The condition must be a `bool`. `init` declares its counter in a scope of its own, so the name does not escape the loop — and because every variable in a procedure compiles to one C name, a counter cannot shadow an outer one (the compiler says so instead of letting C fail). The step runs before the next test, and `continue` runs the step first, so a `for` loop cannot spin forever because of a skipped increment.
+The condition must be a `bool`. `init` declares its counter in a scope of its own, so the name does not escape the loop — and because every variable in a procedure compiles to one C name, a counter cannot shadow an outer one (the compiler says so instead of letting C fail). The step runs before the next test, and `continue` runs the step first, so a `for` loop cannot spin forever because of a skipped increment. The step may be `i++`, `++i`, `i--`, a field or an element (`my.count++`, `arr[j]++`), or any assignment — the increment was always a statement, it just was not an expression the step slot accepted until 5.6.0. `x = i++` is still refused: `++` is a statement, not a value.
 
 ## Threads: `horseback`
 
@@ -1385,7 +1388,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v5.4.0
+## What's not in v5.6.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
