@@ -60,4 +60,20 @@ overt main() : void {
     arr[i] <<= 3;
     println(to_string(arr[0]));        // 8
     free(arr);
+
+    // a count past the width drops the bits instead of stopping
+    println(to_string(1 << 40));       // 0
+    println(to_string(-1 << 40));      // 0
+    println(to_string(-1 >> 40));      // -1
+    println(to_string(7 >> 40));       // 0
+    println(to_string(1 << -1));       // 1
+    exists int64 big64 = 1;
+    println(to_string(big64 << 64));   // 0
+    exists int64 neg64 = 0 - 1;
+    println(to_string(neg64 >> 64));   // -1
+    exists int128 big128 = to_int128(1);
+    println(to_string(big128 << 200)); // 0
+    exists int128 neg128 = to_int128(0) - 1;
+    println(to_string(neg128 >> 200)); // -1
+    println(to_string(big128 >> 128)); // 0
 }

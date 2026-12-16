@@ -1,3 +1,19 @@
+## 6.5.0 — a shift drops bits instead of stopping
+
+`<<` and `>>` no longer panic on an out-of-range count. Bits that leave the
+width are dropped:
+
+* a count at or above the width (32 / 64 / 128) gives `0` for `<<`
+* `>>` at or above the width is a full sign fill: `0` for a non-negative
+  value, `-1` for a negative one
+* a negative count moves nothing
+
+```java
+println(1 << 40);   // 0
+println(-1 >> 40);  // -1
+println(1 << -1);   // 1
+```
+
 ## 6.4.0 — `cond ? a : b`
 
 A value picked by a test, in one expression:

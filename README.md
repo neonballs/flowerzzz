@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.4.0**.
+Current version: **6.5.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -541,10 +541,19 @@ println(6 ^^ 3 & 5);     // 7    & binds tighter than ^^
 println(255 & ~15);      // 240  ~ binds tightest
 ```
 
-**The shift count is checked, not undefined.** A count below 0 or at or above
-the width of the type (32, 64, 128) stops the program with the source line
-instead of wrapping around, and a left shift goes through the unsigned type so
+**A shift never stops the program — bits past the width are dropped.** A count
+at or above the width of the type (32, 64, 128) gives `0` for `<<` and a sign
+fill for `>>` (0 when the value is non-negative, -1 when it is negative), and
+a negative count moves nothing. A left shift goes through the unsigned type so
 a signed overflow is not undefined behaviour.
+
+```java
+println(1 << 40);     // 0   every bit shifted out
+println(-1 << 40);    // 0
+println(-1 >> 40);    // -1  the sign fills the whole word
+println(7 >> 40);     // 0
+println(1 << -1);     // 1   a negative count moves nothing
+```
 
 **Compound forms** — `&=`, `|=`, `^^=`, `<<=`, `>>=` — resolve their target
 once, exactly like `+=`, so `arr[f()] <<= 2` calls `f` once. On a `bool`,
@@ -1648,7 +1657,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.4.0
+## What's not in v6.5.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

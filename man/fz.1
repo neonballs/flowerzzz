@@ -1134,15 +1134,19 @@ is 19 and
 .B "6 ^^ 3 & 5"
 is 7.
 .PP
-The shift count is checked at run time: a count below 0 or at or above the
-width of the type
+A shift never stops the program: bits that leave the width are dropped.
+A count at or above the width of the type
 .RB ( 32 ,
 .B 64
 or
 .B 128 )
-stops the program with the source line instead of quietly wrapping, and the
-left shift goes through the unsigned type so a signed overflow is not
-undefined behaviour.
+gives 0 for
+.B <<
+and a sign fill for
+.B >>
+(0 when the value is non-negative, -1 when it is negative); a negative count
+moves nothing. The left shift goes through the unsigned type so a signed
+overflow is not undefined behaviour.
 .PP
 The compound forms
 .BR &= ,

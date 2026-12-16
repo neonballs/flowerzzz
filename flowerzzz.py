@@ -385,8 +385,9 @@ HELP_HINTS = [
      'this operator needs an int, int64 or int128. Convert a float with '
      'to_int() or to_int64(), and a string with to_int().'),
     ('shift count',
-     'a shift count is a whole number of bits: 0 to 31 for int, 0 to 63 for '
-     'int64, 0 to 127 for int128. Anything else stops the program.'),
+     'a shift count is a whole number of bits. Bits that leave the width are '
+     'dropped: a count of 32 or more on an int (64 on int64, 128 on int128) '
+     'gives 0 for << and a sign fill for >>, and a negative count moves nothing.'),
     ('on floats is not defined',
      'use fmod(x, y) for the remainder of two floats, or fdiv(x, y) for a '
      'float quotient.'),
@@ -6777,7 +6778,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.4.0'
+VERSION = '6.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
