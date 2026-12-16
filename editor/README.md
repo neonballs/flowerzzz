@@ -54,6 +54,32 @@ colour.
 | `/` `n` `N` | search | `V` | visual line | `F4` output pane |
 | `Ctrl-W` | focus file list | | | `Ctrl-B` file list |
 
+### Clipboard and paste
+
+| key | |
+|---|---|
+| `y` `d` `c` `x` `p` | as usual — and the yank register also goes to the system clipboard |
+| `Ctrl-V` | paste the **system** clipboard, in insert, normal or visual mode |
+
+Copying out of fzide uses **OSC 52**, a sequence the terminal itself understands,
+so it works over ssh and needs no `xclip`/`wl-copy` installed. Reading the
+clipboard back (`Ctrl-V`) does need a reader on the machine: `wl-paste`,
+`xclip -o -selection clipboard` or `xsel -ob`, whichever is found first.
+
+Pasting in is literal. fzide turns on bracketed paste (`DECSET 2004`), so a
+paste arrives as one payload and is spliced into the buffer in a single step:
+
+* no per-character redraw — a 500-line paste is one screen update
+* no auto-indent and no tab expansion — what you copied is what lands
+* a pasted `Esc`, `q` or `:wq` is text, not a keypress
+* in INSERT it goes in at the cursor, in NORMAL it goes in as lines after the
+  cursor line, in VISUAL it replaces the selection
+* one `u` undoes the whole paste
+
+If a terminal (or a terminal multiplexer) does not bracket the paste, the
+characters still arrive safely; the editor drains typed-ahead input without
+redrawing between keys, so it is slower but not janky.
+
 ### Completion
 
 | key | |
@@ -93,13 +119,17 @@ does it, so one `u` removes a whole paragraph you just typed.
 * **Unsaved buffers are protected.** `:q` refuses if the buffer is dirty.
 * **`$FZ`** overrides the compiler path. Otherwise it looks for `fz` next to
   itself, then on `PATH`.
-* **`fzide --selfcheck`** runs the tokenizer, diagnostic parser and completion
-  ranking without a terminal (34 cases). It is wired into `make test`.
+* **`fzide --selfcheck`** runs the tokenizer, diagnostic parser, completion
+  ranking and paste normalisation without a terminal (38 cases). It is wired
+  into `make test`, as is `tests/t_fzide_paste.py`, which drives the editor
+  through a real pty and checks a bracketed paste, a linewise paste, an OSC 52
+  yank and a `Ctrl-V`.
 * **A crash never loses your work.** Exceptions in a key handler are caught and
   shown in the message line; the loop keeps going.
 
 ## Limits
 
 It is a focused editor, not vim. No registers beyond one yank buffer, no
-macros, no marks, no splits, no plugins. Visual mode is linewise only. If you
+macros, no marks, no splits, no plugins. `Ctrl-V` reads the clipboard, but
+there is no `"+` / `"*` register syntax. Visual mode is linewise only. If you
 need more than that, use vim with `:!fz % --run`.

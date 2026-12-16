@@ -620,6 +620,21 @@ printf '%s\n' "$_repl" | grep -v ' passed, ' | sed 's/^/ /'
 pass=$((pass + $(printf '%s' "$_repl" | tail -1 | sed -n 's/.*  \([0-9]*\) passed.*/\1/p')))
 fail=$((fail + $(printf '%s' "$_repl" | tail -1 | sed -n 's/.* \([0-9]*\) failed.*/\1/p')))
 
+# fzide: driven through a real pty - bracketed paste, Ctrl-V, OSC 52
+echo
+_ide=$(timeout 180 python3 tests/t_fzide_paste.py 2>&1); _idrc=$?
+if [ $_idrc -eq 0 ] && [ "$(printf '%s' "$_ide" | tail -1)" = "ok" ]; then
+  echo "  PASS  t_fzide_paste"; pass=$((pass + 1))
+else
+  echo "  FAIL  t_fzide_paste"; printf '%s\n' "$_ide" | sed 's/^/        /'; fail=$((fail + 1))
+fi
+_self=$(python3 editor/fzide --selfcheck 2>&1); _selfrc=$?
+if [ $_selfrc -eq 0 ]; then
+  echo "  PASS  fzide_selfcheck"; pass=$((pass + 1))
+else
+  echo "  FAIL  fzide_selfcheck"; printf '%s\n' "$_self" | sed 's/^/        /'; fail=$((fail + 1))
+fi
+
 # the diagnostics suite: message text, carets, help lines, warnings
 echo
 _diag=$(bash tests/run_diag.sh 2>&1)

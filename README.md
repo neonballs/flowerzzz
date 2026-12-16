@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.6.0**.
+Current version: **6.7.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -175,6 +175,10 @@ word under the cursor, and completion pops up **as you type** (or on `Ctrl-Space
 the file's own symbols, and the compiler's full vocabulary. That vocabulary is not hard-coded:
 fzide runs `fz --vocab` at startup, so completion always matches the installed
 compiler. See `editor/README.md` for the key map.
+
+Copy and paste talk to the system clipboard: `y`/`d`/`c`/`x` emit an OSC 52
+sequence, and `Ctrl-V` pastes the system clipboard in any mode. A paste lands
+verbatim — no auto-indent, tabs kept, one undo step.
 
 ## Vocabulary as JSON: `fz --vocab`
 
@@ -1695,7 +1699,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.6.0
+## What's not in v6.7.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

@@ -8,6 +8,7 @@ F5 builds and runs, errors land in the bottom pane and jump to the line, K shows
 the docs for the word under the cursor.
 """
 
+import base64
 import curses
 import os
 import re
@@ -308,6 +309,80 @@ def parse_diags(stderr):
 
 # ---------------------------------------------------------------- buffer
 
+# ---------------------------------------------------------------- clipboard
+
+PASTE_ON = '\x1b[?2004h'     # DECSET 2004: the terminal brackets pasted text
+PASTE_OFF = '\x1b[?2004l'    # between ESC[200~ and ESC[201~
+PASTE_END = '\x1b[201~'
+
+
+def tty_write(s):
+    """Write an escape sequence straight to the terminal, past curses."""
+    try:
+        os.write(1, s.encode('utf-8', 'replace'))
+    except OSError:
+        pass
+
+
+def osc52_seq(text):
+    """The OSC 52 sequence that puts text on the system clipboard.  It goes to
+    the terminal, not to a helper program, so it works over ssh too."""
+    b64 = base64.b64encode(text.encode('utf-8')).decode('ascii')
+    return '\x1b]52;c;%s\x1b\\' % b64
+
+
+def osc52(text):
+    if text:
+        tty_write(osc52_seq(text))
+
+
+_CLIP_CMD = [None]            # cache: [] = nothing found, [argv] = the reader
+
+
+def clip_argv():
+    """The command that reads the system clipboard, or None."""
+    if _CLIP_CMD[0] is None:
+        found = []
+        for cand in (['wl-paste', '--no-newline'],
+                     ['xclip', '-o', '-selection', 'clipboard'],
+                     ['xsel', '-ob']):
+            if shutil.which(cand[0]):
+                found = cand
+                break
+        _CLIP_CMD[0] = found
+    return _CLIP_CMD[0] or None
+
+
+def clip_read():
+    """What is on the system clipboard, or None if there is no way to ask."""
+    argv = clip_argv()
+    if argv is None:
+        return None
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    return p.stdout.decode('utf-8', 'replace')
+
+
+def norm_newlines(text):
+    """A paste arrives with whatever the source had; the buffer wants \\n."""
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def paste_split(text):
+    """Text -> the lines a linewise paste inserts (trailing newline dropped,
+    so a copy of three lines does not paste a fourth empty one)."""
+    text = norm_newlines(text)
+    if text.endswith('\n'):
+        text = text[:-1]
+    return text.split('\n') if text else []
+
+
 class Buffer:
     def __init__(self, path, lines):
         self.path = path
@@ -379,6 +454,12 @@ HELP = [
     '    Ctrl-N / Ctrl-P     next / previous candidate (works mid-word)',
     '    Tab                 complete; Tab again cycles',
     '    Esc                 close the menu, keep what you typed',
+    '',
+    '  CLIPBOARD',
+    '    y d c x  yank/cut   also go to the system clipboard (OSC 52)',
+    '    p  P                paste the register',
+    '    Ctrl-V              paste the system clipboard, in any mode',
+    '    paste anywhere      lands as-is: no auto-indent, tabs kept',
     '',
     '  :run  :cnext  :new NAME  :!cmd  :tree  :out',
 ]
@@ -1315,6 +1396,7 @@ class App:
     def set_register(self, text, linewise):
         self.yank = text
         self.yank_lines = linewise
+        osc52(text)                    # the system clipboard gets the same text
 
     def sel_text(self, sc, sx, tc, tx, inclusive=True):
         buf = self.buf
@@ -1374,6 +1456,80 @@ class App:
         buf.modified = True
         n = self.yank.count('\n') + 1
         self.say('%d line%s pasted' % (n, '' if n == 1 else 's'))
+
+    # ---------------- pasting text from outside
+
+    def insert_block(self, text):
+        """Insert text at the cursor as-is, in one splice.  No snap: the
+        caller owns the undo step."""
+        buf = self.buf
+        if not text:
+            return
+        parts = text.split('\n')
+        line = buf.line()
+        head, tail = line[:buf.cx], line[buf.cx:]
+        if len(parts) == 1:
+            buf.lines[buf.cy] = head + parts[0] + tail
+            buf.cx = len(head) + len(parts[0])
+        else:
+            buf.lines[buf.cy:buf.cy + 1] = ([head + parts[0]] + parts[1:-1]
+                                            + [parts[-1] + tail])
+            buf.cy += len(parts) - 1
+            buf.cx = len(parts[-1])
+        buf.modified = True
+
+    def paste_lines(self, text, after=True):
+        """Insert text as whole lines above or below the cursor line."""
+        buf = self.buf
+        lines = paste_split(text)
+        if not lines:
+            return
+        buf.snap()
+        at = buf.cy + (1 if after else 0)
+        buf.lines[at:at] = lines
+        buf.cy = at
+        ln = buf.lines[at]
+        buf.cx = len(ln) - len(ln.lstrip())
+        buf.modified = True
+
+    def paste_text(self, text, after=True):
+        """A block of text arriving from the terminal or the clipboard.
+
+        Literal on purpose: no auto-indent, no tab expansion - what was
+        copied is what lands in the file.  In INSERT the text goes in at the
+        cursor; in NORMAL it goes in as lines after the cursor; in VISUAL it
+        replaces the selection.
+        """
+        text = norm_newlines(text)
+        if not text:
+            return
+        if self.comp:
+            self.complete_close()
+        if self.mode == 'VISUAL':
+            self.visual_delete()
+            self.mode = 'NORMAL'
+            self.visual = False
+            self.begin_insert()
+            self.insert_block(text)
+            self.mode = 'INSERT'
+        elif self.mode == 'INSERT':
+            self.insert_block(text)
+        else:
+            self.paste_lines(text, after)
+        n = text.count('\n') + (0 if text.endswith('\n') else 1)
+        self.say('%d line%s pasted' % (n, '' if n == 1 else 's'))
+
+    def paste_clip(self, after=True):
+        """Paste whatever is on the system clipboard (Ctrl-V)."""
+        text = clip_read()
+        if text is None:
+            self.say('no system clipboard - install wl-paste, xclip or xsel',
+                     err=True)
+            return
+        if not text:
+            self.say('system clipboard is empty', err=True)
+            return
+        self.paste_text(text, after)
 
     def cut_chars(self, n=1, backward=False):
         buf = self.buf
@@ -1558,6 +1714,11 @@ class App:
     def handle_insert(self, ch):
         buf = self.buf
 
+        # Ctrl-V: paste the system clipboard, literally
+        if ch == '\x16':
+            self.paste_clip()
+            return
+
         # Ctrl-Space: open the completion menu on demand
         if ch == '\x00':
             if self.comp:
@@ -1728,6 +1889,9 @@ class App:
             self.visual_yank()
             self.mode = 'NORMAL'
             self.visual = False
+            return
+        if ch == '\x16':                         # Ctrl-V: system clipboard
+            self.paste_clip(True)
             return
         if ch == 'p':
             self.visual_delete()
@@ -2036,49 +2200,123 @@ class App:
               '[1~': '0', '[4~': '$', '[7~': '0', '[8~': '$'}
 
     def read_seq(self):
-        """Read the rest of an escape sequence without blocking."""
+        """Read the rest of an escape sequence without blocking.
+
+        A CSI runs to its final byte (0x40-0x7e), so ESC[200~ is read whole -
+        the old 3-character peek ate '[20' and left '0~' in the input, which
+        is why a bracketed paste used to arrive as garbage.
+        """
         self.scr.nodelay(True)
         out = ''
         try:
-            for _ in range(3):
+            try:
+                c = self.scr.get_wch()
+            except curses.error:
+                return ''
+            if not isinstance(c, str):
+                return ''
+            if c not in ('[', 'O'):
+                # a bare Esc followed by a key, not a sequence: put the key
+                # back, or `Esc :wq` loses its colon
+                curses.unget_wch(c)
+                return ''
+            out = c
+            if c == '[':
+                while len(out) < 40:
+                    try:
+                        c = self.scr.get_wch()
+                    except curses.error:
+                        break
+                    if not isinstance(c, str):
+                        break
+                    out += c
+                    if '\x40' <= c <= '\x7e':
+                        break
+            elif c == 'O':
                 try:
                     c = self.scr.get_wch()
                 except curses.error:
-                    break
-                if not isinstance(c, str):
-                    break
-                out += c
-                if c.isalpha() or c == '~':
-                    break
+                    return out
+                if isinstance(c, str):
+                    out += c
+            return out
         finally:
             self.scr.nodelay(False)
-        return out
+
+    def read_paste(self):
+        """Read a bracketed paste up to ESC[201~, blocking: the payload can
+        arrive in pieces over a slow link and half a paste is worse than a
+        wait."""
+        self.scr.nodelay(False)
+        out = []
+        try:
+            while True:
+                try:
+                    c = self.scr.get_wch()
+                except curses.error:
+                    continue
+                if not isinstance(c, str):
+                    continue
+                out.append(c)
+                if c == '~' and len(out) >= 6 and ''.join(out[-6:]) == PASTE_END:
+                    return ''.join(out[:-6])
+        finally:
+            self.scr.nodelay(False)
+
+    def peek_key(self):
+        """The next key if one is already waiting, else None.  Never blocks:
+        a paste the terminal did not bracket arrives a character at a time,
+        and this drains it without redrawing the screen per character."""
+        self.scr.nodelay(True)
+        try:
+            return self.scr.get_wch()
+        except curses.error:
+            return None
+        finally:
+            self.scr.nodelay(False)
+
+    def dispatch(self, ch):
+        if isinstance(ch, str) and ch == '\x1b':
+            seq = self.read_seq()
+            if seq == '[200~':
+                self.paste_text(self.read_paste())
+                return
+            if seq in self.ARROWS:
+                if self.mode in ('NORMAL', 'VISUAL'):
+                    self.motion(self.ARROWS[seq])
+                return
+            self.handle('\x1b')
+            return
+        if ch == curses.KEY_RESIZE:
+            self.layout()
+            self.scr.clear()
+            return
+        if isinstance(ch, str) and ch == '\x03':
+            self.running = False
+            return
+        try:
+            self.handle(ch)
+        except Exception as e:      # never die mid-edit
+            self.say('%s: %s' % (type(e).__name__, e), err=True)
 
     def run(self):
-        while self.running:
-            self.draw()
-            try:
-                ch = self.scr.get_wch()
-            except curses.error:
-                continue
-            if isinstance(ch, str) and ch == '\x1b':
-                seq = self.read_seq()
-                if seq in self.ARROWS:
-                    if self.mode in ('NORMAL', 'VISUAL'):
-                        self.motion(self.ARROWS[seq])
+        tty_write(PASTE_ON)          # bracketed paste on
+        try:
+            while self.running:
+                self.draw()
+                try:
+                    ch = self.scr.get_wch()
+                except curses.error:
                     continue
-                self.handle('\x1b')
-                continue
-            if ch == curses.KEY_RESIZE:
-                self.layout()
-                self.scr.clear()
-                continue
-            if isinstance(ch, str) and ch == '\x03':
-                break
-            try:
-                self.handle(ch)
-            except Exception as e:      # never die mid-edit
-                self.say('%s: %s' % (type(e).__name__, e), err=True)
+                while True:
+                    self.dispatch(ch)
+                    if not self.running:
+                        break
+                    ch = self.peek_key()
+                    if ch is None:
+                        break
+        finally:
+            tty_write(PASTE_OFF)     # and off again, whatever happened
 
 
 def selfcheck():
@@ -2157,7 +2395,13 @@ def selfcheck():
     eq('birthday' in d, True, 'procedure name found')
     eq('x' in d, False, 'assignments are not declarations')
 
-    n = 34
+    eq(norm_newlines('a\r\nb\rc\n'), 'a\nb\nc\n', 'CRLF and CR become LF')
+    eq(paste_split('one\ntwo\n'), ['one', 'two'], 'trailing newline dropped')
+    eq(paste_split('one\r\ntwo\r\n'), ['one', 'two'], 'CRLF paste split')
+    eq(paste_split(''), [], 'empty paste is no lines')
+    eq(osc52_seq('hi'), '\x1b]52;c;aGk=\x1b\\', 'OSC 52 is base64 of the text')
+
+    n = 38
     if fails:
         for f in fails:
             print('FAIL %s' % f)

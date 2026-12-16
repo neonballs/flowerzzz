@@ -1,3 +1,26 @@
+## 6.7.0 — fzide: copy and paste that behaves
+
+Pasting into fzide used to arrive one keystroke at a time: every character was
+a full redraw, and a pasted newline ran the auto-indent, so a block of code
+landed double-indented. A paste containing `Esc` was worse — the editor read it
+as a key. Fixed:
+
+* **bracketed paste.** fzide turns on `DECSET 2004` and reads a paste as one
+  payload between `ESC[200~` and `ESC[201~`, then splices it into the buffer in
+  one go. No per-character redraw, no auto-indent, tabs stay tabs.
+* **the escape reader was three characters long.** `ESC[200~` is six, so the
+  old peek ate `[20` and left `0~` in the input. A CSI now reads to its final
+  byte, and a bare `Esc` followed by an ordinary key puts the key back — so
+  `Esc :wq` no longer loses the colon.
+* **the system clipboard.** `y`/`d`/`c`/`x` also put the text on the clipboard
+  with `OSC 52` (works over ssh, no helper program), and `Ctrl-V` pastes the
+  system clipboard in any mode (`wl-paste`, `xclip -o -selection clipboard` or
+  `xsel -ob`, whichever is installed).
+* **fast path when the terminal does not bracket.** Typed-ahead keys are drained
+  without redrawing between them.
+* a paste is one undo step, and in NORMAL mode it lands as lines after the
+  cursor line; in VISUAL it replaces the selection.
+
 ## 6.6.0 — unsigned integers and number suffixes
 
 `uint` (32 bits), `uint64` (64) and `uint128` (128), plus a suffix that says

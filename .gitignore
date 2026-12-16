@@ -22,4 +22,5 @@ __pycache__/
 !/tests/*.sh
 !/tests/*.txt
 !/tests/*.json
+!/tests/*.py
 !/tests/*/
