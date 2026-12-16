@@ -481,7 +481,7 @@ TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>', '^^', '<<', '>>',
 # three-char operators: ^^= xor-assign, <<= >>= shift-assign
 THREE = ('^^=', '<<=', '>>=')
 # ^ is exponentiation, so bitwise xor is written ^^ (and ^^=).
-ONE = set('+-*/%^<>!=(){}[];,.~&|:'.replace(' ', ''))
+ONE = set('+-*/%^<>!=(){}[];,.~&|:?'.replace(' ', ''))
 
 
 def lex(src, fname):
@@ -573,14 +573,11 @@ def lex(src, fname):
             toks.append(('P', c, line, col_of(i))); i += 1; continue
         e = FzError('unexpected character %r' % c, line)
         e.advise('flowerzzz operators are: + - * / % ^ < > <= >= == != && || '
-                 '& | ^^ ~ << >> and = += -= *= /= %= &= |= ^^= <<= >>=')
+                 '& | ^^ ~ << >> ? : and = += -= *= /= %= &= |= ^^= <<= >>=')
         if c == '#':
             e.with_notes('`#` is not a comment here - comments are `//` and `/* */`')
         elif c in ('$', '@', '\\', '`'):
             e.with_notes('there is no such character in flowerzzz source')
-        elif c == '?':
-            e.with_notes('there is no ternary operator - use `if` / `else`, and '
-                         '`try` / `catch` for errors')
         raise e
     toks.append(('EOF', '', line, col_of(i)))
     return toks
@@ -1229,8 +1226,26 @@ class Parser:
         return {'t': 'ExprStmt', 'e': e, 'line': line}
 
     def parse_expr(self): return self.parse_assign()
+    def parse_ternary(self):
+        """cond ? a : b - right-associative, so a ? b : c ? d : e nests"""
+        c = self.parse_or()
+        if not self.at('?'):
+            return c
+        line = self.line(); self.adv()
+        a = self.parse_ternary()
+        if not self.at(':'):
+            raise FzError("expected ':' to close `cond ? a : b`", self.line(),
+                          label='missing :',
+                          help='a `?` needs its `:` - `n == 0 ? 1 : b_bitwidth(n)`',
+                          notes=['the condition goes in the middle: '
+                                 '`(n == 0) ? 1 : b_bitwidth(n)`',
+                                 'if you meant a choice, an `if` statement has no `?`'])
+        self.adv()
+        b = self.parse_ternary()
+        return {'t': 'Ternary', 'cond': c, 'a': a, 'b': b, 'line': line}
+
     def parse_assign(self):
-        left = self.parse_or()
+        left = self.parse_ternary()
         if self.at('='):
             line = self.line(); self.adv()
             return {'t': 'Assign', 'target': left, 'value': self.parse_assign(), 'line': line}
@@ -3218,6 +3233,68 @@ class Compiler:
         if kind == 'w':
             return ('((%s)%s)' % (ctype(w), call), w, None)
         return (call, ('int',), None)
+
+    def ternary(self, node, env, want=None):
+        """`cond ? a : b` - one C conditional expression.
+
+        The branches widen the way arithmetic does: int with int64 is int64,
+        int with float is float. Both have to end up the same type, and only
+        one of them is evaluated by the C runtime (a `&&` already relies on
+        the same thing). A branch that builds an owned value (a string, a
+        bytes, an array) is copied into a fresh temp, so the result owns its
+        value the way `s1 + s2` does and both branch temps still free at the
+        end of the statement.
+        """
+        ln = node['line']
+        cc, ct, _ = self.expr(node['cond'], env)
+        self.need(cc, node['cond'])
+        if ct != ('bool',):
+            raise FzError('the condition of `cond ? a : b` must be a bool, got %s'
+                          % tname(ct), ln, label=tname(ct),
+                          help='compare first: `(n == 0) ? 1 : 2`',
+                          notes=['a number is not a bool - `n ? a : b` is not a '
+                                 'condition, `(n != 0) ? a : b` is',
+                                 'the two branches are the values, the condition '
+                                 'is the test in front of the `?`'])
+        ac, at, _ = self.expr(node['a'], env, want)
+        if at == ('void',):
+            raise FzError('`cond ? a : b` has to produce a value, and the branch '
+                          'after the `?` is void', ln, label='void branch',
+                          help='use an `if (cond) { ... } else { ... }` statement '
+                               'when there is nothing to pick between',
+                          notes=['both branches of `? :` are values of one type, '
+                                 'so neither can be a call that returns nothing'])
+        bc, bt, _ = self.expr(node['b'], env, want)
+        if bt == ('void',):
+            raise FzError('`cond ? a : b` has to produce a value, and the branch '
+                          'after the `:` is void', ln, label='void branch',
+                          help='use an `if (cond) { ... } else { ... }` statement '
+                               'when there is nothing to pick between',
+                          notes=['both branches of `? :` are values of one type, '
+                                 'so neither can be a call that returns nothing'])
+        self.need(ac, node['a']); self.need(bc, node['b'])
+        num = None if at == bt else numeric(at, bt)
+        rt = at if at == bt else ((num,) if num else None)
+        if rt is None:
+            raise FzError('the branches of `cond ? a : b` must have the same type, '
+                          'got %s and %s' % (tname(at), tname(bt)), ln,
+                          label='%s and %s' % (tname(at), tname(bt)),
+                          help='both sides give one value, so they must agree - '
+                               'cast one: `to_int64(x)`, `to_string(x)`',
+                          notes=['an int widens to int64 and to float on its own'])
+        code = '(%s ? %s : %s)' % (cc, coerce(ac, at, rt), coerce(bc, bt, rt))
+        if is_owned(rt):
+            cp = self.copy_of(code, rt)
+            if cp is None and rt == ('bytes',):
+                cp = 'fz_bytes_copy(%s)' % code
+            if cp is None:
+                raise FzError('`cond ? a : b` cannot produce a %s value' % tname(rt),
+                              ln, label=tname(rt),
+                              help='this type has no copy, so the two branches '
+                                   'cannot be picked between in one expression',
+                              notes=['assign it in an if/else instead'])
+            return self.hold(cp, rt)
+        return (code, rt, None)
 
     def str_method(self, o, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -5308,6 +5385,8 @@ class Compiler:
                               notes=['convert with to_int() / to_float() first'])
             return ('(-%s)' % c, t, None)
 
+        if k == 'Ternary':
+            return self.ternary(node, env, want)
         if k == 'Bin':
             lc, lt, ltmp = self.expr(node['left'], env)
             rc, rt, rtmp = self.expr(node['right'], env)
@@ -6047,7 +6126,13 @@ class Compiler:
                     return (tv, ('string',), tv)
                 if fn is None:
                     raise FzError('cannot turn a %s into a string' % tname(t), node['line'])
-                if tmp: self.escape(tmp)
+                if tmp and t == ('string',):
+                    # the argument is already a fresh owned string this
+                    # statement holds a temp for: hand that temp back instead
+                    # of copying it and dropping the original on the floor.
+                    # (a bytes temp is read, not consumed - leave it on the
+                    # free list so the statement still releases it)
+                    return (tmp, t, tmp)
                 return self.hold('%s(%s)' % (fn, c), ('string',))
             if nm == 'free':
                 if len(node['args']) != 1:
@@ -6653,6 +6738,10 @@ class Auditor:
             self.walk_expr(e['right'])
         elif k == 'Un':
             self.walk_expr(e['e'])
+        elif k == 'Ternary':
+            self.walk_expr(e['cond'])
+            self.walk_expr(e['a'])
+            self.walk_expr(e['b'])
         elif k == 'MethodCall':
             self.walk_expr(e['obj'])
             for a in e['args']:
@@ -6688,7 +6777,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.3.0'
+VERSION = '6.4.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -6801,6 +6890,8 @@ def _label(n):
         return 'Var %s' % n['name']
     if k == 'Bin':
         return 'Bin %s' % n['op']
+    if k == 'Ternary':
+        return 'Ternary ? :'
     if k == 'Unary':
         return 'Unary %s' % n['op']
     if k == 'Call':
@@ -6849,6 +6940,8 @@ def _kids(n):
         return [n['e']] if n['e'] else []
     if k == 'Bin':
         return [n['left'], n['right']]
+    if k == 'Ternary':
+        return [n['cond'], n['a'], n['b']]
     if k == 'Unary':
         return [n['e']]
     if k == 'Call':

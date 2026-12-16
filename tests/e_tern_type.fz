@@ -1,0 +1,3 @@
+overt main() : void {
+	exists int x = true ? 1 : "b";
+}

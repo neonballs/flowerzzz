@@ -1,3 +1,33 @@
+## 6.4.0 — `cond ? a : b`
+
+A value picked by a test, in one expression:
+
+```java
+exists int bits = (n == 0) ? 1 : b_bitwidth(n);
+exists string kind = (n > 0) ? "up" : "down";
+```
+
+* the test must be a `bool`; `n ? a : b` is a compile error that says to write
+  `(n != 0) ? a : b`
+* the branches must agree on a type; `int` widens to `int64` or `float` the way
+  it does in arithmetic
+* both branches are values, so a `void` call is rejected with a note to use
+  `if` / `else`
+* right-associative, looser than `||`, tighter than `=`
+* an owned branch (string, bytes, array) is copied into the result, which is
+  then owned like `s1 + s2`; a branch that is a variable is borrowed
+* `fz fmt` spaces it: `(n==0)?1:b_bitwidth(n)` becomes `(n == 0) ? 1 : b_bitwidth(n)`
+
+Two leak fixes found while testing it:
+
+* `to_string(x)` where `x` is an owned string temp (`to_string("a" + "b")`)
+  copied the temp and escaped it, so the original was never freed. It now hands
+  the temp back.
+* `to_string(b)` where `b` is an owned bytes temp no longer escapes the temp;
+  the bytes is read, not consumed, so the statement still frees it.
+
+Tests: `t_ternary`, `e_tern_cond`, `e_tern_type`, `e_tern_void`.
+
 ## 6.3.0 — b_* bit intrinsics
 
 Fourteen builtins for the operations that look at a whole register at once,

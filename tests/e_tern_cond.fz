@@ -1,0 +1,4 @@
+overt main() : void {
+	exists int n = 3;
+	exists int x = n ? 1 : 2;
+}

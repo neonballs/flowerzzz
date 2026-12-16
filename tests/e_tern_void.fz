@@ -1,0 +1,4 @@
+overt f() : void { println("x"); }
+overt main() : void {
+	true ? f() : f();
+}

@@ -212,6 +212,10 @@ check t_i64arr  $'3\n1000000000\n3000000000\n6000000000\n2000000000\n1000000000\
 check t_hexesc  $'ABC\nA=A tab[\t]done\n3\nutf8 \xc3\xa9 ok\n["] [\\]\nno escape: no'
 check t_conv    $'705032704\n42\n3\n-3\n9000000000000000000\n4e+18\n2469135780246\ntrue'
 
+check t_ternary $'4\nyes\nb\n1\n10\n20\n7\n1\n2\n2\n0\n28\n30\n1\n4\n2\nab\n2'
+checkerr e_tern_cond 'the condition of `cond ? a : b` must be a bool, got int'
+checkerr e_tern_type 'the branches of `cond ? a : b` must have the same type, got int and string'
+checkerr e_tern_void 'and the branch after the `?` is void'
 check t_bits $'28\n3\n8\n3\n8\n134217728\n-2147483648\n-2147483648\n-2147483648\n3\n65535\n32\n32\n0\n0\n0\n0\n0\n32\n60\n3\n576460752303423488\n16\n32\n64\n15\n0\n1\n127\n1\n100\n128\n1329227995784915872903807060280344576\n3\n3\n4\n4'
 checkerr e_bits_type  "b_clz needs an integer, not float"
 checkerr e_bits_bytes "b_popcount_bytes needs a bytes, not string"

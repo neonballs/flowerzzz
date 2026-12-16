@@ -38,17 +38,19 @@ OPERATORS = [
     '==', '!=', '<=', '>=', '&&', '||', '=>', '^^', '<<', '>>',
     '+=', '-=', '*=', '/=', '%=', '&=', '|=', '++', '--',
     '+', '-', '*', '/', '%', '^', '<', '>', '=', '!', '~', '&', '|',
-    '(', ')', '[', ']', '{', '}', ';', ',', '.', ':',
+    '(', ')', '[', ']', '{', '}', ';', ',', '.', ':', '?',
 ]
 
 BINARY = {
     '+', '-', '*', '/', '%', '^', '=', '+=', '-=', '*=', '/=', '%=',
     '&=', '|=', '^^=', '<<=', '>>=', '&', '|', '^^', '<<', '>>',
-    '==', '!=', '<', '>', '<=', '>=', '&&', '||', '=>',
+    '==', '!=', '<', '>', '<=', '>=', '&&', '||', '=>', '?',
 }
 
 # a ( that follows one of these is a control structure, not a call
-CONTROL = {'if', 'while', 'for', 'forall', 'match', 'wait', 'range', 'catch'}
+CONTROL = {'if', 'while', 'for', 'forall', 'match', 'wait', 'range', 'catch',
+           # a keyword that takes a parenthesised value, not a call: `return (a)`
+           'return', 'require', 'ensure'}
 
 # a - or ! or * after one of these is prefix, not binary
 PREFIX_AFTER = BINARY | {'(', '[', '{', ',', ';', ':', 'return', 'exists',

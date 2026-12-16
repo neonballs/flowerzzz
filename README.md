@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.3.0**.
+Current version: **6.4.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -204,6 +204,7 @@ tooling consume to stay in sync with the compiler.
 | counting loop with a step | `forall i in range(a, b, step)` |
 | the loop from C | `for (exists int i = 0; i < n; i++)` |
 | exponent | `2 ^ 10` → `1024` (right-associative, tighter than `*`) |
+| conditional value | `cond ? a : b` — `(n == 0) ? 1 : b_bitwidth(n)` |
 | bitwise AND / OR / XOR | `a & b`, `a \| b`, `a ^^ b` (`^` is exponent, so XOR is `^^`) |
 | bitwise NOT | `~a` → `-(a + 1)` |
 | shifts | `a << b`, `a >> b` (arithmetic on signed types) |
@@ -470,6 +471,36 @@ not the two bytes of U+00FF; write multi-byte characters as their UTF-8 bytes.
 A lone byte that isn't valid UTF-8 is allowed and preserved exactly through
 compilation. It needs exactly two hex digits — `"\x4"` is an error, and so is
 `"\xZZ"`.
+
+## Conditional value: `cond ? a : b` (6.4.0)
+
+A value picked by a test, in one expression:
+
+```java
+exists int bits = (n == 0) ? 1 : b_bitwidth(n);
+exists string kind = (n > 0) ? "up" : "down";
+println((3 > 2) ? "yes" : "no");
+println(to_string(b_clz((n > 0) ? n : 1)));
+```
+
+- the test in front of the `?` must be a `bool` — `n ? a : b` is a compile
+  error that says to write `(n != 0) ? a : b`
+- the two branches must agree on a type; an `int` widens to `int64` or `float`
+  on its own, the way it does in arithmetic
+- both branches are **values** — a `void` call is not one, so use `if` / `else`
+  when there is nothing to pick between
+- right-associative: `(n < 0) ? 0 : (n == 0) ? 1 : 2` nests in the last branch
+- looser than `||`, tighter than `=`, so `exists int x = a > b ? a : b;` needs
+  no extra parentheses
+
+**Ownership.** A branch that builds an owned value — a string, a `bytes`, an
+array — is copied into the result, which is owned the way `s1 + s2` is: free it
+or hand it on. A branch that is already a variable is borrowed, not moved.
+
+```java
+exists string s = (flag) ? "a" + b : "c";
+free(s);
+```
 
 ## Bitwise operators (6.1.0)
 
@@ -1617,7 +1648,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.3.0
+## What's not in v6.4.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

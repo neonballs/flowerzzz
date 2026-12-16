@@ -1112,6 +1112,7 @@ is a compile error telling you to convert with
 .BR to_int .
 .PP
 Precedence follows C: from loosest to tightest,
+.BR "cond ? a : b" ,
 .BR || ,
 .BR && ,
 .BR | ,
@@ -1270,6 +1271,53 @@ A user procedure called
 name) shadows the builtin, the way a procedure shadows a
 .B STDLIB
 entry.
+.SS The conditional `cond ? a : b`
+A value picked by a test, in one expression:
+.PP
+.nf
+exists int bits = (n == 0) ? 1 : b_bitwidth(n);
+exists string kind = (n > 0) ? "up" : "down";
+.fi
+.PP
+The test in front of the
+.B ?
+must be a
+.BR bool ;
+the two branches must agree on a type, and an
+.B int
+widens to
+.B int64
+or
+.B float
+on its own, the way it does in arithmetic.  Both branches are values \(em a
+.B void
+call is not one, so use
+.B if
+/
+.B else
+when there is nothing to pick between.
+.PP
+It is right\-associative, so a chain reads left to right and nests in the last
+branch:
+.PP
+.nf
+exists int g = (n < 0) ? 0 : (n == 0) ? 1 : 2;
+.fi
+.PP
+It sits looser than
+.B ||
+and tighter than
+.BR = ,
+so it needs no parentheses around the test:
+.B "exists int x = a > b ? a : b;"
+is one assignment.
+.PP
+A branch that builds an owned value \(em a string, a
+.BR bytes ,
+an array \(em is copied into the result, which is then owned the way
+.B "s1 + s2"
+is: free it, or hand it on.  A branch that is already a variable is borrowed,
+not moved.
 .SS Skeletons
 .B skeleton
 is the object construct. Every skeleton says whether it is

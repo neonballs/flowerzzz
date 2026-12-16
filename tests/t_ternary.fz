@@ -1,0 +1,60 @@
+// cond ? a : b
+overt skeleton P {
+	hermetic int n;
+	overt P(int n) { my.n = n; }
+	overt bits() : int { return (my.n == 0) ? 1 : b_bitwidth(my.n); }
+}
+overt main() : void {
+	exists int n = 12;
+	exists int bits = (n == 0) ? 1 : b_bitwidth(n);
+	println(to_string(bits)); // 4
+	println((3 > 2) ? "yes" : "no"); // yes
+	exists string s = (1 == 2) ? "a" : "b";
+	println(s); // b
+	free(s);
+
+	// the test is a bool, the branches are values
+	println(to_string((n > 5) ? 1 : 0)); // 1
+	println(to_string(true ? 10 : 20)); // 10
+	println(to_string(false ? 10 : 20)); // 20
+
+	// widening: int with int64 is int64, int with float is float
+	exists int64 w = (n > 5) ? 7 : 9;
+	println(to_string(w)); // 7
+	exists float f = (n > 5) ? 1 : 2.5;
+	println(to_string(f)); // 1
+
+	// right-associative
+	exists int g = (n < 0) ? 0 : (n == 0) ? 1 : 2;
+	println(to_string(g)); // 2
+	exists int g0 = (n < 0) ? 0 : (n == 0) ? 1 : 2;
+	println(to_string(g0)); // 2
+	exists int neg = - 3;
+	exists int g1 = (neg < 0) ? 0 : (neg == 0) ? 1 : 2;
+	println(to_string(g1)); // 0
+
+	// in an argument and in an index
+	println(to_string(b_clz((n > 0) ? n : 1))); // 28
+	exists int[] arr = [10, 20, 30];
+	println(to_string(arr[(n > 5) ? 2 : 0])); // 30
+	free(arr);
+
+	// a method call in a branch
+	exists P p = new P(0);
+	println(to_string(p.bits())); // 1
+	exists P q = new P(9);
+	println(to_string(q.bits())); // 4
+	free(p); free(q);
+
+	// an owned branch is copied into the result
+	exists bytes b = (n > 5) ? b"AB" : b"CD";
+	println(to_string(b.len)); // 2
+	free(b);
+	exists string c = (n > 5) ? "a" + "b" : "c";
+	println(c); // ab
+	free(c);
+	// the untaken branch still frees its temp: no leak report
+	exists int[] a2 = (n > 5) ? [1, 2] : [3];
+	println(to_string(a2.len)); // 2
+	free(a2);
+}
