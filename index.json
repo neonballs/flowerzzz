@@ -1,5 +1,5 @@
 {
- "version": "6.2.0",
+ "version": "6.3.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1528,6 +1528,160 @@
    "args": [
     "int[]"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "b_bitreverse",
+   "owner": "global",
+   "sig": "T b_bitreverse(T)",
+   "meaning": "reverse every bit in the width (RBIT)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_bitwidth",
+   "owner": "global",
+   "sig": "int b_bitwidth(int or int64 or int128)",
+   "meaning": "bits needed to write the value, 0 for zero",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_bswap",
+   "owner": "global",
+   "sig": "T b_bswap(T)",
+   "meaning": "swap the bytes: 4, 8 or 16 of them (BSWAP)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_clmul",
+   "owner": "global",
+   "sig": "int64 b_clmul(int64 a, int64 b)",
+   "meaning": "carry-less 64x64 multiply, low 64 bits (PCLMULQDQ)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_clmul_hi",
+   "owner": "global",
+   "sig": "int64 b_clmul_hi(int64 a, int64 b)",
+   "meaning": "carry-less 64x64 multiply, high 64 bits (PCLMULQDQ)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_clz",
+   "owner": "global",
+   "sig": "int b_clz(int or int64 or int128)",
+   "meaning": "count leading zeros; the width when the value is 0",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_ctz",
+   "owner": "global",
+   "sig": "int b_ctz(int or int64 or int128)",
+   "meaning": "count trailing zeros; the width when the value is 0",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_ffs",
+   "owner": "global",
+   "sig": "int b_ffs(int or int64 or int128)",
+   "meaning": "1-based index of the lowest set bit, 0 when there is none",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_pdep",
+   "owner": "global",
+   "sig": "T b_pdep(T x, T mask)",
+   "meaning": "deposit the low bits of x into the mask positions (BMI2 PDEP)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_pext",
+   "owner": "global",
+   "sig": "T b_pext(T x, T mask)",
+   "meaning": "extract the masked bits into the low bits (BMI2 PEXT)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_popcount",
+   "owner": "global",
+   "sig": "int b_popcount(int or int64 or int128)",
+   "meaning": "number of set bits (POPCNT)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_popcount_bytes",
+   "owner": "global",
+   "sig": "int b_popcount_bytes(bytes)",
+   "meaning": "set bits in a whole bytes buffer",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_rotl",
+   "owner": "global",
+   "sig": "T b_rotl(T, int n)",
+   "meaning": "rotate left by n bits (ROL)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "b_rotr",
+   "owner": "global",
+   "sig": "T b_rotr(T, int n)",
+   "meaning": "rotate right by n bits (ROR)",
+   "section": "Bit intrinsics",
+   "file": "fz.1",
+   "returns": "",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -8507,6 +8661,20 @@
     "thaw_float",
     "metal_len",
     "metal_device",
+    "b_clz",
+    "b_ctz",
+    "b_popcount",
+    "b_ffs",
+    "b_bitwidth",
+    "b_bswap",
+    "b_bitreverse",
+    "b_rotl",
+    "b_rotr",
+    "b_pdep",
+    "b_pext",
+    "b_clmul",
+    "b_clmul_hi",
+    "b_popcount_bytes",
     "send_off",
     "is_done",
     "wait_any",

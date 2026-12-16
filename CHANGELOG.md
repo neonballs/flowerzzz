@@ -1,3 +1,36 @@
+## 6.3.0 — b_* bit intrinsics
+
+Fourteen builtins for the operations that look at a whole register at once,
+where pure bitwise code needs O(log W) or O(W) steps:
+
+```java
+exists int a = 8;
+println(to_string(b_clz(a)));          // 28   LZCNT
+println(to_string(b_popcount(255)));   // 8    POPCNT
+println(to_string(b_bswap(a)));        // 134217728   BSWAP
+println(to_string(b_pdep(3, 0x0f0f0f0f)));          // 3     BMI2 PDEP
+println(to_string(b_pext(0x0f0f0f0f, 0x0f0f0f0f))); // 65535 BMI2 PEXT
+```
+
+`b_clz` `b_ctz` `b_popcount` `b_ffs` `b_bitwidth` `b_bswap` `b_bitreverse`
+`b_rotl` `b_rotr` `b_pdep` `b_pext` `b_clmul` `b_clmul_hi` `b_popcount_bytes`.
+
+* polymorphic over int / int64 / int128 - the width follows the argument, and a
+  two-argument form widens like arithmetic does
+* a zero input is defined: the counts return the width, `b_ffs` and
+  `b_bitwidth` return 0; a signed value is measured over its two's-complement
+  bits, so `b_popcount(-1)` is 32
+* GCC builtins where they exist (`__builtin_clz`, `__builtin_popcountll`,
+  `__builtin_bswap64`); BMI2 `pdep`/`pext` and `pclmul` go through a
+  `target("bmi2")` / `target("pclmul,sse4.1")` helper behind a cached
+  `__builtin_cpu_supports` probe, with a portable fallback for older CPUs
+* implemented as `BBUILTINS` in the call compiler rather than STDLIB rows,
+  because a STDLIB row is one fixed type; a user procedure of the same name
+  still shadows it
+* `fz search b_clz` and the man page document all fourteen
+
+Tests: `t_bits`, `e_bits_type`, `e_bits_bytes`.
+
 ## 6.2.1 — an `ensure` belongs to its own method
 
 A skeleton method inherited the previous method's per-function codegen state.

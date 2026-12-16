@@ -1,0 +1,62 @@
+// b_* bit intrinsics: one instruction per operation, width from the argument.
+overt main() : void {
+	exists int a = 8;
+	println(to_string(b_clz(a)));          // 28
+	println(to_string(b_ctz(a)));          // 3
+	println(to_string(b_popcount(255)));   // 8
+	println(to_string(b_ffs(12)));         // 3
+	println(to_string(b_bitwidth(255)));   // 8
+	println(to_string(b_bswap(a)));        // 134217728
+	println(to_string(b_bitreverse(1)));   // -2147483648
+	println(to_string(b_rotl(1, 31)));     // -2147483648
+	println(to_string(b_rotr(1, 1)));      // -2147483648
+	println(to_string(b_pdep(3, 0x0f0f0f0f)));          // 3
+	println(to_string(b_pext(0x0f0f0f0f, 0x0f0f0f0f))); // 65535
+
+	// zero is defined, never undefined
+	println(to_string(b_clz(0)));          // 32
+	println(to_string(b_ctz(0)));          // 32
+	println(to_string(b_ffs(0)));          // 0
+	println(to_string(b_bitwidth(0)));     // 0
+	println(to_string(b_popcount(0)));     // 0
+	// the signed type keeps its bits
+	println(to_string(b_clz(-1)));         // 0
+	println(to_string(b_ctz(-1)));         // 0
+	println(to_string(b_popcount(-1)));    // 32
+
+	// int64: 64 bits wide
+	exists int64 x = 8;
+	println(to_string(b_clz(x)));          // 60
+	println(to_string(b_ctz(x)));          // 3
+	println(to_string(b_bswap(x)));        // 576460752303423488
+	println(to_string(b_rotl(x, 1)));      // 16
+	println(to_string(b_popcount(-1)));    // 32
+	exists int64 all = 0 - 1;
+	println(to_string(b_popcount(all)));   // 64
+	println(to_string(b_clmul(3, 5)));     // 15
+	println(to_string(b_clmul_hi(3, 5)));  // 0
+	exists int64 big = 1;
+	println(to_string(b_clmul_hi(b_rotl(big, 63), 3))); // 1
+
+	// int128: 128 bits wide
+	exists int128 one = to_int128(1);
+	println(to_string(b_clz(one)));        // 127
+	println(to_string(b_bitwidth(one)));   // 1
+	println(to_string(b_ctz(one << 100))); // 100
+	exists int128 m128 = to_int128(0) - 1;
+	println(to_string(b_popcount(m128)));  // 128
+	println(to_string(b_bswap(one)));      // 1329227995784915872903807060280344576
+	println(to_string(b_pdep(to_int128(3), to_int128(0x0f0f0f0f0f0f0f0f)))); // 3
+
+	// widening: int with int64 measures over 64 bits
+	println(to_string(b_pdep(3, 0x0f0f0f0f0f0f0f0f))); // 3
+
+	// a whole buffer
+	exists bytes bs = b"AB";
+	println(to_string(b_popcount_bytes(bs)));  // 4
+	free(bs);
+	exists string s = "AB";
+	exists bytes sb = to_bytes(s);
+	println(to_string(b_popcount_bytes(sb)));  // 4
+	free(sb); free(s);
+}

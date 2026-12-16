@@ -1,0 +1,3 @@
+overt main() : void {
+	println(to_string(b_popcount_bytes("AB")));
+}

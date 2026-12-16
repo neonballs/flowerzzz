@@ -1,0 +1,4 @@
+overt main() : void {
+	exists float f = 1.5;
+	println(to_string(b_clz(f)));
+}

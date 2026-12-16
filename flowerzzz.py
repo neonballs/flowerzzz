@@ -314,8 +314,16 @@ def close_names(word, candidates, n=3, cutoff=0.62):
         if c and c.lower() not in seen:
             seen[c.lower()] = c
             pool.append(c.lower())
-    hits = [seen[h] for h in difflib.get_close_matches(word.lower(), pool,
-                                                       n=n, cutoff=cutoff)]
+    raw = difflib.get_close_matches(word.lower(), pool, n=n, cutoff=cutoff)
+    hits = []
+    if raw:
+        # difflib returns them best-first. Keep the clearly-best tier only: a
+        # second name that is far behind the first is noise, not a suggestion
+        # (`countt` wants `count`, not `count` or `b_popcount`).
+        scored = [(difflib.SequenceMatcher(None, word.lower(), h).ratio(), seen[h])
+                  for h in raw]
+        best = scored[0][0]
+        hits = [name for sc, name in scored if sc >= best - 0.12]
     if len(hits) < n:
         low = word.lower()
         for p in sorted(pool, key=len):
@@ -1579,6 +1587,20 @@ def arr_new(t, tv):
 # in the roff, so a builtin cannot exist without saying what it does. Keyed by
 # (owner, name) where a name means different things on different types.
 DOC = {
+    ('global', 'b_clz'): 'count leading zeros; the width when the value is 0',
+    ('global', 'b_ctz'): 'count trailing zeros; the width when the value is 0',
+    ('global', 'b_popcount'): 'number of set bits (POPCNT)',
+    ('global', 'b_ffs'): '1-based index of the lowest set bit, 0 when there is none',
+    ('global', 'b_bitwidth'): 'bits needed to write the value, 0 for zero',
+    ('global', 'b_bswap'): 'swap the bytes: 4, 8 or 16 of them (BSWAP)',
+    ('global', 'b_bitreverse'): 'reverse every bit in the width (RBIT)',
+    ('global', 'b_rotl'): 'rotate left by n bits (ROL)',
+    ('global', 'b_rotr'): 'rotate right by n bits (ROR)',
+    ('global', 'b_pdep'): 'deposit the low bits of x into the mask positions (BMI2 PDEP)',
+    ('global', 'b_pext'): 'extract the masked bits into the low bits (BMI2 PEXT)',
+    ('global', 'b_clmul'): 'carry-less 64x64 multiply, low 64 bits (PCLMULQDQ)',
+    ('global', 'b_clmul_hi'): 'carry-less 64x64 multiply, high 64 bits (PCLMULQDQ)',
+    ('global', 'b_popcount_bytes'): 'set bits in a whole bytes buffer',
     ('global', 'bytes_new'): 'a new bytes of n zero bytes',
     ('global', 'to_bytes'): 'an owned bytes holding a string\'s bytes',
     ('global', 'abs'): 'absolute value',
@@ -1709,6 +1731,27 @@ DOC = {
     ('bytes', 'cmp'): 'compare two bytes: -1, 0 or 1',
     ('bytes', 'show'): 'a quoted, escaped string for printing',
     ('bytes', 'len'): 'number of bytes',
+}
+
+# the b_* bit intrinsics: polymorphic over int / int64 / int128 (and bytes for
+# b_popcount_bytes), so they are not STDLIB entries - a STDLIB row is one fixed
+# type.  name -> (arity, result kind).  kind 'w' = same width as the argument,
+# 'i' = int, 'n' = int64, 'b' = int over a bytes.
+BBUILTINS = {
+    'b_clz':           (1, 'i'),
+    'b_ctz':           (1, 'i'),
+    'b_popcount':      (1, 'i'),
+    'b_ffs':           (1, 'i'),
+    'b_bitwidth':      (1, 'i'),
+    'b_bswap':         (1, 'w'),
+    'b_bitreverse':    (1, 'w'),
+    'b_rotl':          (2, 'w'),
+    'b_rotr':          (2, 'w'),
+    'b_pdep':          (2, 'w'),
+    'b_pext':          (2, 'w'),
+    'b_clmul':         (2, 'n'),
+    'b_clmul_hi':      (2, 'n'),
+    'b_popcount_bytes': (1, 'b'),
 }
 
 # set when the program calls any gfx_* builtin; --gfx is then required
@@ -2166,6 +2209,7 @@ class Compiler:
         out.extend(self.ch.keys())
         out.extend(self.tr.keys())
         out.extend(STDLIB.keys())
+        out.extend(BBUILTINS.keys())
         return out
 
     def no_name(self, name, line, env, declaring=False, col=0):
@@ -3084,6 +3128,96 @@ class Compiler:
         raise FzError('a task has no procedure %r - it has send_off, is_done and wait'
                       % nm, ln,
                       help=did_you_mean(nm, ['send_off', 'is_done', 'wait']))
+
+    def b_builtin(self, nm, node, env):
+        """the b_* bit intrinsics: one C call, width chosen from the argument.
+
+        int is 32 bits, int64 is 64, int128 is 128.  The count comes back as
+        int; a value-preserving op (bswap, bitreverse, rotl, pdep, ...) comes
+        back as the type it was given.
+        """
+        ln, fsrc = node['line'], self.srcname()
+        arity, kind = BBUILTINS[nm]
+        if len(node['args']) != arity:
+            raise FzError('%s takes %d argument%s, you gave %d'
+                          % (nm, arity, '' if arity == 1 else 's', len(node['args'])),
+                          ln,
+                          help='`%s(%s)`' % (nm, ', '.join(['x'] * arity)),
+                          notes=['the b_ builtins work on int, int64 and int128; '
+                                 'b_popcount_bytes takes a bytes'])
+        args, types = [], []
+        for a in node['args']:
+            c, t, tmp = self.expr(a, env)
+            self.need(c, a)
+            args.append(c); types.append(t)
+        if nm == 'b_popcount_bytes':
+            if types[0] != ('bytes',):
+                raise FzError('b_popcount_bytes needs a bytes, not %s' % tname(types[0]),
+                              ln, label=tname(types[0]),
+                              help='to count the bits of one number use b_popcount(x)',
+                              notes=['for a string write b_popcount_bytes(to_bytes(s))'])
+            return ('fz_b_popcount_bytes(%s)' % args[0], ('int',), None)
+        if nm in ('b_clmul', 'b_clmul_hi'):
+            # a 64x64 carry-less product is 128 bits, so the inputs are 64-bit
+            # (an int widens) and the result is int64
+            for i, t in enumerate(types):
+                if t not in (('int',), ('int64',)):
+                    raise FzError('%s needs int or int64, not %s' % (nm, tname(t)),
+                                  ln, label=tname(t),
+                                  help='a 64x64 carry-less product is 128 bits wide - '
+                                       'the widest inputs are int64',
+                                  notes=['b_clmul(a, b) is the low 64 bits, '
+                                         'b_clmul_hi(a, b) the high 64'])
+            call = 'fz_%s64((unsigned long long)(%s), (unsigned long long)(%s))' % (
+                nm, args[0], args[1])
+            return ('((long long)%s)' % call, ('int64',), None)
+        if kind == 'b':
+            raise FzError('%s is not a bit intrinsic' % nm, ln)
+        for i, t in enumerate(types):
+            if t not in (('int',), ('int64',), ('int128',)):
+                raise FzError('%s needs an integer, not %s' % (nm, tname(t)), ln,
+                              label=tname(t),
+                              help='the b_ builtins work on int (32), int64 (64) '
+                                   'and int128 (128)',
+                              notes=['convert with to_int64(x) or to_int128(x)',
+                                     'to count the bits of a string or bytes use '
+                                     'b_popcount_bytes(to_bytes(s))'])
+        # every operand has to be the same width: a 32-bit value would be
+        # measured over 32 bits and a 64-bit one over 64, so mixing them is a
+        # question with no single answer
+        w = types[0]
+        if w == ('int',):
+            suf, ucast = '32', '(unsigned int)'
+        elif w == ('int64',):
+            suf, ucast = '64', '(unsigned long long)'
+        else:
+            suf, ucast = '128', '(fz_u128)'
+        if nm in ('b_rotl', 'b_rotr'):
+            # the shift count is an int, not the same width
+            if types[1] != ('int',):
+                raise FzError('%s needs an int shift count, not %s'
+                              % (nm, tname(types[1])), ln, label=tname(types[1]),
+                              help='`b_rotl(x, 8)` - the count is masked to the width, '
+                                   'so 40 on an int is 8',
+                              notes=['the value keeps its own width: int stays 32 bits'])
+            call = 'fz_%s%s(%s%s, %s)' % (nm, suf, ucast, args[0], args[1])
+        else:
+            # a two-argument form widens like arithmetic does: int with int64
+            # is measured over 64 bits, int with int128 over 128
+            w = max(types, key=lambda t: NUM_RANK[t[0]])
+            if w == ('int',):
+                suf, ucast = '32', '(unsigned int)'
+            elif w == ('int64',):
+                suf, ucast = '64', '(unsigned long long)'
+            else:
+                suf, ucast = '128', '(fz_u128)'
+            call = 'fz_%s%s(%s%s' % (nm, suf, ucast, args[0])
+            for a in args[1:]:
+                call += ', %s%s' % (ucast, a)
+            call += ')'
+        if kind == 'w':
+            return ('((%s)%s)' % (ctype(w), call), w, None)
+        return (call, ('int',), None)
 
     def str_method(self, o, nm, node, env):
         ln, fsrc, args = node['line'], self.srcname(), node['args']
@@ -5993,6 +6127,8 @@ class Compiler:
                 return (None, ('void',), None)
             if f is None and nm in METAL_BUILTINS:
                 return self.metal_call(nm, node, env, want)
+            if f is None and nm in BBUILTINS:
+                return self.b_builtin(nm, node, env)
             if f is None and (nm in STDLIB or nm in FSTDLIB):
                 if nm.startswith('gfx_'):
                     GFX_USED.append(nm)
@@ -6552,7 +6688,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.2.1'
+VERSION = '6.3.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -6846,7 +6982,7 @@ def main():
                 _libs[_stem] = sorted(n for n in set(_names) if not n.startswith('_') and not n.startswith('fz_'))
         _types = ['int', 'int64', 'int128', 'float', 'float128', 'bool', 'string',
                   'bytes', 'void', 'map', 'task']
-        _builtins = sorted(set(STDLIB) | set(FSTDLIB))
+        _builtins = sorted(set(STDLIB) | set(FSTDLIB) | set(BBUILTINS))
         sys.stdout.write(_json.dumps({
             'version': VERSION,
             'keywords': sorted(KEYWORDS),

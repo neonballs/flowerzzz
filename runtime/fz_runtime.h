@@ -3251,6 +3251,371 @@ static fz_i128 fz_i128_sign(fz_i128 v) { return v < 0 ? -1 : (v > 0 ? 1 : 0); }
 static FzString *fz_concat_s128(FzString *a, fz_i128 b) { FzString *x = fz_str_of_i128(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
 static FzString *fz_concat_128s(fz_i128 a, FzString *b) { FzString *x = fz_str_of_i128(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
 
+/* ---------------- bit intrinsics ----------------
+   The b_* builtins: operations that look at the whole width of a register at
+   once. Everything here is either a single instruction the compiler emits from
+   a builtin (lzcnt/tzcnt/popcnt/bswap) or a hardware instruction reached
+   through a target-attributed helper (pdep/pext, pclmul) with a portable
+   fallback for CPUs that do not have it.
+
+   Every count takes an unsigned view of the value, so a negative int is
+   measured over its two's-complement bits. A zero input returns the width for
+   clz/ctz and 0 for ffs/bitwidth - the answers a shift loop would give, never
+   undefined behaviour. */
+
+#if defined(__GNUC__) && !defined(__TINYC__)
+#define FZ_BUILTIN_BITS 1
+#endif
+
+#if (defined(__x86_64__) || defined(__i386__)) && defined(FZ_BUILTIN_BITS)
+#include <immintrin.h>
+#define FZ_X86_BITS 1
+#endif
+
+/* --- hardware-feature probes: cached, one __builtin_cpu_supports per call --- */
+#if defined(FZ_X86_BITS)
+static int fz_cpu_has_bmi2(void) {
+    static int v = -1;
+    if (v < 0) { __builtin_cpu_init(); v = __builtin_cpu_supports("bmi2") ? 1 : 0; }
+    return v;
+}
+static int fz_cpu_has_pclmul(void) {
+    static int v = -1;
+    if (v < 0) { __builtin_cpu_init(); v = __builtin_cpu_supports("pclmul") ? 1 : 0; }
+    return v;
+}
+#endif
+
+/* --- count leading zeros --- */
+static int fz_b_clz32(unsigned int x) {
+#ifdef FZ_BUILTIN_BITS
+    return x ? __builtin_clz(x) : 32;
+#else
+    if (!x) return 32;
+    int n = 0;
+    for (int i = 31; i >= 0 && !(x & (1u << i)); i--) n++;
+    return n;
+#endif
+}
+static int fz_b_clz64(unsigned long long x) {
+#ifdef FZ_BUILTIN_BITS
+    return x ? __builtin_clzll(x) : 64;
+#else
+    if (!x) return 64;
+    int n = 0;
+    for (int i = 63; i >= 0 && !(x & (1ULL << i)); i--) n++;
+    return n;
+#endif
+}
+static int fz_b_clz128(fz_u128 x) {
+#ifdef FZ_NO_I128
+    return fz_b_clz64((unsigned long long)x);
+#else
+    unsigned long long hi = (unsigned long long)(x >> 64);
+    if (hi) return fz_b_clz64(hi);
+    return 64 + fz_b_clz64((unsigned long long)x);
+#endif
+}
+
+/* --- count trailing zeros --- */
+static int fz_b_ctz32(unsigned int x) {
+#ifdef FZ_BUILTIN_BITS
+    return x ? __builtin_ctz(x) : 32;
+#else
+    if (!x) return 32;
+    int n = 0;
+    while (!(x & 1u)) { x >>= 1; n++; }
+    return n;
+#endif
+}
+static int fz_b_ctz64(unsigned long long x) {
+#ifdef FZ_BUILTIN_BITS
+    return x ? __builtin_ctzll(x) : 64;
+#else
+    if (!x) return 64;
+    int n = 0;
+    while (!(x & 1ULL)) { x >>= 1; n++; }
+    return n;
+#endif
+}
+static int fz_b_ctz128(fz_u128 x) {
+#ifdef FZ_NO_I128
+    return fz_b_ctz64((unsigned long long)x);
+#else
+    unsigned long long lo = (unsigned long long)x;
+    if (lo) return fz_b_ctz64(lo);
+    return 64 + fz_b_ctz64((unsigned long long)(x >> 64));
+#endif
+}
+
+/* --- population count --- */
+static int fz_b_popcount32(unsigned int x) {
+#ifdef FZ_BUILTIN_BITS
+    return __builtin_popcount(x);
+#else
+    int n = 0;
+    while (x) { x &= x - 1u; n++; }
+    return n;
+#endif
+}
+static int fz_b_popcount64(unsigned long long x) {
+#ifdef FZ_BUILTIN_BITS
+    return __builtin_popcountll(x);
+#else
+    int n = 0;
+    while (x) { x &= x - 1ULL; n++; }
+    return n;
+#endif
+}
+static int fz_b_popcount128(fz_u128 x) {
+#ifdef FZ_NO_I128
+    return fz_b_popcount64((unsigned long long)x);
+#else
+    return fz_b_popcount64((unsigned long long)x)
+         + fz_b_popcount64((unsigned long long)(x >> 64));
+#endif
+}
+
+/* --- find first set: 1-based index of the lowest set bit, 0 when zero --- */
+static int fz_b_ffs32(unsigned int x) { return x ? fz_b_ctz32(x) + 1 : 0; }
+static int fz_b_ffs64(unsigned long long x) { return x ? fz_b_ctz64(x) + 1 : 0; }
+static int fz_b_ffs128(fz_u128 x) { return x ? fz_b_ctz128(x) + 1 : 0; }
+
+/* --- bit width: how many bits it takes to write the value, 0 for zero --- */
+static int fz_b_bitwidth32(unsigned int x) { return x ? 32 - fz_b_clz32(x) : 0; }
+static int fz_b_bitwidth64(unsigned long long x) { return x ? 64 - fz_b_clz64(x) : 0; }
+static int fz_b_bitwidth128(fz_u128 x) { return x ? 128 - fz_b_clz128(x) : 0; }
+
+/* --- byte swap --- */
+static unsigned int fz_b_bswap32(unsigned int x) {
+#ifdef FZ_BUILTIN_BITS
+    return __builtin_bswap32(x);
+#else
+    return ((x & 0x000000ffu) << 24) | ((x & 0x0000ff00u) << 8)
+         | ((x & 0x00ff0000u) >> 8)  | ((x & 0xff000000u) >> 24);
+#endif
+}
+static unsigned long long fz_b_bswap64(unsigned long long x) {
+#ifdef FZ_BUILTIN_BITS
+    return __builtin_bswap64(x);
+#else
+    return ((unsigned long long)fz_b_bswap32((unsigned int)(x & 0xffffffffu)) << 32)
+         | (unsigned long long)fz_b_bswap32((unsigned int)(x >> 32));
+#endif
+}
+static fz_u128 fz_b_bswap128(fz_u128 x) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_bswap64((unsigned long long)x);
+#else
+    return ((fz_u128)fz_b_bswap64((unsigned long long)x) << 64)
+         | (fz_u128)fz_b_bswap64((unsigned long long)(x >> 64));
+#endif
+}
+
+/* --- bit reverse --- */
+static unsigned int fz_b_bitreverse32(unsigned int x) {
+#if defined(FZ_BUILTIN_BITS) && defined(__has_builtin)
+#if __has_builtin(__builtin_bitreverse32)
+    return __builtin_bitreverse32(x);
+#endif
+#endif
+    x = ((x & 0x55555555u) << 1) | ((x >> 1) & 0x55555555u);
+    x = ((x & 0x33333333u) << 2) | ((x >> 2) & 0x33333333u);
+    x = ((x & 0x0f0f0f0fu) << 4) | ((x >> 4) & 0x0f0f0f0fu);
+    return fz_b_bswap32(x);
+}
+static unsigned long long fz_b_bitreverse64(unsigned long long x) {
+#if defined(FZ_BUILTIN_BITS) && defined(__has_builtin)
+#if __has_builtin(__builtin_bitreverse64)
+    return __builtin_bitreverse64(x);
+#endif
+#endif
+    unsigned long long r = ((unsigned long long)fz_b_bitreverse32((unsigned int)(x & 0xffffffffu)) << 32)
+                         | (unsigned long long)fz_b_bitreverse32((unsigned int)(x >> 32));
+    return r;
+}
+static fz_u128 fz_b_bitreverse128(fz_u128 x) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_bitreverse64((unsigned long long)x);
+#else
+    return ((fz_u128)fz_b_bitreverse64((unsigned long long)x) << 64)
+         | (fz_u128)fz_b_bitreverse64((unsigned long long)(x >> 64));
+#endif
+}
+
+/* --- rotate --- */
+static unsigned int fz_b_rotl32(unsigned int x, int n) {
+    n &= 31;
+    return n ? (x << n) | (x >> (32 - n)) : x;
+}
+static unsigned int fz_b_rotr32(unsigned int x, int n) {
+    n &= 31;
+    return n ? (x >> n) | (x << (32 - n)) : x;
+}
+static unsigned long long fz_b_rotl64(unsigned long long x, int n) {
+    n &= 63;
+    return n ? (x << n) | (x >> (64 - n)) : x;
+}
+static unsigned long long fz_b_rotr64(unsigned long long x, int n) {
+    n &= 63;
+    return n ? (x >> n) | (x << (64 - n)) : x;
+}
+static fz_u128 fz_b_rotl128(fz_u128 x, int n) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_rotl64((unsigned long long)x, n);
+#else
+    n &= 127;
+    return n ? (fz_u128)((x << n) | (x >> (128 - n))) : x;
+#endif
+}
+static fz_u128 fz_b_rotr128(fz_u128 x, int n) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_rotr64((unsigned long long)x, n);
+#else
+    n &= 127;
+    return n ? (fz_u128)((x >> n) | (x << (128 - n))) : x;
+#endif
+}
+
+/* --- parallel bit deposit (BMI2 PDEP), with a software fallback --- */
+#if defined(FZ_X86_BITS)
+__attribute__((target("bmi2")))
+static unsigned int fz_pdep_hw32(unsigned int x, unsigned int m) { return _pdep_u32(x, m); }
+__attribute__((target("bmi2")))
+static unsigned long long fz_pdep_hw64(unsigned long long x, unsigned long long m) { return _pdep_u64(x, m); }
+__attribute__((target("bmi2")))
+static unsigned int fz_pext_hw32(unsigned int x, unsigned int m) { return _pext_u32(x, m); }
+__attribute__((target("bmi2")))
+static unsigned long long fz_pext_hw64(unsigned long long x, unsigned long long m) { return _pext_u64(x, m); }
+#endif
+
+static unsigned int fz_b_pdep_sw32(unsigned int x, unsigned int m) {
+    unsigned int r = 0, bit = 1;
+    for (int i = 0; i < 32; i++) {
+        unsigned int mb = 1u << i;
+        if (m & mb) { if (x & bit) r |= mb; bit <<= 1; }
+    }
+    return r;
+}
+static unsigned long long fz_b_pdep_sw64(unsigned long long x, unsigned long long m) {
+    unsigned long long r = 0, bit = 1;
+    for (int i = 0; i < 64; i++) {
+        unsigned long long mb = 1ULL << i;
+        if (m & mb) { if (x & bit) r |= mb; bit <<= 1; }
+    }
+    return r;
+}
+static unsigned int fz_b_pext_sw32(unsigned int x, unsigned int m) {
+    unsigned int r = 0, bit = 1;
+    for (int i = 0; i < 32; i++) {
+        unsigned int mb = 1u << i;
+        if (m & mb) { if (x & mb) r |= bit; bit <<= 1; }
+    }
+    return r;
+}
+static unsigned long long fz_b_pext_sw64(unsigned long long x, unsigned long long m) {
+    unsigned long long r = 0, bit = 1;
+    for (int i = 0; i < 64; i++) {
+        unsigned long long mb = 1ULL << i;
+        if (m & mb) { if (x & mb) r |= bit; bit <<= 1; }
+    }
+    return r;
+}
+
+static unsigned int fz_b_pdep32(unsigned int x, unsigned int m) {
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_bmi2()) return fz_pdep_hw32(x, m);
+#endif
+    return fz_b_pdep_sw32(x, m);
+}
+static unsigned long long fz_b_pdep64(unsigned long long x, unsigned long long m) {
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_bmi2()) return fz_pdep_hw64(x, m);
+#endif
+    return fz_b_pdep_sw64(x, m);
+}
+static unsigned int fz_b_pext32(unsigned int x, unsigned int m) {
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_bmi2()) return fz_pext_hw32(x, m);
+#endif
+    return fz_b_pext_sw32(x, m);
+}
+static unsigned long long fz_b_pext64(unsigned long long x, unsigned long long m) {
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_bmi2()) return fz_pext_hw64(x, m);
+#endif
+    return fz_b_pext_sw64(x, m);
+}
+static fz_u128 fz_b_pdep128(fz_u128 x, fz_u128 m) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_pdep64((unsigned long long)x, (unsigned long long)m);
+#else
+    unsigned long long mlo = (unsigned long long)m, mhi = (unsigned long long)(m >> 64);
+    int nlo = fz_b_popcount64(mlo);
+    unsigned long long xlo = (unsigned long long)x;
+    unsigned long long xhi = nlo >= 64 ? (unsigned long long)(x >> 64)
+                                       : (unsigned long long)(x >> nlo);
+    unsigned long long rlo = fz_b_pdep64(xlo, mlo);
+    unsigned long long rhi = fz_b_pdep64(xhi, mhi);
+    return ((fz_u128)rhi << 64) | (fz_u128)rlo;
+#endif
+}
+static fz_u128 fz_b_pext128(fz_u128 x, fz_u128 m) {
+#ifdef FZ_NO_I128
+    return (fz_u128)fz_b_pext64((unsigned long long)x, (unsigned long long)m);
+#else
+    unsigned long long mlo = (unsigned long long)m, mhi = (unsigned long long)(m >> 64);
+    int nlo = fz_b_popcount64(mlo);
+    unsigned long long rlo = fz_b_pext64((unsigned long long)x, mlo);
+    unsigned long long rhi = fz_b_pext64((unsigned long long)(x >> 64), mhi);
+    fz_u128 r = (fz_u128)rlo;
+    if (nlo < 128) r |= (fz_u128)rhi << nlo;
+    return r;
+#endif
+}
+
+/* --- carry-less multiply (PCLMULQDQ), 64x64 -> 128, with a fallback --- */
+#if defined(FZ_X86_BITS)
+__attribute__((target("pclmul,sse4.1")))
+static void fz_clmul_hw64(unsigned long long a, unsigned long long b,
+                          unsigned long long *lo, unsigned long long *hi) {
+    __m128i x = _mm_set_epi64x(0, (long long)a);
+    __m128i y = _mm_set_epi64x(0, (long long)b);
+    __m128i z = _mm_clmulepi64_si128(x, y, 0x00);
+    *lo = (unsigned long long)_mm_extract_epi64(z, 0);
+    *hi = (unsigned long long)_mm_extract_epi64(z, 1);
+}
+#endif
+
+static void fz_b_clmul_sw64(unsigned long long a, unsigned long long b,
+                            unsigned long long *lo, unsigned long long *hi) {
+    unsigned long long l = 0, h = 0;
+    for (int i = 0; i < 64; i++) {
+        if ((b >> i) & 1ULL) {
+            if (i == 0) { l ^= a; }
+            else { l ^= a << i; h ^= a >> (64 - i); }
+        }
+    }
+    *lo = l; *hi = h;
+}
+
+static unsigned long long fz_b_clmul64(unsigned long long a, unsigned long long b) {
+    unsigned long long lo, hi;
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_pclmul()) { fz_clmul_hw64(a, b, &lo, &hi); return lo; }
+#endif
+    fz_b_clmul_sw64(a, b, &lo, &hi);
+    return lo;
+}
+static unsigned long long fz_b_clmul_hi64(unsigned long long a, unsigned long long b) {
+    unsigned long long lo, hi;
+#if defined(FZ_X86_BITS)
+    if (fz_cpu_has_pclmul()) { fz_clmul_hw64(a, b, &lo, &hi); return hi; }
+#endif
+    fz_b_clmul_sw64(a, b, &lo, &hi);
+    return hi;
+}
+
 /* ---------------- float128 ----------------
    `long double` is the widest float the platform gives us for free: 80-bit
    extended on x86-64, 128-bit quad on aarch64. Not IEEE binary128 everywhere,
@@ -3838,6 +4203,14 @@ static FzString *fz_bytes_show(FzBytes *b) {
     FzString *r = fz_str_new(buf, n);
     fz_release(buf);
     return r;
+}
+
+/* popcount over a whole buffer: needs FzBytes, so it lives down here */
+static int fz_b_popcount_bytes(FzBytes *b) {
+    if (!b) return 0;
+    int n = 0;
+    for (int i = 0; i < b->len; i++) n += fz_b_popcount32((unsigned int)b->d[i]);
+    return n;
 }
 
 #endif /* FZ_RUNTIME_H */

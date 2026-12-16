@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.2.1**.
+Current version: **6.3.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -210,6 +210,7 @@ tooling consume to stay in sync with the compiler.
 | compound bitwise | `&=`, `\|=`, `^^=`, `<<=`, `>>=` |
 | hex / binary / octal literals | `0xFF`, `0b1010_1010`, `0o755` |
 | a byte buffer | `bytes` — `b"..."`, `b[i]`, `b.push(v)`, `b.len` |
+| a one-instruction bit operation | `b_clz(x)`, `b_popcount(x)`, `b_pdep(x, m)` |
 | run code on block exit | `defer { ... }` |
 | run a call on a worker thread | `horseback f(x);` or `horseback(f, x);` |
 | collect its result later | `exists task t = horseback(f, x);` … `wait(t)` |
@@ -528,6 +529,66 @@ and the legal digits.
 **Formatting.** `fz fmt` treats every one of these as a binary operator except
 `~`, which hugs its operand: `~a` and `~15`, but `a & b` and `a << 2`. The
 formatter round-trips the whole family unchanged.
+
+## Bit intrinsics (6.3.0)
+
+Operations that look at the whole width of a register at once. Pure bitwise
+code needs `O(log W)` steps for these; the silicon does them in one. They are
+built in, named `b_*`, and take `int` (32 bits), `int64` (64) or `int128`
+(128) — the width follows the argument.
+
+```java
+exists int a = 8;
+println(to_string(b_clz(a)));          // 28
+println(to_string(b_ctz(a)));          // 3
+println(to_string(b_popcount(255)));   // 8
+println(to_string(b_ffs(12)));         // 3
+println(to_string(b_bitwidth(255)));   // 8
+println(to_string(b_bswap(a)));        // 134217728
+println(to_string(b_bitreverse(1)));   // -2147483648
+println(to_string(b_rotl(1, 31)));     // -2147483648
+println(to_string(b_pdep(3, 0x0f0f0f0f)));          // 3
+println(to_string(b_pext(0x0f0f0f0f, 0x0f0f0f0f))); // 65535
+```
+
+| call | hardware | returns |
+|---|---|---|
+| `b_clz(x)` | LZCNT | leading zeros; the width when `x` is 0 |
+| `b_ctz(x)` | TZCNT | trailing zeros; the width when `x` is 0 |
+| `b_popcount(x)` | POPCNT | number of set bits |
+| `b_ffs(x)` | BSF / CTZ | 1-based index of the lowest set bit, 0 when none |
+| `b_bitwidth(x)` | — | bits needed to write `x`, 0 for 0 |
+| `b_bswap(x)` | BSWAP | bytes swapped: 4, 8 or 16 of them |
+| `b_bitreverse(x)` | RBIT | every bit reversed |
+| `b_rotl(x, n)` / `b_rotr(x, n)` | ROL / ROR | rotate; `n` is masked to the width |
+| `b_pdep(x, mask)` | BMI2 PDEP | deposit the low bits of `x` into the mask positions |
+| `b_pext(x, mask)` | BMI2 PEXT | gather the masked bits into the low bits |
+| `b_clmul(a, b)` | PCLMULQDQ | carry-less 64×64 multiply, low 64 bits |
+| `b_clmul_hi(a, b)` | PCLMULQDQ | carry-less 64×64 multiply, high 64 bits |
+| `b_popcount_bytes(b)` | POPCNT per byte | set bits in a whole `bytes` buffer |
+
+**The widths.** `int` is measured over 32 bits, `int64` over 64, `int128`
+over 128. A two-argument form widens like arithmetic does — `b_pdep(3,
+0x0f0f0f0f0f0f0f0f)` is measured over 64 bits because the mask is `int64`. The
+shift count of `b_rotl` / `b_rotr` is always an `int` and is masked, so a
+rotation by 40 on an `int` is a rotation by 8. The result of a value-preserving
+op (`bswap`, `bitreverse`, `rotl`, `pdep`, …) is the type it was given; the
+counts come back as `int`.
+
+**Zero and negatives are defined, never undefined.** The counts return the
+width on zero (`b_clz(0)` is 32) and `b_ffs` / `b_bitwidth` return 0. A signed
+value is measured over its two's-complement bits, so `b_popcount(-1)` is 32 and
+`b_clz(-1)` is 0.
+
+**Portability.** Each intrinsic is a compiler builtin where GCC has one
+(`__builtin_clz`, `__builtin_popcount`, `__builtin_bswap64`, …) and the
+hardware-only ones (`pdep`/`pext`, `clmul`) go through a target-attributed
+helper behind a one-time `__builtin_cpu_supports` probe, with a portable
+fallback for CPUs that do not have BMI2 or PCLMUL. The same binary runs
+everywhere.
+
+**Shadowing.** A user procedure named `b_clz` (or any other `b_` name) shadows
+the builtin, the way a procedure shadows a `STDLIB` entry.
 
 ## Bytes (6.2.0)
 
@@ -1556,7 +1617,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.2.1
+## What's not in v6.3.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

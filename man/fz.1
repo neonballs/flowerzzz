@@ -1166,6 +1166,110 @@ and
 with
 .B _
 as an optional separator.
+.SS Bit intrinsics
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+b_clz	int b_clz(T x)	count leading zeros; the width when x is 0
+b_ctz	int b_ctz(T x)	count trailing zeros; the width when x is 0
+b_popcount	int b_popcount(T x)	number of set bits (POPCNT)
+b_ffs	int b_ffs(T x)	1\-based index of the lowest set bit, 0 when there is none
+b_bitwidth	int b_bitwidth(T x)	bits needed to write the value, 0 for zero
+b_bswap	T b_bswap(T x)	swap the bytes: 4, 8 or 16 of them (BSWAP)
+b_bitreverse	T b_bitreverse(T x)	reverse every bit in the width (RBIT)
+b_rotl	T b_rotl(T x, int n)	rotate left by n bits (ROL)
+b_rotr	T b_rotr(T x, int n)	rotate right by n bits (ROR)
+b_pdep	T b_pdep(T x, T mask)	deposit the low bits of x into the mask positions (BMI2 PDEP)
+b_pext	T b_pext(T x, T mask)	extract the masked bits into the low bits (BMI2 PEXT)
+b_clmul	int64 b_clmul(int64 a, int64 b)	carryless 64x64 multiply, low 64 bits (PCLMULQDQ)
+b_clmul_hi	int64 b_clmul_hi(int64 a, int64 b)	carryless 64x64 multiply, high 64 bits (PCLMULQDQ)
+b_popcount_bytes	int b_popcount_bytes(bytes b)	set bits in a whole bytes buffer
+.TE
+.PP
+.B T
+is
+.BR int ,
+.B int64
+or
+.BR int128 ,
+and the width follows the argument: an
+.B int
+is measured over 32 bits, an
+.B int64
+over 64, an
+.B int128
+over 128.  Both operands of a two\-argument form have to be the same width
+\(em cast one with
+.B to_int64
+or
+.B to_int128
+\(em and the shift count of
+.B b_rotl
+and
+.B b_rotr
+is always an
+.BR int ,
+masked to the width, so a rotation by 40 on an
+.B int
+is a rotation by 8.
+.PP
+Each of these is one instruction where the CPU has it
+.RB ( LZCNT ,
+.BR TZCNT ,
+.BR POPCNT ,
+.BR BSWAP ,
+.BR RBIT ,
+.BR PDEP ,
+.BR PEXT ,
+.BR PCLMULQDQ )
+and a portable fallback where it does not: the
+.B pdep
+family probes BMI2 once at run time and
+.B b_clmul
+probes PCLMUL, so the same binary runs on an older CPU without crashing.  A
+zero input is defined, never undefined: the count forms return the width
+.RB ( 32 ,
+.B 64
+or
+.B 128 ),
+.B b_ffs
+and
+.B b_bitwidth
+return 0.
+.PP
+The signed type keeps its bits: a negative
+.B int
+is measured over its two's\-complement pattern, so
+.B b_popcount(-1)
+is 32 and
+.B b_clz(-1)
+is 0.
+.PP
+.nf
+exists int a = 8;
+println(to_string(b_clz(a)));        // 28
+println(to_string(b_ctz(a)));        // 3
+println(to_string(b_popcount(255))); // 8
+println(to_string(b_ffs(12)));       // 3
+exists int64 x = 8;
+println(to_string(b_clz(x)));        // 60
+println(to_string(b_bswap(x)));      // 576460752303423488
+println(to_string(b_pdep(3, 0x0f0f0f0f)));          // 3
+println(to_string(b_pext(0x0f0f0f0f, 0x0f0f0f0f))); // 65535
+exists bytes bs = b"AB";
+println(to_string(b_popcount_bytes(bs)));  // 4
+free(bs);
+.fi
+.PP
+A user procedure called
+.B b_clz
+(or any other
+.B b_
+name) shadows the builtin, the way a procedure shadows a
+.B STDLIB
+entry.
 .SS Skeletons
 .B skeleton
 is the object construct. Every skeleton says whether it is

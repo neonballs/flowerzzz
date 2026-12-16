@@ -194,6 +194,38 @@ def main():
             'args': [],
         })
 
+    # ---- the b_* bit intrinsics: polymorphic over int/int64/int128, so they
+    # are not STDLIB rows either; the compiler owns the signatures.
+    BB_SIG = {
+        'b_clz': 'int b_clz(int or int64 or int128)',
+        'b_ctz': 'int b_ctz(int or int64 or int128)',
+        'b_popcount': 'int b_popcount(int or int64 or int128)',
+        'b_ffs': 'int b_ffs(int or int64 or int128)',
+        'b_bitwidth': 'int b_bitwidth(int or int64 or int128)',
+        'b_bswap': 'T b_bswap(T)',
+        'b_bitreverse': 'T b_bitreverse(T)',
+        'b_rotl': 'T b_rotl(T, int n)',
+        'b_rotr': 'T b_rotr(T, int n)',
+        'b_pdep': 'T b_pdep(T x, T mask)',
+        'b_pext': 'T b_pext(T x, T mask)',
+        'b_clmul': 'int64 b_clmul(int64 a, int64 b)',
+        'b_clmul_hi': 'int64 b_clmul_hi(int64 a, int64 b)',
+        'b_popcount_bytes': 'int b_popcount_bytes(bytes)',
+    }
+    for name in getattr(fz, 'BBUILTINS', ()):
+        row = byname.get(name, [{}])[0]
+        entries.append({
+            'kind': 'procedure',
+            'name': name,
+            'owner': 'global',
+            'sig': BB_SIG.get(name, name + '(...)'),
+            'meaning': meaning('global', name),
+            'section': row.get('section', ''),
+            'file': row.get('file', ''),
+            'returns': '',
+            'args': [],
+        })
+
     # ---- task builtins: a task handle is a compiler-only type, so these carry
     # their own signatures rather than living in STDLIB.
     TASK_SIG = {
