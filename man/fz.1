@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 5.4.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 6.6.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -297,6 +297,9 @@ to_float	float to_float(int|int64|int128|string)	widen to float
 to_int	int to_int(float|float128|string)	truncate, or parse a string
 to_int64	int64 to_int64(int|int64|float|string)	widen to the 64-bit range
 to_int128	int128 to_int128(number|string)	widen to the 128-bit range
+to_uint	uint to_uint(number|string)	to the 32-bit unsigned range
+to_uint64	uint64 to_uint64(number|string)	to the 64-bit unsigned range
+to_uint128	uint128 to_uint128(number|string)	to the 128-bit unsigned range
 to_float128	float128 to_float128(number|string)	widen to the widest float
 round	int round(float)	nearest int, halves away from zero
 floor	int floor(float)	nearest int at or below
@@ -1869,6 +1872,89 @@ is only real on the gcc and clang backends; the compiler refuses to build
 .B int128
 code with
 .BR "--cc tcc" .
+.SH UNSIGNED INTEGERS AND NUMBER SUFFIXES
+.B uint
+(32 bits),
+.B uint64
+(64) and
+.B uint128
+(128) are the unsigned integer types.  There is no sign bit, so
+.B >>
+shifts zeros in at the top instead of copying the sign, and
+.B /
+is a plain unsigned divide.  A shift count at or above the width gives 0.
+.PP
+A suffix written straight after a literal says what type it is.  On an
+integer literal:
+.nf
+    1i 1i32   int      1u 1u32    uint
+    1i64      int64    1u64       uint64
+    1i128     int128   1u128      uint128
+    1f 1f64   float    1f128      float128
+.fi
+.PP
+.RS 4
+.EX
+exists uint64 top = 1u64 << 63;   // 9223372036854775808
+println(top >> 60);               // 8
+println(0xFFFF_FFFFu);            // 4294967295
+println(1u128 << 127);            // 2^127
+exists uint64[] v = [3, 1, 2];    // the literals take the declared type
+println(to_int64(0xFFFFFFFFFFFFFFFFu64));   // -1
+.EE
+.RE
+.PP
+A suffixed literal is range-checked against its type:
+.B 4294967296u
+is a compile error, not a silent wrap.  A bare literal still picks
+.BR int ,
+.B int64
+or
+.B int128
+by size, and also takes the type the context has already committed to when
+the value fits, so
+.B exists uint64 a = 5;
+needs no suffix.  An integer literal may take
+.B f
+or
+.B f128
+and become a float; a float literal may not take an integer suffix.
+.PP
+Signed and unsigned never convert into each other on their own:
+.B int64 + uint64
+is a compile error that tells you to write
+.B to_int64(x)
+or
+.BR to_uint64(x) .
+The unsigned side widens among itself
+(\fBuint\fR -> \fBuint64\fR -> \fBuint128\fR) and to
+.B float
+and
+.BR float128 .
+.B to_uint64(-1)
+wraps to 18446744073709551615, the same wrap C's cast gives, which is why it
+has to be asked for by name.
+.PP
+The bitwise operators, the shifts and the
+.B b_
+intrinsics all take the unsigned types;
+.BR print ,
+.BR println ,
+.BR to_string ,
+string concatenation, the
+.B to_uint
+/
+.B to_uint64
+/
+.B to_uint128
+conversions, map values and
+\fBuint[]\fR, \fBuint64[]\fR and \fBuint128[]\fR arrays all support them with
+the same API as the signed types.
+.PP
+Like
+.BR int128 ,
+.B uint128
+is only real on the gcc and clang backends.
 .SH TRY AND CATCH
 .TP
 .BI "try { " ... " } catch (" e ") { " ... " }"

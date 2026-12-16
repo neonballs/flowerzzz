@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.5.0**.
+Current version: **6.6.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -271,7 +271,44 @@ A procedure is emitted into C as `fz_<name>`, the same namespace the runtime hea
 
 ## Types
 
-`int` · `int64` · `int128` · `float` · `float128` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
+`int` · `int64` · `int128` · `uint` · `uint64` · `uint128` · `float` · `float128` · `bool` · `string` · `void` · `T[]` · `map[K, V]` · `task` · any `skeleton`, `choice`, or `trait`.
+
+### Unsigned integers and number suffixes (6.6.0)
+
+`uint` (32 bits), `uint64` (64) and `uint128` (128) are the unsigned side: no
+sign bit, so `>>` shifts zeros in at the top and `/` is a plain unsigned
+divide. A suffix written straight after a literal says what type it is:
+
+| suffix | type | | suffix | type |
+|---|---|---|---|---|
+| `i`, `i32` | `int` | | `u`, `u32` | `uint` |
+| `i64` | `int64` | | `u64` | `uint64` |
+| `i128` | `int128` | | `u128` | `uint128` |
+| `f`, `f64` | `float` | | `f128` | `float128` |
+
+```flowerzzz
+exists uint64 top = 1u64 << 63;      // 9223372036854775808
+println(top >> 60);                  // 8
+println(0xFFFF_FFFFu);               // 4294967295
+println(1u128 << 127);               // 170141183460469231731687303715884105728
+exists uint64[] v = [3, 1, 2];       // the literals take the declared type
+v.sort(); println(v.sum());          // 6
+println(to_int64(0xFFFFFFFFFFFFFFFFu64));   // -1
+```
+
+* `_` is allowed inside decimal literals too: `1_000_000u64`.
+* A suffixed literal is range-checked against its type; `4294967296u` is a
+  compile error, not a silent wrap.
+* A bare literal still picks `int` / `int64` / `int128` by size, and also
+  takes the type the context has already committed to when the value fits:
+  `exists uint64 a = 5;` needs no suffix.
+* Signed and unsigned never convert into each other on their own —
+  `int64 + uint64` is a compile error that names `to_int64` / `to_uint64`.
+  An unsigned value does widen to `float` / `float128`. `to_uint64(-1)` is
+  `18446744073709551615`, the same wrap C's cast gives.
+* `uint[]`, `uint64[]` and `uint128[]` arrays have the full method set, and
+  `print`, `println`, `to_string`, `"..." + x`, `s += x`, `b_*` and `to_uint` /
+  `to_uint64` / `to_uint128` all accept them.
 
 ### `int` vs `int64`
 
@@ -1657,7 +1694,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.5.0
+## What's not in v6.6.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

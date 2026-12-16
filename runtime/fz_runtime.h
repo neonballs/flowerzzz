@@ -3933,6 +3933,578 @@ static double fz_str_to_float(FzString *s, const char *f, int ln) {
 }
 
 
+/* ---------------- unsigned arrays ----------------
+   uint[], uint64[] and uint128[]: the same shape as int64[] above,
+   with an unsigned element. Generated from it by hand, so keep the
+   three in step if you touch the int64 one. */
+typedef struct FzU32Arr { int rc; unsigned int *d; int len; int cap; } FzU32Arr;
+
+static FzU32Arr *fz_u32arr_new(void) {
+    FzU32Arr *a = (FzU32Arr *)fz_alloc(sizeof(FzU32Arr), "uint[]");
+    a->cap = 4; a->len = 0;
+    a->d = (unsigned int *)fz_alloc(sizeof(unsigned int) * 4, "uint[].body");
+        a->rc = 1;
+    return a;
+}
+static void fz_u32arr_push(FzU32Arr *a, unsigned int v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (unsigned int *)fz_realloc(a->d, sizeof(unsigned int) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static unsigned int fz_u32arr_pop(FzU32Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty uint[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_u32arr_free(FzU32Arr *a) {
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
+    unsigned int *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
+}
+static void fz_u32arr_insert(FzU32Arr *a, int i, unsigned int v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (unsigned int *)fz_realloc(a->d, sizeof(unsigned int) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static unsigned int fz_u32arr_remove(FzU32Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    unsigned int v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_u32arr_clear(FzU32Arr *a) { a->len = 0; }
+static void fz_u32arr_reverse(FzU32Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { unsigned int t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_u32arr_has(FzU32Arr *a, unsigned int v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_u32arr_find(FzU32Arr *a, unsigned int v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+static void fz_u32arr_sort(FzU32Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        unsigned int v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static unsigned int fz_u32arr_sum(FzU32Arr *a) {
+    unsigned int s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static unsigned int fz_u32arr_avg(FzU32Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_u32arr_sum(a) / a->len;
+}
+static unsigned int fz_u32arr_min(FzU32Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: min of an empty array\n", file, line); exit(1); }
+    unsigned int m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static unsigned int fz_u32arr_max(FzU32Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: max of an empty array\n", file, line); exit(1); }
+    unsigned int m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static unsigned int fz_u32arr_first(FzU32Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static unsigned int fz_u32arr_last(FzU32Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_u32arr_count(FzU32Arr *a, unsigned int v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzU32Arr *fz_u32arr_slice(FzU32Arr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzU32Arr *r = fz_u32arr_new();
+    for (int i = lo; i < hi; i++) fz_u32arr_push(r, a->d[i]);
+    return r;
+}
+static FzU32Arr *fz_u32arr_concat(FzU32Arr *a, FzU32Arr *b) {
+    FzU32Arr *r = fz_u32arr_new();
+    for (int i = 0; i < a->len; i++) fz_u32arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_u32arr_push(r, b->d[i]);
+    return r;
+}
+static FzU32Arr *fz_u32arr_copy(FzU32Arr *a) {
+    FzU32Arr *r = fz_u32arr_new();
+    for (int i = 0; i < a->len; i++) fz_u32arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u32arr_fill(FzU32Arr *a, unsigned int v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzU32Arr *fz_u32arr_unique(FzU32Arr *a) {
+    FzU32Arr *r = fz_u32arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_u32arr_has(r, a->d[i])) fz_u32arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u32arr_shuffle(FzU32Arr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        unsigned int t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static int fz_u32arr_bsearch(FzU32Arr *a, unsigned int v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
+}
+static void fz_u32arr_freeelem(void *p) { fz_u32arr_free((FzU32Arr *)p); }
+static FzU32Arr *fz_u32arr_share(FzU32Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzU32Arr *fz_u32arr_cow(FzU32Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzU32Arr *c = fz_u32arr_copy(a);
+    fz_u32arr_free(a);
+    return c;
+}
+
+typedef struct FzU64Arr { int rc; unsigned long long *d; int len; int cap; } FzU64Arr;
+
+static FzU64Arr *fz_u64arr_new(void) {
+    FzU64Arr *a = (FzU64Arr *)fz_alloc(sizeof(FzU64Arr), "uint64[]");
+    a->cap = 4; a->len = 0;
+    a->d = (unsigned long long *)fz_alloc(sizeof(unsigned long long) * 4, "uint64[].body");
+        a->rc = 1;
+    return a;
+}
+static void fz_u64arr_push(FzU64Arr *a, unsigned long long v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (unsigned long long *)fz_realloc(a->d, sizeof(unsigned long long) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static unsigned long long fz_u64arr_pop(FzU64Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty uint64[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_u64arr_free(FzU64Arr *a) {
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
+    unsigned long long *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
+}
+static void fz_u64arr_insert(FzU64Arr *a, int i, unsigned long long v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (unsigned long long *)fz_realloc(a->d, sizeof(unsigned long long) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static unsigned long long fz_u64arr_remove(FzU64Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    unsigned long long v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_u64arr_clear(FzU64Arr *a) { a->len = 0; }
+static void fz_u64arr_reverse(FzU64Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { unsigned long long t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_u64arr_has(FzU64Arr *a, unsigned long long v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_u64arr_find(FzU64Arr *a, unsigned long long v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+static void fz_u64arr_sort(FzU64Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        unsigned long long v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static unsigned long long fz_u64arr_sum(FzU64Arr *a) {
+    unsigned long long s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static unsigned long long fz_u64arr_avg(FzU64Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_u64arr_sum(a) / a->len;
+}
+static unsigned long long fz_u64arr_min(FzU64Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: min of an empty array\n", file, line); exit(1); }
+    unsigned long long m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static unsigned long long fz_u64arr_max(FzU64Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: max of an empty array\n", file, line); exit(1); }
+    unsigned long long m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static unsigned long long fz_u64arr_first(FzU64Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static unsigned long long fz_u64arr_last(FzU64Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_u64arr_count(FzU64Arr *a, unsigned long long v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzU64Arr *fz_u64arr_slice(FzU64Arr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzU64Arr *r = fz_u64arr_new();
+    for (int i = lo; i < hi; i++) fz_u64arr_push(r, a->d[i]);
+    return r;
+}
+static FzU64Arr *fz_u64arr_concat(FzU64Arr *a, FzU64Arr *b) {
+    FzU64Arr *r = fz_u64arr_new();
+    for (int i = 0; i < a->len; i++) fz_u64arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_u64arr_push(r, b->d[i]);
+    return r;
+}
+static FzU64Arr *fz_u64arr_copy(FzU64Arr *a) {
+    FzU64Arr *r = fz_u64arr_new();
+    for (int i = 0; i < a->len; i++) fz_u64arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u64arr_fill(FzU64Arr *a, unsigned long long v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzU64Arr *fz_u64arr_unique(FzU64Arr *a) {
+    FzU64Arr *r = fz_u64arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_u64arr_has(r, a->d[i])) fz_u64arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u64arr_shuffle(FzU64Arr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        unsigned long long t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static int fz_u64arr_bsearch(FzU64Arr *a, unsigned long long v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
+}
+static void fz_u64arr_freeelem(void *p) { fz_u64arr_free((FzU64Arr *)p); }
+static FzU64Arr *fz_u64arr_share(FzU64Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzU64Arr *fz_u64arr_cow(FzU64Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzU64Arr *c = fz_u64arr_copy(a);
+    fz_u64arr_free(a);
+    return c;
+}
+
+typedef struct FzU128Arr { int rc; fz_u128 *d; int len; int cap; } FzU128Arr;
+
+static FzU128Arr *fz_u128arr_new(void) {
+    FzU128Arr *a = (FzU128Arr *)fz_alloc(sizeof(FzU128Arr), "uint128[]");
+    a->cap = 4; a->len = 0;
+    a->d = (fz_u128 *)fz_alloc(sizeof(fz_u128) * 4, "uint128[].body");
+        a->rc = 1;
+    return a;
+}
+static void fz_u128arr_push(FzU128Arr *a, fz_u128 v) {
+    if (a->len == a->cap) { a->cap *= 2; a->d = (fz_u128 *)fz_realloc(a->d, sizeof(fz_u128) * (size_t)a->cap); }
+    a->d[a->len++] = v;
+}
+static fz_u128 fz_u128arr_pop(FzU128Arr *a) {
+    if (a->len == 0) fz_panic("pop() from an empty uint128[]", "?", 0);
+    return a->d[--a->len];
+}
+static void fz_u128arr_free(FzU128Arr *a) {
+    if (!a) return;   /* refcounted: only the last owner frees */
+    if (__atomic_sub_fetch(&a->rc, 1, __ATOMIC_ACQ_REL) > 0) return;
+    fz_u128 *d = a->d;
+    if (!fz_release(a)) return;   /* already freed: a no-op */
+    fz_release(d);
+}
+static void fz_u128arr_insert(FzU128Arr *a, int i, fz_u128 v, const char *f, int ln) {
+    if (i < 0 || i > a->len) {
+        char b[128]; snprintf(b, sizeof b, "insert index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    if (a->len == a->cap) { a->cap *= 2; a->d = (fz_u128 *)fz_realloc(a->d, sizeof(fz_u128) * (size_t)a->cap); }
+    for (int j = a->len; j > i; j--) a->d[j] = a->d[j - 1];
+    a->d[i] = v; a->len++;
+}
+static fz_u128 fz_u128arr_remove(FzU128Arr *a, int i, const char *f, int ln) {
+    if (i < 0 || i >= a->len) {
+        char b[128]; snprintf(b, sizeof b, "remove index %d out of bounds for length %d", i, a->len);
+        fz_panic(b, f, ln);
+    }
+    fz_u128 v = a->d[i];
+    for (int j = i; j + 1 < a->len; j++) a->d[j] = a->d[j + 1];
+    a->len--; return v;
+}
+static void fz_u128arr_clear(FzU128Arr *a) { a->len = 0; }
+static void fz_u128arr_reverse(FzU128Arr *a) {
+    for (int i = 0, j = a->len - 1; i < j; i++, j--) { fz_u128 t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t; }
+}
+static int fz_u128arr_has(FzU128Arr *a, fz_u128 v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return 1;
+    return 0;
+}
+static int fz_u128arr_find(FzU128Arr *a, fz_u128 v) {
+    for (int i = 0; i < a->len; i++) if (a->d[i] == v) return i;
+    return -1;
+}
+static void fz_u128arr_sort(FzU128Arr *a) {
+    for (int i = 1; i < a->len; i++) {
+        fz_u128 v = a->d[i]; int j = i - 1;
+        while (j >= 0 && a->d[j] > v) { a->d[j + 1] = a->d[j]; j--; }
+        a->d[j + 1] = v;
+    }
+}
+static fz_u128 fz_u128arr_sum(FzU128Arr *a) {
+    fz_u128 s = 0;
+    for (int i = 0; i < a->len; i++) s += a->d[i];
+    return s;
+}
+static fz_u128 fz_u128arr_avg(FzU128Arr *a) {
+    if (a->len == 0) return 0;
+    return fz_u128arr_sum(a) / a->len;
+}
+static fz_u128 fz_u128arr_min(FzU128Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: min of an empty array\n", file, line); exit(1); }
+    fz_u128 m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] < m) m = a->d[i];
+    return m;
+}
+static fz_u128 fz_u128arr_max(FzU128Arr *a, const char *file, int line) {
+    if (a->len == 0) { fprintf(stderr, "fz: %s:%d: error: max of an empty array\n", file, line); exit(1); }
+    fz_u128 m = a->d[0];
+    for (int i = 1; i < a->len; i++) if (a->d[i] > m) m = a->d[i];
+    return m;
+}
+static fz_u128 fz_u128arr_first(FzU128Arr *a, const char *f, int ln) { return a->d[fz_check_index(0, a->len, f, ln)]; }
+static fz_u128 fz_u128arr_last(FzU128Arr *a, const char *f, int ln) { return a->d[fz_check_index(a->len - 1, a->len, f, ln)]; }
+static int fz_u128arr_count(FzU128Arr *a, fz_u128 v) { int c = 0; for (int i = 0; i < a->len; i++) if (a->d[i] == v) c++; return c; }
+static FzU128Arr *fz_u128arr_slice(FzU128Arr *a, int lo, int hi, const char *f, int ln) {
+    fz_check_index(lo, a->len + 1, f, ln);
+    fz_check_index(hi, a->len + 1, f, ln);
+    if (hi < lo) fz_panic("slice end is before its start", f, ln);
+    FzU128Arr *r = fz_u128arr_new();
+    for (int i = lo; i < hi; i++) fz_u128arr_push(r, a->d[i]);
+    return r;
+}
+static FzU128Arr *fz_u128arr_concat(FzU128Arr *a, FzU128Arr *b) {
+    FzU128Arr *r = fz_u128arr_new();
+    for (int i = 0; i < a->len; i++) fz_u128arr_push(r, a->d[i]);
+    for (int i = 0; i < b->len; i++) fz_u128arr_push(r, b->d[i]);
+    return r;
+}
+static FzU128Arr *fz_u128arr_copy(FzU128Arr *a) {
+    FzU128Arr *r = fz_u128arr_new();
+    for (int i = 0; i < a->len; i++) fz_u128arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u128arr_fill(FzU128Arr *a, fz_u128 v) { for (int i = 0; i < a->len; i++) a->d[i] = v; }
+static FzU128Arr *fz_u128arr_unique(FzU128Arr *a) {
+    FzU128Arr *r = fz_u128arr_new();
+    for (int i = 0; i < a->len; i++) if (!fz_u128arr_has(r, a->d[i])) fz_u128arr_push(r, a->d[i]);
+    return r;
+}
+static void fz_u128arr_shuffle(FzU128Arr *a) {
+    for (int i = a->len - 1; i > 0; i--) {
+        int j = fz_random(0, i + 1);
+        fz_u128 t = a->d[i]; a->d[i] = a->d[j]; a->d[j] = t;
+    }
+}
+static int fz_u128arr_bsearch(FzU128Arr *a, fz_u128 v) {
+    int lo = 0, hi = a->len - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (a->d[mid] == v) return mid;
+        if (a->d[mid] < v) lo = mid + 1; else hi = mid - 1;
+    }
+    return -(lo + 1);
+}
+static void fz_u128arr_freeelem(void *p) { fz_u128arr_free((FzU128Arr *)p); }
+static FzU128Arr *fz_u128arr_share(FzU128Arr *a) { if (a) __atomic_add_fetch(&a->rc, 1, __ATOMIC_RELAXED); return a; }
+static FzU128Arr *fz_u128arr_cow(FzU128Arr *a) {
+    if (!a || __atomic_load_n(&a->rc, __ATOMIC_RELAXED) == 1) return a;
+    FzU128Arr *c = fz_u128arr_copy(a);
+    fz_u128arr_free(a);
+    return c;
+}
+
+/* ---------------- unsigned integers ----------------
+   uint is 32 bits (unsigned int), uint64 is 64 (unsigned long long), uint128
+   is fz_u128. No sign bit: `>>` shifts zeros in at the top, / is a plain
+   unsigned divide, and none of them converts to or from a signed integer on
+   its own - the compiler asks for to_int64(x) or to_uint64(x). */
+static void fz_print_uint(unsigned int v) { printf("%u", v); }
+static void fz_println_uint(unsigned int v) { printf("%u\n", v); }
+static FzString *fz_str_of_uint(unsigned int v) {
+    char b[16]; int n = snprintf(b, sizeof b, "%u", v);
+    return fz_str_new(b, n);
+}
+static void fz_print_uint64(unsigned long long v) { printf("%llu", v); }
+static void fz_println_uint64(unsigned long long v) { printf("%llu\n", v); }
+static FzString *fz_str_of_uint64(unsigned long long v) {
+    char b[32]; int n = snprintf(b, sizeof b, "%llu", v);
+    return fz_str_new(b, n);
+}
+static int fz_u128_digits(fz_u128 v, char *out) {
+    char tmp[48]; int n = 0;
+    if (v == 0) { out[0] = '0'; return 1; }
+    while (v > 0) { tmp[n++] = (char)('0' + (int)(v % 10)); v /= 10; }
+    for (int i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    return n;
+}
+static FzString *fz_str_of_u128(fz_u128 v) {
+    char b[48]; int n = fz_u128_digits(v, b);
+    return fz_str_new(b, n);
+}
+static void fz_print_u128(fz_u128 v) {
+    char b[48]; int n = fz_u128_digits(v, b);
+    fwrite(b, 1, (size_t)n, stdout);
+}
+static void fz_println_u128(fz_u128 v) { fz_print_u128(v); fputc('\n', stdout); }
+
+static unsigned long long fz_str_to_ull(FzString *s, const char *f, int ln) {
+    if (!s || s->len == 0) fz_panic("cannot read a number from an empty string", f, ln);
+    char b[128]; int n = s->len < 127 ? s->len : 127;
+    memcpy(b, s->data, (size_t)n); b[n] = 0;
+    char *end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(b, &end, 10);
+    if (end == b || (end && *end != 0)) fz_panic("that string is not a number", f, ln);
+    if (errno == ERANGE) fz_panic("that number does not fit in uint64", f, ln);
+    return v;
+}
+static unsigned int fz_str_to_uint(FzString *s, const char *f, int ln) {
+    unsigned long long v = fz_str_to_ull(s, f, ln);
+    if (v > 4294967295ULL) fz_panic("that number does not fit in uint", f, ln);
+    return (unsigned int)v;
+}
+static unsigned long long fz_str_to_uint64(FzString *s, const char *f, int ln) {
+    return fz_str_to_ull(s, f, ln);
+}
+static fz_u128 fz_str_to_u128(FzString *s, const char *f, int ln) {
+    if (!s || s->len == 0) fz_panic("cannot read a number from an empty string", f, ln);
+    char b[128]; int n = s->len < 127 ? s->len : 127;
+    memcpy(b, s->data, (size_t)n); b[n] = 0;
+    fz_u128 v = 0; int any = 0;
+    for (int i = 0; i < n; i++) {
+        char c = b[i];
+        if (c == '_' && any) continue;
+        if (c < '0' || c > '9') fz_panic("that string is not a number", f, ln);
+        fz_u128 nv = v * 10 + (fz_u128)(c - '0');
+        if (nv < v) fz_panic("that number does not fit in uint128", f, ln);
+        v = nv; any = 1;
+    }
+    if (!any) fz_panic("that string is not a number", f, ln);
+    return v;
+}
+
+static fz_u128 fz_f128_to_u128(long double v, const char *f, int ln) {
+    if (v < 0) fz_panic("a negative float cannot become a uint128", f, ln);
+    if (v >= 340282366920938463463374607431768211455.0L)
+        fz_panic("that float does not fit in uint128", f, ln);
+    return (fz_u128)v;
+}
+static unsigned int fz_shl_u32(unsigned int a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 32) return 0;
+    return (unsigned int)(a << (int)b);
+}
+static unsigned int fz_shr_u32(unsigned int a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 32) return 0;
+    return (unsigned int)(a >> (int)b);
+}
+static unsigned long long fz_shl_u64(unsigned long long a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 64) return 0;
+    return (unsigned long long)(a << (int)b);
+}
+static unsigned long long fz_shr_u64(unsigned long long a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 64) return 0;
+    return (unsigned long long)(a >> (int)b);
+}
+static fz_u128 fz_shl_u128(fz_u128 a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 128) return 0;
+    return (fz_u128)(a << (int)b);
+}
+static fz_u128 fz_shr_u128(fz_u128 a, long long b, const char *file, int line) {
+    (void)file; (void)line;
+    if (b < 0) b = 0;
+    if (b >= 128) return 0;
+    return (fz_u128)(a >> (int)b);
+}
+static unsigned int fz_u32div(unsigned int a, unsigned int b, const char *f, int ln) {
+    if (b == 0) fz_panic("division by zero", f, ln);
+    return a / b;
+}
+static unsigned int fz_u32mod(unsigned int a, unsigned int b, const char *f, int ln) {
+    if (b == 0) fz_panic("modulo by zero", f, ln);
+    return a % b;
+}
+static unsigned long long fz_u64div(unsigned long long a, unsigned long long b, const char *f, int ln) {
+    if (b == 0) fz_panic("division by zero", f, ln);
+    return a / b;
+}
+static unsigned long long fz_u64mod(unsigned long long a, unsigned long long b, const char *f, int ln) {
+    if (b == 0) fz_panic("modulo by zero", f, ln);
+    return a % b;
+}
+static fz_u128 fz_u128div(fz_u128 a, fz_u128 b, const char *f, int ln) {
+    if (b == 0) fz_panic("division by zero", f, ln);
+    return a / b;
+}
+static fz_u128 fz_u128mod(fz_u128 a, fz_u128 b, const char *f, int ln) {
+    if (b == 0) fz_panic("modulo by zero", f, ln);
+    return a % b;
+}
+
+static unsigned int fz_u32pow(unsigned int b, unsigned int e, const char *f, int ln) {
+    (void)f; (void)ln;
+    unsigned int r = 1;
+    while (e-- > 0) r *= b;
+    return r;
+}
+static unsigned long long fz_u64pow(unsigned long long b, unsigned long long e, const char *f, int ln) {
+    (void)f; (void)ln;
+    unsigned long long r = 1;
+    while (e-- > 0) r *= b;
+    return r;
+}
+static fz_u128 fz_u128pow(fz_u128 b, fz_u128 e, const char *f, int ln) {
+    (void)f; (void)ln;
+    fz_u128 r = 1;
+    while (e-- > 0) r *= b;
+    return r;
+}
+
+static FzString *fz_concat_su(FzString *a, unsigned int b) { FzString *x = fz_str_of_uint(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_str_append_su(FzString *a, unsigned int b) { FzString *x = fz_str_of_uint(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_us(unsigned int a, FzString *b) { FzString *x = fz_str_of_uint(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+static FzString *fz_concat_su64(FzString *a, unsigned long long b) { FzString *x = fz_str_of_uint64(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_str_append_su64(FzString *a, unsigned long long b) { FzString *x = fz_str_of_uint64(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_64us(unsigned long long a, FzString *b) { FzString *x = fz_str_of_uint64(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+static FzString *fz_concat_su128(FzString *a, fz_u128 b) { FzString *x = fz_str_of_u128(b); FzString *r = fz_concat_ss(a, x); fz_str_free(x); return r; }
+static FzString *fz_str_append_su128(FzString *a, fz_u128 b) { FzString *x = fz_str_of_u128(b); FzString *r = fz_str_append(a, x); fz_str_free(x); return r; }
+static FzString *fz_concat_u128s(fz_u128 a, FzString *b) { FzString *x = fz_str_of_u128(a); FzString *r = fz_concat_ss(x, b); fz_str_free(x); return r; }
+
 /* ---------------- copy-on-write ----------------
    Arrays are reference counted. `share` hands the same buffer to a
    second owner (a horseback job, say) without duplicating it; the

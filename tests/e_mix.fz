@@ -1,0 +1,3 @@
+exists int64 a = 1;
+exists uint64 b = 2u64;
+println(a + b);

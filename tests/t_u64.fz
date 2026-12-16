@@ -1,0 +1,37 @@
+// the unsigned types and the number suffixes: uint (32), uint64 (64),
+// uint128 (128), and the suffix that says what a literal is.
+exists uint64 top = 1u64 << 63;
+println(top);
+println(top >> 60);
+println(0xFFFF_FFFFu);
+println(1u128 << 127);
+println(340282366920938463463374607431768211455u128);
+println(255u64 + 1u64);
+println(0b1010_1010u >> 4);
+println(1u64 << 64);
+exists uint64 a = 5;
+exists uint64[] v = [3, 1, 2];
+v.push(9u64);
+v.sort();
+println(v[0]); println(v[3]); println(v.sum());
+println(to_uint64(-1));
+println(to_int64(0xFFFFFFFFFFFFFFFFu64));
+println(to_uint128("123456789012345678901234567890"));
+println(to_string(4294967295u));
+exists uint128 big = 1u128;
+big += 2;
+println(big);
+exists int64 neg = -8;
+println(neg >> 1);
+println(to_uint(4294967296i64));
+println(b_clz(1u));
+println(b_popcount(0xFFu));
+exists string s = "v=";
+s += 18446744073709551615u64;
+println(s);
+exists uint64 z;
+println(z);
+println(3.5f128);
+println(2.5f + 1u64);
+free(v);
+free(s);

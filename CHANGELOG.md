@@ -1,3 +1,43 @@
+## 6.6.0 — unsigned integers and number suffixes
+
+`uint` (32 bits), `uint64` (64) and `uint128` (128), plus a suffix that says
+what a literal is, so bit work no longer starts with a `to_int64()`.
+
+```java
+exists uint64 top = 1u64 << 63;      // 9223372036854775808
+println(top >> 60);                  // 8   (logical shift: zeros come in)
+println(0xFFFF_FFFFu);               // 4294967295
+println(1u128 << 127);               // 170141183460469231731687303715884105728
+exists uint64[] v = [3, 1, 2];       // the literals take the declared type
+v.sort(); println(v.sum());          // 6
+println(to_int64(0xFFFFFFFFFFFFFFFFu64));   // -1
+```
+
+* suffixes: `i`/`i32` int, `i64`, `i128`, `u`/`u32` uint, `u64`, `u128`,
+  `f`/`f64` float, `f128`. An integer literal may take `f`/`f128` and become a
+  float; a float literal may not take an integer suffix
+* `_` is allowed inside decimal literals too: `1_000_000u64`
+* a suffixed literal is range-checked against its type: `4294967296u` is an
+  error, not a silent wrap
+* a bare literal still picks `int` / `int64` / `int128` by size, and also takes
+  the type its context has already committed to when the value fits, so
+  `exists uint64 a = 5;` and `f(5)` for a `uint64` parameter work without a
+  suffix
+* signed and unsigned integers never convert into each other on their own.
+  `int64 + uint64` is an error that says to write `to_int64(x)` or
+  `to_uint64(x)`; an unsigned value does widen to `float` / `float128`
+* `>>` on an unsigned left side is a logical shift (zeros in at the top);
+  `<<`, `&`, `|`, `^^`, `~` and the `b_*` intrinsics all take the new types
+* `+ - * / %` and `^` work on all three, with `%` and `/` aborting on zero
+* `print`, `println`, `to_string`, `"..." + x`, `s += x`, `to_uint`, `to_uint64`,
+  `to_uint128` (number or string) and the existing `to_int*`/`to_float*` all
+  accept them
+* arrays: `uint[]`, `uint64[]`, `uint128[]` with the full method set (`push`,
+  `pop`, `sort`, `sum`, `avg`, `min`, `max`, `unique`, `shuffle`, `bsearch`,
+  `remove`, `insert`, ...)
+* `uint` is 32 bits; `to_uint64(-1)` wraps to `18446744073709551615` like C's
+  cast, which is why it has to be asked for by name
+
 ## 6.5.0 — a shift drops bits instead of stopping
 
 `<<` and `>>` no longer panic on an out-of-range count. Bits that leave the

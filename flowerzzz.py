@@ -473,6 +473,7 @@ KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'overt', 'hermetic',
     'if', 'else', 'while', 'for', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'int64', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
+    'uint', 'uint64', 'uint128',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
     'map', 'horseback', 'task', 'wait', 'metal',
     'int128', 'float128', 'try', 'catch',
@@ -483,6 +484,49 @@ TWO = ('==', '!=', '<=', '>=', '&&', '||', '=>', '^^', '<<', '>>',
 THREE = ('^^=', '<<=', '>>=')
 # ^ is exponentiation, so bitwise xor is written ^^ (and ^^=).
 ONE = set('+-*/%^<>!=(){}[];,.~&|:?'.replace(' ', ''))
+
+
+# token kind -> the type a suffixed literal carries (None for a bare one)
+INT_TOK = {'INT': None, 'INT64': 'int64', 'INT128': 'int128',
+           'UINT': 'uint', 'UINT64': 'uint64', 'UINT128': 'uint128'}
+FLOAT_TOK = {'FLOAT': None, 'FLOAT128': 'float128'}
+
+# A suffix is written straight after a literal to say what type it is:
+# 1i / 1i32 is int, 1i64 int64, 1i128 int128, 1u / 1u32 is uint (32-bit
+# unsigned), 1u64 uint64, 1u128 uint128, 1f / 1f64 is float, 1f128 float128.
+# An integer literal may take f or f128 and become a float; a float literal
+# may not take an integer suffix.  A bare literal keeps its old behaviour.
+INT_SUFFIX = {'i': 'int', 'i32': 'int', 'i64': 'int64', 'i128': 'int128',
+              'u': 'uint', 'u32': 'uint', 'u64': 'uint64', 'u128': 'uint128'}
+FLOAT_SUFFIX = {'f': 'float', 'f64': 'float', 'f128': 'float128'}
+SUFFIX_KIND = {'int': 'INT', 'int64': 'INT64', 'int128': 'INT128',
+               'uint': 'UINT', 'uint64': 'UINT64', 'uint128': 'UINT128',
+               'float': 'FLOAT', 'float128': 'FLOAT128'}
+
+
+def num_tok(kind, sfx, text, line, col):
+    """The token kind for a number literal: the bare kind when it has no
+    suffix, else the one its suffix names."""
+    if not sfx:
+        return kind
+    if sfx in FLOAT_SUFFIX:
+        return SUFFIX_KIND[FLOAT_SUFFIX[sfx]]
+    if sfx in INT_SUFFIX:
+        if kind == 'FLOAT':
+            raise FzError('a float literal cannot take the integer suffix %r' % sfx,
+                          line, col=col, label='%s' % sfx,
+                          help='the suffix names the type, and %s is not one: '
+                               'write the number as an integer first' % text,
+                          notes=['1.5f is a float, 15u64 is a uint64',
+                                 'to_int64(1.5) turns a float into an int64'])
+        return SUFFIX_KIND[INT_SUFFIX[sfx]]
+    raise FzError('unknown suffix %r on the number %s' % (sfx, text), line, col=col,
+                  label='%s' % sfx,
+                  help='number suffixes: i, i32, i64, i128, u, u32, u64, u128, '
+                       'f, f64, f128',
+                  notes=['1i is int, 1i64 int64, 1i128 int128',
+                         '1u is uint, 1u64 uint64, 1u128 uint128',
+                         '1f is float, 1f128 float128'])
 
 
 def lex(src, fname):
@@ -537,25 +581,39 @@ def lex(src, fname):
         if c.isdigit():
             if c == '0' and i + 1 < n and src[i + 1] in 'xXbBoO':
                 base = {'x': 16, 'b': 2, 'o': 8}[src[i + 1].lower()]
-                j = i + 2
-                while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
-                body = src[i + 2:j].replace('_', '')
                 digits = {16: '0123456789abcdefABCDEF', 2: '01', 8: '01234567'}[base]
-                if not body or any(ch not in digits for ch in body):
-                    raise FzError('bad base-%d literal %r' % (base, src[i:j]), line,
+                j = i + 2
+                while j < n and (src[j] in digits or src[j] == '_'): j += 1
+                body = src[i + 2:j].replace('_', '')
+                # a suffix sits straight after the digits: 0xFFu64, 0b1010u
+                k = j
+                while k < n and (src[k].isalnum() or src[k] == '_'): k += 1
+                if not body:
+                    raise FzError('bad base-%d literal %r' % (base, src[i:k]), line,
                                   help='0x is hex (0-9 a-f), 0b is binary (0-1), '
                                        '0o is octal (0-7)',
                                   notes=['underscores are allowed as separators: '
                                          '0xFF_FF, 0b1010_1010'])
-                toks.append(('INT', str(int(body, base)), line, col_of(i))); i = j; continue
+                kind = num_tok('INT', src[j:k], src[i:k], line, col_of(i))
+                toks.append((kind, str(int(body, base)), line, col_of(i))); i = k; continue
             j = i
-            while j < n and src[j].isdigit(): j += 1
+            while j < n and (src[j].isdigit() or (src[j] == '_' and j + 1 < n
+                                                  and src[j + 1].isdigit())): j += 1
             # 12.5 is a float; 12.len and arr[0].x stay int + member access
             if j + 1 < n and src[j] == '.' and src[j + 1].isdigit():
                 j += 1
-                while j < n and src[j].isdigit(): j += 1
-                toks.append(('FLOAT', src[i:j], line, col_of(i))); i = j; continue
-            toks.append(('INT', src[i:j], line, col_of(i))); i = j; continue
+                while j < n and (src[j].isdigit() or (src[j] == '_' and j + 1 < n
+                                                      and src[j + 1].isdigit())): j += 1
+                k = j
+                while k < n and (src[k].isalnum() or src[k] == '_'): k += 1
+                kind = num_tok('FLOAT', src[j:k], src[i:k], line, col_of(i))
+                toks.append((kind, src[i:j].replace('_', ''), line, col_of(i)))
+                i = k; continue
+            k = j
+            while k < n and (src[k].isalnum() or src[k] == '_'): k += 1
+            kind = num_tok('INT', src[j:k], src[i:k], line, col_of(i))
+            toks.append((kind, src[i:j].replace('_', ''), line, col_of(i)))
+            i = k; continue
         if c.isalpha() or c == '_':
             j = i
             while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
@@ -773,7 +831,8 @@ class Parser:
                 self.err('a map value cannot be %s' % tname(v))
             return ('map', k, v)
         elif t[0] == 'KW' and t[1] in ('int', 'int64', 'int128', 'bool', 'string',
-                                      'float', 'float128', 'void'):
+                                      'float', 'float128', 'void',
+                                      'uint', 'uint64', 'uint128'):
             self.adv(); ty = (t[1],)
         elif t[0] == 'ID' and t[1] == 'bytes' and not self.at('.', 1):
             # a contextual type name, not a keyword: lib/fmtx.fz still has a
@@ -1374,10 +1433,13 @@ class Parser:
             if e['t'] != 'Call':
                 self.err('task needs a procedure call, like task work(x)')
             return {'t': 'TaskExpr', 'call': e, 'line': line}
-        if t[0] == 'INT':
-            self.adv(); return {'t': 'Int', 'v': int(t[1]), 'line': line}
-        if t[0] == 'FLOAT':
-            self.adv(); return {'t': 'Float', 'v': t[1], 'line': line}
+        if t[0] in INT_TOK:
+            self.adv()
+            return {'t': 'Int', 'v': int(t[1]), 'line': line, 'ty': INT_TOK[t[0]]}
+        if t[0] in FLOAT_TOK:
+            self.adv()
+            return {'t': 'Float', 'v': t[1] if '.' in t[1] else t[1] + '.0',
+                    'line': line, 'ty': FLOAT_TOK[t[0]]}
         if t[0] == 'STR':
             self.adv(); return {'t': 'Str', 'v': t[1], 'line': line}
         if t[0] == 'BYTES':
@@ -1422,15 +1484,91 @@ class Parser:
 # ---------------------------------------------------------------- types
 CT = {'int': 'int', 'int64': 'long long', 'bool': 'int', 'string': 'FzString *',
       'void': 'void', 'float': 'double',
-      'int128': 'fz_i128', 'float128': 'long double', 'bytes': 'FzBytes *'}
+      'int128': 'fz_i128', 'float128': 'long double', 'bytes': 'FzBytes *',
+      'uint': 'unsigned int', 'uint64': 'unsigned long long',
+      'uint128': 'fz_u128'}
 AK = {'int': 'int', 'int64': 'i64', 'string': 'str', 'bool': 'bool', 'float': 'float',
-      'int128': 'i128', 'float128': 'f128'}
+      'int128': 'i128', 'float128': 'f128',
+      'uint': 'u32', 'uint64': 'u64', 'uint128': 'u128'}
 
 
 # widening order: int -> int64 -> int128 -> float -> float128.  A wider type
 # never narrows on its own: going down costs a to_int / to_int64 / to_float.
-NUM_RANK = {'int': 0, 'int64': 1, 'int128': 2, 'float': 3, 'float128': 4}
+#
+# the unsigned types climb a ladder of their own: uint -> uint64 -> uint128 ->
+# float -> float128.  The two integer ladders never touch: an int does not
+# become a uint64 and a uint64 does not become an int by itself, because both
+# conversions change what a bit means (a -1 turning into 2^64-1 is not a thing
+# to do behind someone's back).  Write to_uint64(x) or to_int64(x) and mean it.
+NUM_RANK = {'int': 0, 'int64': 1, 'int128': 2, 'float': 3, 'float128': 4,
+            'uint': 0, 'uint64': 1, 'uint128': 2}
 NUM_NAME = {0: 'int', 1: 'int64', 2: 'int128', 3: 'float', 4: 'float128'}
+UNUM_NAME = {0: 'uint', 1: 'uint64', 2: 'uint128'}
+NUM_FAMILY = {'int': 's', 'int64': 's', 'int128': 's',
+              'uint': 'u', 'uint64': 'u', 'uint128': 'u'}
+# the largest value each integer type can hold - the compiler range-checks
+# a suffixed literal against it
+INT_LIMITS = {'int': 2147483647, 'int64': 9223372036854775807,
+              'int128': 170141183460469231731687303715884105727,
+              'uint': 4294967295, 'uint64': 18446744073709551615,
+              'uint128': 340282366920938463463374607431768211455}
+
+
+def int_lit_c(v, ty):
+    """The C spelling of an integer literal of type `ty`."""
+    if ty == 'int':
+        return str(v)
+    if ty == 'int64':
+        return '%dLL' % v
+    if ty == 'int128':
+        if v <= 0xFFFFFFFFFFFFFFFF:
+            return '((fz_i128)%dULL)' % v
+        return '(((fz_i128)%dLL << 64) + (fz_i128)%dULL)' % (v >> 64, v & 0xFFFFFFFFFFFFFFFF)
+    if ty == 'uint':
+        return '%dU' % v
+    if ty == 'uint64':
+        return '%dULL' % v
+    if ty == 'uint128':
+        if v <= 0xFFFFFFFFFFFFFFFF:
+            return '((fz_u128)%dULL)' % v
+        return '(((fz_u128)%dULL << 64) + (fz_u128)%dULL)' % (v >> 64, v & 0xFFFFFFFFFFFFFFFF)
+    raise AssertionError(ty)
+
+
+# b_* intrinsic width suffix and the cast that puts an operand into it
+BIT_WIDTH = {'int': ('32', '(unsigned int)'), 'int64': ('64', '(unsigned long long)'),
+             'int128': ('128', '(fz_u128)'), 'uint': ('32', '(unsigned int)'),
+             'uint64': ('64', '(unsigned long long)'), 'uint128': ('128', '(fz_u128)')}
+
+
+def num_family(t):
+    """'s' for a signed integer, 'u' for an unsigned one, None for a float or
+    for anything that is not a number at all."""
+    if not isinstance(t, tuple) or len(t) != 1:
+        return None
+    return NUM_FAMILY.get(t[0])
+
+
+def mixed(lt, rt):
+    """True when lt and rt are integers from opposite families - one signed,
+    one unsigned. They do not combine; the caller raises the error."""
+    fa, fb = num_family(lt), num_family(rt)
+    return fa is not None and fb is not None and fa != fb
+
+
+def mixed_error(lt, rt, line):
+    """The FzError for a signed/unsigned mix, or None when there is no mix."""
+    if not mixed(lt, rt):
+        return None
+    sg, un = (lt, rt) if num_family(lt) == 's' else (rt, lt)
+    return FzError('cannot mix %s and %s' % (tname(lt), tname(rt)), line,
+                   label='%s with %s' % (tname(lt), tname(rt)),
+                   help='a signed and an unsigned integer never convert into '
+                        'each other on their own',
+                   notes=['say which one you mean: to_%s(x) or to_%s(x)'
+                          % (sg[0], un[0]),
+                          '>> on an unsigned value shifts zeros in; on a signed '
+                          'one it copies the sign bit'])
 
 
 def num_rank(t):
@@ -1441,12 +1579,22 @@ def num_rank(t):
 
 
 def numeric(a, b):
-    """Common numeric type of two operands, or None if either is not a number.
-    Widening order is int -> int64 -> int128 -> float -> float128."""
+    """Common numeric type of two operands, or None if either is not a number,
+    or if the two are a signed and an unsigned integer (see mixed()).
+    Widening order is int -> int64 -> int128 -> float -> float128, and
+    uint -> uint64 -> uint128 -> float -> float128 on the unsigned side."""
     ra, rb = num_rank(a), num_rank(b)
     if ra is None or rb is None:
         return None
-    return NUM_NAME[max(ra, rb)]
+    fa, fb = num_family(a), num_family(b)
+    if fa is not None and fb is not None and fa != fb:
+        return None
+    if fa is None or fb is None:
+        # one side is a float: the answer is a float, and float128 when
+        # either side is one
+        return 'float128' if 'float128' in (a[0], b[0]) else 'float'
+    names = NUM_NAME if fa == 's' else UNUM_NAME
+    return names[max(ra, rb)]
 
 
 def coerce(code, have, want):
@@ -1456,6 +1604,11 @@ def coerce(code, have, want):
         return code
     rh, rw = num_rank(have), NUM_RANK.get(w)
     if rh is None or rw is None or rh >= rw:
+        return code
+    # a signed and an unsigned integer never convert into each other here -
+    # the type check has already refused the mix, so leave the code alone
+    fh, fw = num_family(have), NUM_FAMILY.get(w)
+    if fh is not None and fw is not None and fh != fw:
         return code
     return '((%s)(%s))' % (CT[w], code)
 
@@ -1470,7 +1623,7 @@ def assignable(dst, src):
     if dst == src:
         return True
     rd, rs = num_rank(dst), num_rank(src)
-    if rd is not None and rs is not None and rs < rd:
+    if rd is not None and rs is not None and rs < rd and not mixed(dst, src):
         return True
     if dst[0] == 'task' and src[0] == 'task':
         return dst[1] == src[1] or dst[1] == ('void',)
@@ -1487,8 +1640,8 @@ def widen(code, src, dst):
     return coerce(code, src, dst)
 
 
-TYPENAMES = ['int', 'int64', 'int128', 'float', 'float128', 'bool', 'string',
-             'void', 'metal']
+TYPENAMES = ['int', 'int64', 'int128', 'uint', 'uint64', 'uint128',
+             'float', 'float128', 'bool', 'string', 'void', 'metal']
 
 
 def cname(name):
@@ -1526,7 +1679,9 @@ def ctype(t):
         if e[0] == 'array': return 'FzArrArr *'
         return {'int': 'FzIntArr *', 'int64': 'FzI64Arr *', 'string': 'FzStrArr *',
                 'bool': 'FzBoolArr *', 'float': 'FzFloatArr *',
-                'int128': 'FzI128Arr *', 'float128': 'FzF128Arr *'}[e[0]]
+                'int128': 'FzI128Arr *', 'float128': 'FzF128Arr *',
+                'uint': 'FzU32Arr *', 'uint64': 'FzU64Arr *',
+                'uint128': 'FzU128Arr *'}[e[0]]
     if t[0] == 'class': return cname(t[1]) + ' *'
     if t[0] == 'choice': return 'Fz' + cname(t[1])
     if t[0] == 'tvar':
@@ -1535,7 +1690,8 @@ def ctype(t):
     return CT[t[0]]
 
 
-COW_KINDS = {'int', 'i64', 'i128', 'float', 'f128', 'bool', 'str'}
+COW_KINDS = {'int', 'i64', 'i128', 'float', 'f128', 'bool', 'str',
+             'u32', 'u64', 'u128'}
 
 
 def arr_kind(t):
@@ -1802,6 +1958,9 @@ STDLIB = {
     # string or a narrower number; the special cases below in the call
     # compiler do that, these entries just make the names exist.
     'to_int128':   {'args': [('int',)], 'ret': ('int128',), 'tmpl': '((fz_i128)(%s))'},
+    'to_uint':     {'args': [('int',)], 'ret': ('uint',), 'tmpl': '((unsigned int)(%s))'},
+    'to_uint64':   {'args': [('int',)], 'ret': ('uint64',), 'tmpl': '((unsigned long long)(%s))'},
+    'to_uint128':  {'args': [('int',)], 'ret': ('uint128',), 'tmpl': '((fz_u128)(%s))'},
     'to_float128': {'args': [('int',)], 'ret': ('float128',),
                     'tmpl': '((long double)(%s))'},
 
@@ -2308,7 +2467,8 @@ class Compiler:
             return 'fz_str_copy(%s)' % c
         if t[0] == 'array':
             ek = t[1]
-            kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+            kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool',
+                    'uint': 'u32', 'uint64': 'u64', 'uint128': 'u128'}.get(ek[0])
             if kind:
                 return 'fz_%sarr_copy(%s)' % (kind, c)
             if skel and ek[0] == 'class' and self.copyable(ek[1]):
@@ -2410,11 +2570,13 @@ class Compiler:
             src = 'my->f_%s' % fn
             if t == ('string',):
                 out.append('    cp->f_%s = fz_str_copy(%s);' % (fn, src))
-            elif t[0] in ('int', 'int64', 'bool', 'float'):
+            elif t[0] in ('int', 'int64', 'bool', 'float',
+                          'uint', 'uint64', 'uint128'):
                 out.append('    cp->f_%s = %s;' % (fn, src))
             elif t[0] == 'array':
                 ek = t[1]
-                kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool'}.get(ek[0])
+                kind = {'string': 'str', 'int': 'int', 'int64': 'i64', 'float': 'float', 'bool': 'bool',
+                        'uint': 'u32', 'uint64': 'u64', 'uint128': 'u128'}.get(ek[0])
                 if kind:
                     out.append('    cp->f_%s = fz_%sarr_copy(%s);' % (fn, kind, src))
                 else:
@@ -3190,11 +3352,13 @@ class Compiler:
         if kind == 'b':
             raise FzError('%s is not a bit intrinsic' % nm, ln)
         for i, t in enumerate(types):
-            if t not in (('int',), ('int64',), ('int128',)):
+            if t not in (('int',), ('int64',), ('int128',),
+                         ('uint',), ('uint64',), ('uint128',)):
                 raise FzError('%s needs an integer, not %s' % (nm, tname(t)), ln,
                               label=tname(t),
-                              help='the b_ builtins work on int (32), int64 (64) '
-                                   'and int128 (128)',
+                              help='the b_ builtins work on int (32), int64 (64), '
+                                   'int128 (128), uint (32), uint64 (64) and '
+                                   'uint128 (128)',
                               notes=['convert with to_int64(x) or to_int128(x)',
                                      'to count the bits of a string or bytes use '
                                      'b_popcount_bytes(to_bytes(s))'])
@@ -3202,12 +3366,7 @@ class Compiler:
         # measured over 32 bits and a 64-bit one over 64, so mixing them is a
         # question with no single answer
         w = types[0]
-        if w == ('int',):
-            suf, ucast = '32', '(unsigned int)'
-        elif w == ('int64',):
-            suf, ucast = '64', '(unsigned long long)'
-        else:
-            suf, ucast = '128', '(fz_u128)'
+        suf, ucast = BIT_WIDTH[w[0]]
         if nm in ('b_rotl', 'b_rotr'):
             # the shift count is an int, not the same width
             if types[1] != ('int',):
@@ -3220,13 +3379,10 @@ class Compiler:
         else:
             # a two-argument form widens like arithmetic does: int with int64
             # is measured over 64 bits, int with int128 over 128
+            if any(mixed(types[0], t) for t in types[1:]):
+                raise mixed_error(types[0], types[1], ln)
             w = max(types, key=lambda t: NUM_RANK[t[0]])
-            if w == ('int',):
-                suf, ucast = '32', '(unsigned int)'
-            elif w == ('int64',):
-                suf, ucast = '64', '(unsigned long long)'
-            else:
-                suf, ucast = '128', '(fz_u128)'
+            suf, ucast = BIT_WIDTH[w[0]]
             call = 'fz_%s%s(%s%s' % (nm, suf, ucast, args[0])
             for a in args[1:]:
                 call += ', %s%s' % (ucast, a)
@@ -4514,7 +4670,8 @@ class Compiler:
                 if t[0] == 'map':
                     self.emit('FzMap *v_%s = fz_map_new(%s, %s);'
                               % (node['name'], map_kkind(t), map_vkind(t)))
-                elif t not in (('int',), ('bool',), ('float',)):
+                elif t not in (('int',), ('bool',), ('float',),
+                               ('uint',), ('uint64',), ('uint128',)):
                     raise FzError("a %s must be given a value when it exists" % tname(t), node['line'])
                 else:
                     self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
@@ -4796,7 +4953,7 @@ class Compiler:
                 tt = ot[1]
             else:
                 raise FzError('cannot assign to that', node['line'])
-            c, ct, tmp = self.expr(node['value'], env)
+            c, ct, tmp = self.expr(node['value'], env, tt)
             self.need(c, node['value'])
             if tt == ('bytes',) and op == '+':
                 if ct != ('bytes',):
@@ -4814,16 +4971,20 @@ class Compiler:
                               notes=['to fill it write b.fill(0), to resize it '
                                      'b.resize(n)'])
             elif tt == ('string',) and op == '+':
-                if ct not in (('string',), ('int',), ('bool',), ('float',)):
+                if ct not in (('string',), ('int',), ('bool',), ('float',),
+                              ('int64',), ('uint',), ('uint64',), ('uint128',)):
                     raise FzError('cannot join %s onto a string' % tname(ct), node['line'])
                 fn = {('string',): 'fz_str_append_ss', ('int',): 'fz_str_append_si',
                       ('int64',): 'fz_str_append_s64', ('bool',): 'fz_str_append_sb',
-                      ('float',): 'fz_str_append_sf'}[ct]
+                      ('float',): 'fz_str_append_sf',
+                      ('uint',): 'fz_str_append_su', ('uint64',): 'fz_str_append_su64',
+                      ('uint128',): 'fz_str_append_su128'}[ct]
                 # append grows the buffer in place when it can, so a loop of
                 # appends is linear rather than quadratic
                 self.emit('%s = %s(%s, %s);' % (lv, fn, lv, c))
             elif op in ('&', '|', '^^', '<<', '>>'):
-                ints = (('int',), ('int64',), ('int128',))
+                ints = (('int',), ('int64',), ('int128',),
+                        ('uint',), ('uint64',), ('uint128',))
                 if op in ('&', '|', '^^') and tt == ('bool',):
                     if ct != ('bool',):
                         raise FzError('%s= on a bool needs a bool, got %s'
@@ -4841,7 +5002,8 @@ class Compiler:
                                   help='bitwise assignment works on int, int64 and '
                                        'int128; &= |= ^^= also work on bool')
                 elif op in ('<<', '>>'):
-                    if ct not in (('int',), ('int64',), ('int128',)):
+                    if ct not in (('int',), ('int64',), ('int128',),
+                                  ('uint',), ('uint64',), ('uint128',)):
                         raise FzError('the shift count must be an integer, got %s'
                                       % tname(ct), node['line'],
                                       label='%s= by %s' % (op, tname(ct)),
@@ -4849,7 +5011,10 @@ class Compiler:
                                            '`x %s= 3`' % op)
                     fn = {('int',): ('fz_shl', 'fz_shr'),
                           ('int64',): ('fz_shl64', 'fz_shr64'),
-                          ('int128',): ('fz_shl128', 'fz_shr128')}[tt]
+                          ('int128',): ('fz_shl128', 'fz_shr128'),
+                          ('uint',): ('fz_shl_u32', 'fz_shr_u32'),
+                          ('uint64',): ('fz_shl_u64', 'fz_shr_u64'),
+                          ('uint128',): ('fz_shl_u128', 'fz_shr_u128')}[tt]
                     self.emit('%s = %s(%s, (long long)(%s), "%s", %d);'
                               % (lv, fn[0 if op == '<<' else 1], lv, c,
                                  self.srcname(), node['line']))
@@ -4863,7 +5028,8 @@ class Compiler:
                                            'to_int64() first' % op)
                     self.emit('%s = %s %s (%s);'
                               % (lv, lv, {'&': '&', '|': '|', '^^': '^'}[op], c))
-            elif tt not in (('int',), ('int64',), ('int128',), ('float',)):
+            elif tt not in (('int',), ('int64',), ('int128',), ('float',),
+                            ('uint',), ('uint64',), ('uint128',)):
                 raise FzError('%s= only works on numbers and strings, not %s'
                               % (op, tname(tt)), node['line'],
                               label='%s= on %s' % (op, tname(tt)),
@@ -4889,6 +5055,12 @@ class Compiler:
                     fn = 'fz_i128div' if op == '/' else 'fz_i128mod'
                 elif tt == ('int64',):
                     fn = 'fz_i64div' if op == '/' else 'fz_i64mod'
+                elif tt == ('uint128',):
+                    fn = 'fz_u128div' if op == '/' else 'fz_u128mod'
+                elif tt == ('uint64',):
+                    fn = 'fz_u64div' if op == '/' else 'fz_u64mod'
+                elif tt == ('uint',):
+                    fn = 'fz_u32div' if op == '/' else 'fz_u32mod'
                 else:
                     fn = 'fz_div' if op == '/' else 'fz_mod'
                 self.emit('%s = %s(%s, %s, "%s", %d);'
@@ -5305,6 +5477,23 @@ class Compiler:
 
         if k == 'Int':
             v = node['v']
+            sfx = node.get('ty')
+            if (sfx is None and want is not None and len(want) == 1
+                    and want[0] in INT_LIMITS and v <= INT_LIMITS[want[0]]):
+                # no suffix, and the context has already said what the literal
+                # is: it takes that type when the value fits. This is what
+                # lets `exists x: uint64 = 5;` and `f(5)` for a uint64
+                # parameter work without writing 5u64 every time.
+                sfx = want[0]
+            if sfx is not None:
+                lim = INT_LIMITS[sfx]
+                if v > lim:
+                    raise FzError('integer literal %d does not fit in %s' % (v, sfx),
+                                  node['line'], label='%s' % sfx,
+                                  help='the largest %s is %d' % (sfx, lim),
+                                  notes=['give it a suffix that can hold it: '
+                                         'i64, i128, u64 or u128'])
+                return (int_lit_c(v, sfx), (sfx,), None)
             if v > 170141183460469231731687303715884105727:
                 raise FzError('integer literal %d does not fit in int128' % v,
                               node['line'],
@@ -5317,7 +5506,10 @@ class Compiler:
                         % (v >> 64, v & 0xFFFFFFFFFFFFFFFF), ('int128',), None)
             ty = ('int64',) if v > 2147483647 else ('int',)
             return (str(v), ty, None)
-        if k == 'Float': return (node['v'], ('float',), None)
+        if k == 'Float':
+            if node.get('ty') == 'float128':
+                return (node['v'] + 'L', ('float128',), None)
+            return (node['v'], ('float',), None)
         if k == 'Bool': return ('1' if node['v'] else '0', ('bool',), None)
         if k == 'Str': return (self.lit(node['v']), ('string',), None)
         if k == 'BytesLit':
@@ -5397,12 +5589,16 @@ class Compiler:
             if op == '^':
                 num = numeric(lt, rt)
                 if num is None:
-                    raise FzError('^ needs two numbers, got %s and %s'
-                                  % (tname(lt), tname(rt)), node['line'])
+                    raise mixed_error(lt, rt, node['line']) or FzError(
+                        '^ needs two numbers, got %s and %s'
+                        % (tname(lt), tname(rt)), node['line'])
                 a = coerce(lc, lt, num); b = coerce(rc, rt, num)
                 fn = {'int': 'fz_ipowop(%s, %s, __FILE__, __LINE__)',
                       'int64': 'fz_i64pow(%s, %s, __FILE__, __LINE__)',
                       'int128': 'fz_i128pow(%s, %s, __FILE__, __LINE__)',
+                      'uint': 'fz_u32pow(%s, %s, __FILE__, __LINE__)',
+                      'uint64': 'fz_u64pow(%s, %s, __FILE__, __LINE__)',
+                      'uint128': 'fz_u128pow(%s, %s, __FILE__, __LINE__)',
                       'float': 'fz_fpow(%s, %s)',
                       'float128': 'fz_f128_pow(%s, %s)'}[num]
                 return (fn % (a, b), (num,), None)
@@ -5433,6 +5629,12 @@ class Compiler:
                         (('int128',), ('string',)): 'fz_concat_128s',
                         (('string',), ('float128',)): 'fz_concat_sf128',
                         (('float128',), ('string',)): 'fz_concat_f128s',
+                        (('string',), ('uint',)): 'fz_concat_su',
+                        (('uint',), ('string',)): 'fz_concat_us',
+                        (('string',), ('uint64',)): 'fz_concat_su64',
+                        (('uint64',), ('string',)): 'fz_concat_64us',
+                        (('string',), ('uint128',)): 'fz_concat_su128',
+                        (('uint128',), ('string',)): 'fz_concat_u128s',
                     }
                     fn = table.get((lt, rt))
                     if fn is None:
@@ -5444,20 +5646,30 @@ class Compiler:
                     return (tmp, ('string',), tmp)
                 num = numeric(lt, rt)
                 if num is None:
-                    raise FzError('+ needs two numbers or a string, got %s and %s'
-                                  % (tname(lt), tname(rt)), node['line'])
+                    raise mixed_error(lt, rt, node['line']) or FzError(
+                        '+ needs two numbers or a string, got %s and %s'
+                        % (tname(lt), tname(rt)), node['line'])
                 return ('(%s + %s)' % (coerce(lc, lt, num), coerce(rc, rt, num)), (num,), None)
 
             if op in ('-', '*'):
                 num = numeric(lt, rt)
                 if num is None:
-                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                    raise mixed_error(lt, rt, node['line']) or FzError(
+                        '%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
                 return ('(%s %s %s)' % (coerce(lc, lt, num), op, coerce(rc, rt, num)), (num,), None)
 
             if op in ('/', '%'):
                 num = numeric(lt, rt)
                 if num is None:
-                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                    raise mixed_error(lt, rt, node['line']) or FzError(
+                        '%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                if num in ('uint', 'uint64', 'uint128'):
+                    fn = {'uint': ('fz_u32div', 'fz_u32mod'),
+                          'uint64': ('fz_u64div', 'fz_u64mod'),
+                          'uint128': ('fz_u128div', 'fz_u128mod')}[num][0 if op == '/' else 1]
+                    return ('%s(%s, %s, "%s", %d)'
+                            % (fn, coerce(lc, lt, num), coerce(rc, rt, num),
+                               self.srcname(), node['line']), (num,), None)
                 if num == 'float':
                     if op == '%':
                         raise FzError('% on floats is not defined - use fmod(x, y)', node['line'])
@@ -5515,7 +5727,8 @@ class Compiler:
             if op in ('<', '>', '<=', '>='):
                 m = numeric(lt, rt)
                 if m is None:
-                    raise FzError('%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
+                    raise mixed_error(lt, rt, node['line']) or FzError(
+                        '%s needs two numbers, got %s and %s' % (op, tname(lt), tname(rt)), node['line'])
                 return ('(%s %s %s)' % (coerce(lc, lt, m), op, coerce(rc, rt, m)), ('bool',), None)
 
             if op in ('&&', '||'):
@@ -5536,8 +5749,8 @@ class Compiler:
                     cop = {'&': '&', '|': '|', '^^': '!='}[op]
                     return ('(%s %s %s)' % (lc, cop, rc), ('bool',), None)
                 num = numeric(lt, rt)
-                if num not in ('int', 'int64', 'int128'):
-                    raise FzError('%s needs two integers, got %s and %s'
+                if num not in ('int', 'int64', 'int128', 'uint', 'uint64', 'uint128'):
+                    raise mixed_error(lt, rt, node['line']) or FzError('%s needs two integers, got %s and %s'
                                   % (op, tname(lt), tname(rt)), node['line'],
                                   label='%s on %s and %s'
                                         % (op, tname(lt), tname(rt)),
@@ -5553,14 +5766,19 @@ class Compiler:
                                         coerce(rc, rt, num)), (num,), None)
 
             if op in ('<<', '>>'):
-                if lt not in (('int',), ('int64',), ('int128',)):
+                if lt not in (('int',), ('int64',), ('int128',),
+                              ('uint',), ('uint64',), ('uint128',)):
                     raise FzError('%s needs an integer on the left, got %s'
                                   % (op, tname(lt)), node['line'],
                                   label='%s of %s' % (op, tname(lt)),
-                                  help='a shift moves the bits of an int, int64 or '
-                                       'int128 - nothing else has bits',
-                                  notes=['convert with to_int() or to_int64() first'])
-                if rt not in (('int',), ('int64',), ('int128',)):
+                                  help='a shift moves the bits of an int, int64, '
+                                       'int128, uint, uint64 or uint128 - nothing '
+                                       'else has bits',
+                                  notes=['convert with to_int() or to_int64() first',
+                                         'an unsigned left side gives a logical '
+                                         'shift: zeros come in at the top'])
+                if rt not in (('int',), ('int64',), ('int128',),
+                              ('uint',), ('uint64',), ('uint128',)):
                     raise FzError('the shift count must be an integer, got %s'
                                   % tname(rt), node['line'],
                                   label='%s as a shift count' % tname(rt),
@@ -5568,7 +5786,10 @@ class Compiler:
                                   notes=['a shift count is a whole number of bits'])
                 fn = {'int': ('fz_shl', 'fz_shr'),
                       'int64': ('fz_shl64', 'fz_shr64'),
-                      'int128': ('fz_shl128', 'fz_shr128')}[lt[0]]
+                      'int128': ('fz_shl128', 'fz_shr128'),
+                      'uint': ('fz_shl_u32', 'fz_shr_u32'),
+                      'uint64': ('fz_shl_u64', 'fz_shr_u64'),
+                      'uint128': ('fz_shl_u128', 'fz_shr_u128')}[lt[0]]
                 return ('%s(%s, (long long)(%s), "%s", %d)'
                         % (fn[0] if op == '<<' else fn[1], lc, rc,
                            self.srcname(), node['line']), (lt[0],), None)
@@ -5674,7 +5895,14 @@ class Compiler:
                 raise FzError('cannot tell what type an empty [] is - '
                               'give it a value, or declare the type it goes into',
                               node['line'])
-            first = self.expr(node['elems'][0], env)
+            # the declared element type, when it is an integer, is the want
+            # each element sees - that is what lets `exists uint64[] v = [1, 2]`
+            # read the literals as uint64 without a suffix on every one
+            hint = None
+            if (want is not None and want[0] == 'array' and len(want[1]) == 1
+                    and want[1][0] in INT_LIMITS):
+                hint = want[1]
+            first = self.expr(node['elems'][0], env, hint)
             self.need(first[0], node['elems'][0])
             elem = first[1]
             # `task[]` as a declared type says nothing about the result, so it
@@ -5692,7 +5920,7 @@ class Compiler:
             tv = self.newtmp('a')
             self.emit(arr_new(at, tv))
             for i, el in enumerate(node['elems']):
-                c, t, tmp = first if i == 0 else self.expr(el, env)
+                c, t, tmp = first if i == 0 else self.expr(el, env, hint)
                 if i != 0:
                     self.need(c, el)
                 if t[0] == 'task' and len(t) > 2 and t[2] != 'FzTaskH':
@@ -5846,7 +6074,8 @@ class Compiler:
                 if nm == 'sort':
                     if args: raise FzError('sort takes no arguments', ln)
                     if et not in (('int',), ('int64',), ('int128',), ('float',),
-                                  ('float128',), ('string',)):
+                                  ('float128',), ('string',),
+                                  ('uint',), ('uint64',), ('uint128',)):
                         raise FzError('sort() needs an int[], a float[] or a string[], not %s'
                                       % tname(ot), ln)
                     o = self.prep_mut(node['obj'], ot, oc)
@@ -5869,6 +6098,15 @@ class Compiler:
                     elif kind == 'f128':
                         rt = ('float128',)
                         call = 'fz_f128arr_%s(%s)' % (nm, o)
+                    elif kind == 'u32':
+                        rt = ('uint',)
+                        call = 'fz_u32arr_%s(%s)' % (nm, o)
+                    elif kind == 'u64':
+                        rt = ('uint64',)
+                        call = 'fz_u64arr_%s(%s)' % (nm, o)
+                    elif kind == 'u128':
+                        rt = ('uint128',)
+                        call = 'fz_u128arr_%s(%s)' % (nm, o)
                     else:
                         raise FzError('%s() needs an int[] or a float[], not %s'
                                       % (nm, tname(ot)), ln)
@@ -5929,6 +6167,15 @@ class Compiler:
                     if kind == 'i64':
                         c = want(0, ('int64',), 'int64')
                         return ('fz_i64arr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'u32':
+                        c = want(0, ('uint',), 'uint')
+                        return ('fz_u32arr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'u64':
+                        c = want(0, ('uint64',), 'uint64')
+                        return ('fz_u64arr_bsearch(%s, %s)' % (o, c), ('int',), None)
+                    if kind == 'u128':
+                        c = want(0, ('uint128',), 'uint128')
+                        return ('fz_u128arr_bsearch(%s, %s)' % (o, c), ('int',), None)
                     if kind == 'str':
                         c = want(0, ('string',), 'string')
                         return ('fz_strarr_bsearch(%s, %s)' % (o, c), ('int',), None)
@@ -6067,6 +6314,8 @@ class Compiler:
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_print_int', ('int64',): 'fz_print_int64',
                       ('int128',): 'fz_print_i128',
+                      ('uint',): 'fz_print_uint', ('uint64',): 'fz_print_uint64',
+                      ('uint128',): 'fz_print_u128',
                       ('bool',): 'fz_print_bool', ('string',): 'fz_print_str',
                       ('float',): 'fz_print_float',
                       ('float128',): 'fz_print_f128'}.get(t)
@@ -6091,6 +6340,8 @@ class Compiler:
                 self.need(c, node['args'][0])
                 fn = {('int',): 'fz_println_int', ('int64',): 'fz_println_int64',
                       ('int128',): 'fz_println_i128',
+                      ('uint',): 'fz_println_uint', ('uint64',): 'fz_println_uint64',
+                      ('uint128',): 'fz_println_u128',
                       ('bool',): 'fz_println_bool', ('string',): 'fz_println_str',
                       ('float',): 'fz_println_float',
                       ('float128',): 'fz_println_f128'}.get(t)
@@ -6116,6 +6367,8 @@ class Compiler:
                 self.need(c, a)
                 fn = {('int',): 'fz_str_of_int', ('int64',): 'fz_str_of_int64',
                       ('int128',): 'fz_str_of_i128',
+                      ('uint',): 'fz_str_of_uint', ('uint64',): 'fz_str_of_uint64',
+                      ('uint128',): 'fz_str_of_u128',
                       ('bool',): 'fz_str_of_bool', ('string',): 'fz_str_copy',
                       ('float',): 'fz_str_of_float',
                       ('float128',): 'fz_str_of_f128',
@@ -6255,11 +6508,13 @@ class Compiler:
                                      ('int',))
                 # to_int narrows a wider number back to int (wraps like C int).
                 if nm == 'to_int' and len(stypes) == 1 and stypes[0] in (
-                        ('int64',), ('int128',), ('float',), ('float128',)):
+                        ('int64',), ('int128',), ('float',), ('float128',),
+                        ('uint',), ('uint64',), ('uint128',)):
                     return self.hold('((int)(%s))' % sargv[0][0], ('int',))
                 # to_float widens int64/int128/float128 to double directly.
                 if nm == 'to_float' and len(stypes) == 1 and stypes[0] in (
-                        ('int64',), ('int128',), ('float128',)):
+                        ('int64',), ('int128',), ('float128',),
+                        ('uint',), ('uint64',), ('uint128',)):
                     return self.hold('((double)(%s))' % sargv[0][0], ('float',))
                 if nm == 'to_float' and len(stypes) == 1 and stypes[0] == ('string',):
                     return self.hold('fz_str_to_float(%s, "%s", %d)'
@@ -6269,7 +6524,8 @@ class Compiler:
                 # wide value is never silently routed through a double.
                 if nm == 'to_int128' and len(stypes) == 1:
                     t0, c0 = stypes[0], sargv[0][0]
-                    if t0 in (('int',), ('int64',), ('int128',)):
+                    if t0 in (('int',), ('int64',), ('int128',),
+                              ('uint',), ('uint64',), ('uint128',)):
                         return self.hold('((fz_i128)(%s))' % c0, ('int128',))
                     if t0 in (('float',), ('float128',)):
                         return self.hold('fz_f128_to_i128((long double)(%s), "%s", %d)'
@@ -6281,7 +6537,8 @@ class Compiler:
                                   % tname(t0), node['line'])
                 if nm == 'to_float128' and len(stypes) == 1:
                     t0, c0 = stypes[0], sargv[0][0]
-                    if t0 in (('int',), ('int64',), ('int128',), ('float',), ('float128',)):
+                    if t0 in (('int',), ('int64',), ('int128',), ('float',), ('float128',),
+                              ('uint',), ('uint64',), ('uint128',)):
                         return self.hold('((long double)(%s))' % c0, ('float128',))
                     if t0 == ('string',):
                         return self.hold('fz_str_to_f128(%s, "%s", %d)'
@@ -6296,13 +6553,35 @@ class Compiler:
                         return self.hold('((long long)(%s))' % c0, ('int64',))
                     if t0 in (('float',), ('float128',)):
                         return self.hold('((long long)(%s))' % c0, ('int64',))
-                    if t0 == ('int128',):
+                    if t0 in (('int128',), ('uint',), ('uint64',), ('uint128',)):
                         return self.hold('((long long)(%s))' % c0, ('int64',))
                     if t0 == ('string',):
                         return self.hold('fz_str_to_int64(%s, "%s", %d)'
                                          % (c0, self.srcname(), node['line']), ('int64',))
                     raise FzError("to_int64 needs an int, int64, float or string, not %s"
                                   % tname(t0), node['line'])
+                # ---- to_uint / to_uint64 / to_uint128: the way into the
+                # unsigned range. Signed to unsigned wraps like C's cast
+                # (to_uint64(-1) is 18446744073709551615), which is why it
+                # has to be asked for by name.
+                if nm in ('to_uint', 'to_uint64', 'to_uint128') and len(stypes) == 1:
+                    t0 = stypes[0]; c0 = sargv[0][0]
+                    want_ty, ct0, strfn = {
+                        'to_uint': ('uint', 'unsigned int', 'fz_str_to_uint'),
+                        'to_uint64': ('uint64', 'unsigned long long', 'fz_str_to_uint64'),
+                        'to_uint128': ('uint128', 'fz_u128', 'fz_str_to_u128')}[nm]
+                    if t0 == ('string',):
+                        return self.hold('%s(%s, "%s", %d)'
+                                         % (strfn, c0, self.srcname(), node['line']),
+                                         (want_ty,))
+                    if t0 in (('float',), ('float128',)) and want_ty == 'uint128':
+                        return self.hold('fz_f128_to_u128((long double)(%s), "%s", %d)'
+                                         % (c0, self.srcname(), node['line']), (want_ty,))
+                    if t0 in (('int',), ('int64',), ('int128',), ('float',), ('float128',),
+                              ('uint',), ('uint64',), ('uint128',)):
+                        return self.hold('((%s)(%s))' % (ct0, c0), (want_ty,))
+                    raise FzError('%s needs a number or a string, not %s'
+                                  % (nm, tname(t0)), node['line'])
                 sargv2 = []
                 for (c, tmp), pt, t in zip(sargv, spec['args'], stypes):
                     if not assignable(pt, t):
@@ -6778,7 +7057,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.5.0'
+VERSION = '6.6.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

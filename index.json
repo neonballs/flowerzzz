@@ -1,5 +1,5 @@
 {
- "version": "6.5.0",
+ "version": "6.6.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2679,6 +2679,45 @@
   },
   {
    "kind": "procedure",
+   "name": "to_uint",
+   "owner": "global",
+   "sig": "uint to_uint(int)",
+   "meaning": "to the 32-bit unsigned range",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "uint",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "to_uint128",
+   "owner": "global",
+   "sig": "uint128 to_uint128(int)",
+   "meaning": "to the 128-bit unsigned range",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "uint128",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "to_uint64",
+   "owner": "global",
+   "sig": "uint64 to_uint64(int)",
+   "meaning": "to the 64-bit unsigned range",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "uint64",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "trim",
    "owner": "global",
    "sig": "string s.trim()",
@@ -4055,6 +4094,30 @@
    "name": "try",
    "owner": "keyword",
    "sig": "try",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "uint",
+   "owner": "keyword",
+   "sig": "uint",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "uint128",
+   "owner": "keyword",
+   "sig": "uint128",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
+   "name": "uint64",
+   "owner": "keyword",
+   "sig": "uint64",
    "meaning": "",
    "where": "man/fz.1"
   },
@@ -8421,6 +8484,9 @@
     "pool_threads",
     "sleep",
     "to_int128",
+    "to_uint",
+    "to_uint64",
+    "to_uint128",
     "to_float128",
     "gfx_begin",
     "gfx_clear",
@@ -8600,6 +8666,9 @@
     "pool_threads",
     "sleep",
     "to_int128",
+    "to_uint",
+    "to_uint64",
+    "to_uint128",
     "to_float128",
     "gfx_begin",
     "gfx_clear",
