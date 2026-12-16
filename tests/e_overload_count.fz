@@ -1,0 +1,3 @@
+overt f(int a) : int { return a; }
+overt f(int a, int b) : int { return a + b; }
+println(f(1, 2, 3));

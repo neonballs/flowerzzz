@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 6.7.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 6.8.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1492,6 +1492,33 @@ no keyword. If you omit the return type it defaults to
 .BR void ,
 so a procedure that only does something needs no annotation, and one that
 answers a question says so.
+.SS Overloading
+One name may be several procedures, as long as they take different numbers of
+arguments.  A call picks the one whose arity matches:
+.PP
+.RS 4
+.EX
+overt greet() : void { println("hello"); }
+overt greet(string who) : void { println("hello, " + who); }
+
+greet();
+greet("tamsin");
+.EE
+.RE
+.PP
+The count is the whole key: two procedures with the same arity are a compile
+error even when their parameter types differ, so the compiler never has to
+choose between two types.  Generic and non-generic overloads may sit in the
+same set, and a call inside a body resolves by arity like any other, so a
+procedure can recurse through its own overloads.  In C the first overload keeps
+.B fz_name
+and the rest are
+.BR fz_name__arity .
+A call with an arity no version has lists the versions that exist.
+.B forge
+takes a single body, so naming an overloaded procedure there is an error;
+.B horseback
+picks by argument count.
 .SS Generics
 A procedure may take type parameters. They go between the name and the
 parameter list, and are read off the arguments at each call:

@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.7.0**.
+Current version: **6.8.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -272,6 +272,43 @@ overt add(int a, int b) : int {
 No `fn` or `func` keyword — visibility, name, parameters, a colon, a return type, and a body. **Omit the colon and return type, and the return type defaults to `void`**.
 
 A procedure is emitted into C as `fz_<name>`, the same namespace the runtime header fills. If you name a procedure after something the runtime already owns (`total`, `alloc`, `live`, …), it is quietly stepped aside to `fz_u_<name>`; nothing is reserved and the program builds (5.4.0).
+
+### Overloading (6.8.0)
+
+One name can be several procedures, as long as they take **different numbers of
+arguments**. A call picks the one whose arity matches — there is nothing to
+disambiguate, because the count is the whole key.
+
+```flowerzzz
+overt greet() : void { println("hello"); }
+overt greet(string who) : void { println("hello, " + who); }
+overt greet(string who, int n) : void { ... }
+
+greet();          // greet()
+greet("tamsin");  // greet(string)
+greet("hey", 2);  // greet(string, int)
+```
+
+* **Overloading is by argument count only.** Two procedures with the same arity
+  are a compile error, even if their parameter types differ — the compiler does
+  not choose on types, so it will not silently pick one.
+* The set can mix generic and non-generic procedures, `overt` and `hermetic`
+  ones, and procedures called before they are declared.
+* Inside a body, a call to the name is resolved by arity as usual, so a
+  procedure can recurse through its own overload set.
+* Each overload is a separate C function: the first keeps `fz_<name>`, the rest
+  are `fz_<name>__<arity>`. `fz_<name>__<T>` is already the generic
+  instantiation suffix, so a generic overload named `first` becomes
+  `fz_first__2__T_int` — no collision.
+* Calling with an arity that no version has lists the versions that exist:
+
+  ```
+  error[FZ0003]: 'f' takes 1 or 2 argument(s), you gave 3
+     = help: versions are f(int), f(int, int)
+  ```
+* `horseback(work, ...)` / `task t = work(...)` pick the overload by the
+  argument count too. `forge` does not: it compiles one body to OpenCL, so
+  naming an overloaded procedure there is an error.
 
 ## Types
 
@@ -1699,12 +1736,14 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.7.0
+## What's not in v6.8.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
   exist as of 4.5.0 (`overt identity<T>(T x) : T`); generic skeletons and
   generic choices do not.
+* No overloading by *parameter type*: `f(int)` and `f(string)` are a compile
+  error. Overloads differ by argument count only (6.8.0).
 * Map values cannot be arrays or nested maps.
 * No `bytes[]` — a `bytes` is already a byte array; use `b.slice(lo, hi)` for a
   range and a skeleton or `map[int, bytes]` for several buffers.

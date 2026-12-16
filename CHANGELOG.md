@@ -1,3 +1,31 @@
+## 6.8.0 — overloaded procedures
+
+One name, several arities:
+
+```java
+overt greet() : void { println("hello"); }
+overt greet(string who) : void { println("hello, " + who); }
+overt greet(string who, int n) : void { ... }
+
+greet();
+greet("tamsin");
+greet("hey", 2);
+```
+
+* the argument **count** is the key. A call looks up the overload with that
+  arity; the compiler never chooses between types, so two procedures with the
+  same arity are an error even when their parameter types differ.
+* generic and non-generic overloads mix freely, `overt` and `hermetic` too, and
+  a call inside a body resolves by arity like any other — so a procedure can
+  recurse through its own overload set.
+* calling with an arity no version has says what the versions are:
+  `'f' takes 1 or 2 argument(s), you gave 3` / `versions are f(int), f(int, int)`.
+* in C the first overload keeps `fz_name`, the rest are `fz_name__arity`;
+  generic instantiation already uses `__<T>` suffixes, so
+  `first<T>(T[], int)` becomes `fz_first__2__T_int` — no collision.
+* `horseback(work, ...)` picks by argument count. `forge` compiles one body to
+  OpenCL, so naming an overloaded procedure there is an error.
+
 ## 6.7.0 — fzide: copy and paste that behaves
 
 Pasting into fzide used to arrive one keystroke at a time: every character was

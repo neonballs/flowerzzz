@@ -1,0 +1,46 @@
+// overloading: one name, several arities
+overt greet() : void { println("hello"); }
+overt greet(string who) : void { println("hello, " + who); }
+overt greet(string who, int n) : void {
+    exists int i = 0;
+    while (i < n) { println(who); i += 1; }
+}
+overt add(int a, int b) : int { return a + b; }
+overt add(int a, int b, int c) : int { return a + b + c; }
+
+greet();
+greet("tamsin");
+greet("hey", 2);
+println(add(2, 3));
+println(add(1, 2, 3));
+
+// recursion through the overload set
+overt sum(int n) : int { return n; }
+overt sum(int n, int k) : int { return n + sum(k); }
+println(sum(4, 5));
+
+// a generic overload next to a plain one
+overt first<T>(T[] a) : T { return a[0]; }
+overt first<T>(T[] a, int i) : T { return a[i]; }
+exists int[] xs = [5, 6, 7];
+println(first(xs));
+println(first(xs, 2));
+
+// hermetic (the default) overloads
+hermetic h(int a) : int { return a * 2; }
+hermetic h(int a, int b) : int { return a * b; }
+println(h(4));
+println(h(4, 5));
+
+// called before it is declared
+println(late(9));
+overt late(int a) : int { return a; }
+overt late(int a, int b) : int { return a + b; }
+println(late(9, 1));
+
+// an overload set works as a horseback job too
+exists task t = horseback(add, 20, 22);
+println(wait(t));
+exists task u = horseback(add, 1, 2, 3);
+println(wait(u));
+free(xs);

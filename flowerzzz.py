@@ -2341,6 +2341,7 @@ class Compiler:
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
         self.sk, self.fn, self.main = {}, {}, []
+        self.fn_over = {}       # name -> every overload, in source order
         self.tr = {}            # trait name -> declaration
         self.ch = {}            # choice name -> declaration
         self.emitted = []       # functions actually generated (incl. instances)
@@ -2753,7 +2754,8 @@ class Compiler:
                 continue
             done.add(kn)
             out.append('static const char *fz_ksrc_%s = %s;'
-                       % (kn, cstr(self.kernel_source(kn, pn, pt, na))))
+                       % (kn, cstr(self.kernel_source(
+                           kn, self.fn[pn]['cname'][3:], pt, na))))
         return out
 
     def kernel_source(self, kn, pn, pt, na):
@@ -2894,6 +2896,10 @@ class Compiler:
                           'value', ln, help='`forge(square, m)`')
         pn = a0['name']
         f = self.fn.get(pn)
+        if pn in self.fn_over and len(self.fn_over[pn]) > 1:
+            raise FzError("'%s' is overloaded - forge needs one body to compile, "
+                          "so pick a procedure with a single arity" % pn, ln,
+                          notes=['forge reads the C of the procedure you name'])
         if f is None:
             raise FzError("there is no procedure called '%s' to forge with" % pn, ln,
                           help='a kernel is a procedure you wrote, like '
@@ -2958,16 +2964,14 @@ class Compiler:
         """
         src, ln = self.srcname(), node['line']
         nm = call['name']
-        if nm not in self.fn:
+        if nm not in self.fn_over:
             raise FzError("%s can only %s a procedure you wrote, and there "
                           "is no procedure called '%s' - wrap it in one"
                           % (how, 'send' if how == 'horseback' else 'build', nm),
                           node['line'])
-        f = self.fn[nm]
+        f = self.pick_overload(nm, len(call['args']), ln,
+                               call.get('col', 0), len(nm))
         self.vis_ok(f, 'procedure', node['line'])
-        if len(call['args']) != len(f['params']):
-            raise FzError("'%s' takes %d argument(s), you gave %d"
-                          % (nm, len(f['params']), len(call['args'])), node['line'])
         fields, fills, frees, argv, mapping = [], [], [], [], {}
         for i, (a, (pt, pn, _)) in enumerate(zip(call['args'], f['params'])):
             c, t, tmp = self.expr(a, env)
@@ -3738,6 +3742,32 @@ class Compiler:
     def is_generic(self, f):
         return bool(f.get('tparams')) or any(self.is_trait(t) for t, _, _ in f['params'])
 
+    def all_fns(self):
+        """Every procedure, overloads included, in source order."""
+        out = []
+        for name in self.fn:
+            out.extend(self.fn_over.get(name) or [self.fn[name]])
+        return out
+
+    def pick_overload(self, nm, nargs, line, col=0, width=0):
+        """The overload of `nm` that takes nargs arguments.  Overloading is
+        by count, so this is a lookup, not a search."""
+        ovs = self.fn_over.get(nm) or []
+        for f in ovs:
+            if len(f['params']) == nargs:
+                return f
+        ars = sorted(len(f['params']) for f in ovs)
+        want = ' or '.join(str(a) for a in ars)
+        raise FzError("'%s' takes %s argument(s), you gave %d"
+                      % (nm, want, nargs), line, col=col, width=width,
+                      label='%d given' % nargs,
+                      help=('the signature is `%s`' % self.sig_of(ovs[0])
+                            if len(ars) == 1 else 'versions are %s'
+                            % ', '.join('%s(%s)' % (nm, ', '.join(
+                                tname(pt) for pt, _, _ in f['params']))
+                                for f in sorted(ovs,
+                                                key=lambda f: len(f['params'])))))
+
     def unify(self, pt, at, m, line, pn='', nm=''):
         """Read type parameters off one argument. `pt` is the declared parameter
         type, `at` the type of the value actually passed."""
@@ -3765,7 +3795,7 @@ class Compiler:
         tps = f['tparams']
         tag = '_'.join('%s_%s' % (tp, tname(mapping[tp])) for tp in tps)
         tag = re.sub(r'[^A-Za-z0-9_]', '_', tag)
-        short = '%s__%s' % (f['name'], tag)
+        short = '%s__%s' % (f['cname'][3:], tag)
         cname_ = 'fz_' + short
         for g in list(self.emitted) + list(self.queue):
             if g.get('cname') == cname_:
@@ -3836,7 +3866,7 @@ class Compiler:
 
     def instance_of(self, f, mapping, line):
         traits = [t[1] for t, _, _ in f['params'] if self.is_trait(t)]
-        mangle = 'fz_%s__%s' % (f['name'], '_'.join(mapping[t] for t in traits))
+        mangle = 'fz_%s__%s' % (f['cname'][3:], '_'.join(mapping[t] for t in traits))
         for g in list(self.emitted) + list(self.queue):
             if g.get('cname') == mangle:
                 return g
@@ -4052,10 +4082,24 @@ class Compiler:
                     raise FzError("skeleton '%s' is defined twice" % it['name'], it['line'])
                 self.sk[it['name']] = it
             elif it['t'] == 'Function':
-                if it['name'] in self.fn or it['name'] in ('print', 'println', 'free', 'range', 'args'):
+                if it['name'] in ('print', 'println', 'free', 'range', 'args'):
                     raise FzError("'%s' is already taken" % it['name'], it['line'])
-                it['cname'] = proc_cname(it['name'])
-                self.fn[it['name']] = it
+                ovs = self.fn_over.setdefault(it['name'], [])
+                ar = len(it['params'])
+                for o in ovs:
+                    if len(o['params']) == ar:
+                        raise FzError("'%s' already takes %d argument(s)"
+                                      % (it['name'], ar), it['line'],
+                                      help='overloading is by argument COUNT: '
+                                           'two of the same arity would be the '
+                                           'same call',
+                                      notes=['first one is on line %d'
+                                             % o['line']])
+                it['cname'] = proc_cname(it['name']) if not ovs else (
+                    '%s__%d' % (proc_cname(it['name']), ar))
+                it['overloads'] = len(ovs) + 1
+                ovs.append(it)
+                self.fn.setdefault(it['name'], it)
             else:
                 self.main.append(it['node'])
 
@@ -4082,12 +4126,12 @@ class Compiler:
         self.spec_methods = {}      # key -> specialised method node (with cname)
         self.spec_queue = []        # (skelname, method node) awaiting emission
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
-        self.queue = [f for f in self.fn.values() if not self.is_generic(f)]
+        self.queue = [f for f in self.all_fns() if not self.is_generic(f)]
         while self.queue:
             f = self.queue.pop(0)
             self.emitted.append(f)
             fl = self.fn_body(f)
-            self.proc_src[f['name']] = fl
+            self.proc_src[f['cname'][3:]] = fl
             body.extend(fl)
         self.curfile = self.fname
         mainlines = self.main_body()
@@ -4095,7 +4139,7 @@ class Compiler:
             f = self.queue.pop(0)
             self.emitted.append(f)
             fl = self.fn_body(f)
-            self.proc_src[f['name']] = fl
+            self.proc_src[f['cname'][3:]] = fl
             body.extend(fl)
         # monomorphised methods discovered while emitting bodies above
         i = 0
@@ -4255,7 +4299,7 @@ class Compiler:
                           "parameter '%s' of" % pn)
                 sweep('%s.%s' % (s['name'], m['name']), eff, m['ret'], m['line'],
                       s['file'], 'procedure')
-        for fn in self.fn.values():
+        for fn in self.all_fns():
             for pt, pn, ln in fn['params']:
                 sweep(fn['name'], fn['vis'], pt, ln, fn['file'],
                       "parameter '%s' of" % pn)
@@ -6493,7 +6537,10 @@ class Compiler:
                 at = ('array', ('int',))
                 self.add_temp(tv, at)
                 return (tv, at, tv)
-            f = self.fn.get(nm)
+            f = None
+            if nm in self.fn_over:
+                f = self.pick_overload(nm, len(node['args']), node['line'],
+                                       node.get('col', 0), len(nm))
             if f is not None:
                 self.vis_ok(f, 'procedure', node['line'])
             if f is None and nm == 'fail':
@@ -7103,7 +7150,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.7.0'
+VERSION = '6.8.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
