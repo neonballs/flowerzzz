@@ -1074,6 +1074,14 @@ is
 .B ~0
 is
 .BR \-1 .
+On an unsigned type the sign rule does not apply and it is a plain bitwise
+complement:
+.B ~0u
+is 4294967295 and
+.B ~0u64
+is 18446744073709551615.  One C
+.B ~
+operator either way, so it is a single instruction.
 .IP "\(bu" 3
 .B "a << b"
 \(em shift left by
@@ -1603,6 +1611,24 @@ xs.contains(v);        xs.index_of(v)      // bool, int (-1 when absent)
 xs.len;                                    // a field, not a call
 .EE
 .RE
+
+.PP
+One array can opt out of that check:
+.B exists nocheck int[] a = ...;
+marks that declaration alone, and its
+.BR a[i]
+reads, writes and
+.B +=
+go straight to the element with no call.  Every other array keeps its check,
+as do the methods on the
+.B nocheck
+array itself, and a nested block that redeclares the name without
+.B nocheck
+gets the check back.  Only arrays and
+.B bytes
+take the keyword; anything else is a compile error.  An out-of-range index on a
+.B nocheck
+array is undefined behaviour, the same trade as an unchecked index in C.
 .PP
 .B pop
 and

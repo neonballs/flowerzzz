@@ -3158,37 +3158,37 @@ typedef unsigned __int128 fz_u128;
    through the unsigned type so a signed overflow is not undefined behaviour
    either. `>>` on a signed type is arithmetic (it keeps the sign), which is
    what C does on every compiler we target. */
-static int fz_shl(int a, long long b, const char *file, int line) {
+static inline int fz_shl(int a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 32) return 0;
     return (int)((unsigned int)a << (int)b);
 }
-static int fz_shr(int a, long long b, const char *file, int line) {
+static inline int fz_shr(int a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 32) return a < 0 ? -1 : 0;
     return a >> (int)b;
 }
-static long long fz_shl64(long long a, long long b, const char *file, int line) {
+static inline long long fz_shl64(long long a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 64) return 0;
     return (long long)((unsigned long long)a << (int)b);
 }
-static long long fz_shr64(long long a, long long b, const char *file, int line) {
+static inline long long fz_shr64(long long a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 64) return a < 0 ? -1 : 0;
     return a >> (int)b;
 }
-static fz_i128 fz_shl128(fz_i128 a, long long b, const char *file, int line) {
+static inline fz_i128 fz_shl128(fz_i128 a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 128) return 0;
     return (fz_i128)((fz_u128)a << (int)b);
 }
-static fz_i128 fz_shr128(fz_i128 a, long long b, const char *file, int line) {
+static inline fz_i128 fz_shr128(fz_i128 a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 128) return a < 0 ? (fz_i128)-1 : (fz_i128)0;
@@ -4415,37 +4415,37 @@ static fz_u128 fz_f128_to_u128(long double v, const char *f, int ln) {
         fz_panic("that float does not fit in uint128", f, ln);
     return (fz_u128)v;
 }
-static unsigned int fz_shl_u32(unsigned int a, long long b, const char *file, int line) {
+static inline unsigned int fz_shl_u32(unsigned int a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 32) return 0;
     return (unsigned int)(a << (int)b);
 }
-static unsigned int fz_shr_u32(unsigned int a, long long b, const char *file, int line) {
+static inline unsigned int fz_shr_u32(unsigned int a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 32) return 0;
     return (unsigned int)(a >> (int)b);
 }
-static unsigned long long fz_shl_u64(unsigned long long a, long long b, const char *file, int line) {
+static inline unsigned long long fz_shl_u64(unsigned long long a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 64) return 0;
     return (unsigned long long)(a << (int)b);
 }
-static unsigned long long fz_shr_u64(unsigned long long a, long long b, const char *file, int line) {
+static inline unsigned long long fz_shr_u64(unsigned long long a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 64) return 0;
     return (unsigned long long)(a >> (int)b);
 }
-static fz_u128 fz_shl_u128(fz_u128 a, long long b, const char *file, int line) {
+static inline fz_u128 fz_shl_u128(fz_u128 a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 128) return 0;
     return (fz_u128)(a << (int)b);
 }
-static fz_u128 fz_shr_u128(fz_u128 a, long long b, const char *file, int line) {
+static inline fz_u128 fz_shr_u128(fz_u128 a, long long b, const char *file, int line) {
     (void)file; (void)line;
     if (b < 0) b = 0;
     if (b >= 128) return 0;

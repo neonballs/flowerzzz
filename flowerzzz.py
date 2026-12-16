@@ -473,7 +473,7 @@ KEYWORDS = {
     'skeleton', 'exists', 'forall', 'in', 'my', 'overt', 'hermetic',
     'if', 'else', 'while', 'for', 'return', 'new', 'free', 'true', 'false',
     'void', 'int', 'int64', 'bool', 'string', 'float', 'range', 'print', 'println', 'break', 'continue',
-    'uint', 'uint64', 'uint128',
+    'uint', 'uint64', 'uint128', 'nocheck',
     'to_string', 'defer', 'require', 'ensure', 'use', 'trait', 'choice', 'match',
     'map', 'horseback', 'task', 'wait', 'metal',
     'int128', 'float128', 'try', 'catch',
@@ -1164,6 +1164,9 @@ class Parser:
             return {'t': 'Defer', 'body': body, 'line': line}
         if v == 'exists':
             self.adv()
+            nc = False
+            if self.at('nocheck'):
+                self.adv(); nc = True
             ty = self.parse_type()
             if self.tok()[0] != 'ID': self.err('expected a name after the type')
             _ncol = self.col()
@@ -1173,7 +1176,7 @@ class Parser:
                 self.adv(); init = self.parse_expr()
             self.expect(';')
             return {'t': 'Exists', 'type': ty, 'name': nm, 'init': init,
-                    'line': line, 'ncol': _ncol}
+                    'line': line, 'ncol': _ncol, 'nocheck': nc}
         if v == 'horseback':
             self.adv()
             if self.at('('):
@@ -2239,10 +2242,31 @@ ARR_METHODS = [
 ]
 
 
+def idx_nocheck_node(node, env):
+    # True when node['obj'] is a plain name declared `exists nocheck`
+    ob = node.get('obj')
+    return bool(ob) and ob.get('t') == 'Var' and env.is_nocheck(ob['name'])
+
+
 class Env:
     def __init__(self, parent=None, cls=None):
         self.vars, self.parent, self.cls = {}, parent, cls
         self.decl = {}          # name -> line it was declared on, for errors
+        self.nc = set()         # names declared `exists nocheck`, bounds unchecked
+
+    def mark_nocheck(self, n):
+        self.nc.add(n)
+
+    def is_nocheck(self, n):
+        # walk outwards; a shadowing declaration that is NOT nocheck wins
+        e = self
+        while e is not None:
+            if n in e.nc:
+                return True
+            if n in e.vars:
+                return False
+            e = e.parent
+        return False
 
     def get(self, n):
         e = self
@@ -4711,6 +4735,13 @@ class Compiler:
                 self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
+            if node.get('nocheck'):
+                if t[0] != 'array' and t != ('bytes',):
+                    raise FzError('nocheck is only for arrays and bytes, not %s'
+                                  % tname(t), node['line'],
+                                  help='nocheck drops the bounds check on a[i], '
+                                       'so the variable has to be indexable')
+                env.mark_nocheck(node['name'])
             if t[0] == 'array' and arr_kind(t) in COW_KINDS:
                 self.owned_arrays.add('v_' + node['name'])
             if t == ('bytes',):
@@ -4876,8 +4907,11 @@ class Compiler:
                     raise FzError("an index must be int, not %s" % tname(it_), node['line'])
                 o = self.prep_mut(tgt['obj'], ot, oc)
                 iv = self.materialize(ic, ('int',))
-                slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
-                    o, iv, o, self.srcname(), node['line'])
+                if idx_nocheck_node(tgt, env):
+                    slot = '%s->d[%s]' % (o, iv)
+                else:
+                    slot = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
+                        o, iv, o, self.srcname(), node['line'])
                 if self.is_elem(node['value']) and tmp is None:
                     c = self.unborrow(c, ot[1], node['value'], node['line'], 'an array element')
                 if is_owned(ot[1]) and not alias:
@@ -4920,7 +4954,8 @@ class Compiler:
                                       node['line'])
                     c, ct, tmp = self.expr(node['value'], env)
                     self.need(c, node['value'])
-                    if ct not in (('int',), ('int64',), ('int128',)):
+                    if ct not in (('int',), ('int64',), ('int128',),
+                                  ('uint',), ('uint64',), ('uint128',)):
                         raise FzError('a byte holds an int from 0 to 255, not %s'
                                       % tname(ct), node['line'],
                                       label='%s' % tname(ct),
@@ -4948,8 +4983,11 @@ class Compiler:
                     raise FzError('an index must be int, not %s' % tname(it_), node['line'])
                 o = self.prep_mut(tgt['obj'], ot, oc)
                 iv = self.materialize(ic, ('int',))
-                lv = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
-                    o, iv, o, self.srcname(), node['line'])
+                if idx_nocheck_node(tgt, env):
+                    lv = '%s->d[%s]' % (o, iv)
+                else:
+                    lv = '%s->d[fz_check_index(%s, %s->len, "%s", %d)]' % (
+                        o, iv, o, self.srcname(), node['line'])
                 tt = ot[1]
             else:
                 raise FzError('cannot assign to that', node['line'])
@@ -5563,12 +5601,15 @@ class Compiler:
                                        'string first: `!(x == 0)`, `!(s == "")`')
                 return ('(!%s)' % c, ('bool',), None)
             if node['op'] == '~':
-                if t not in (('int',), ('int64',), ('int128',)):
+                if t not in (('int',), ('int64',), ('int128',),
+                             ('uint',), ('uint64',), ('uint128',)):
                     raise FzError('~ needs an integer, got %s' % tname(t), node['line'],
                                   label='%s' % tname(t),
-                                  help='~ flips the bits of an int, int64 or int128: '
-                                       '~0 is -1, ~x is -(x + 1)',
+                                  help='~ flips the bits of an int, int64, int128, '
+                                       'uint, uint64 or uint128: ~0 is -1, ~x is '
+                                       '-(x + 1)',
                                   notes=['convert with to_int() / to_int64() first'])
+                # one C operator, one machine instruction: no runtime helper
                 return ('(~%s)' % c, t, None)
             if num_rank(t) is None:
                 raise FzError('unary - needs a number, got %s' % tname(t), node['line'],
@@ -5874,13 +5915,18 @@ class Compiler:
             if it_ != ('int',):
                 raise FzError('an index must be int, not %s' % tname(it_), node['line'])
             o = self.materialize(oc, ot)
+            nc = idx_nocheck_node(node, env)
             if ot == ('bytes',):
+                if nc:
+                    return ('((int)%s->d[%s])' % (o, ic), ('int',), None)
                 return ('fz_bytes_at(%s, %s, "%s", %d)'
                         % (o, ic, self.srcname(), node['line']), ('int',), None)
             if ot == ('string',):
                 return self.hold('fz_str_char(%s, %s, "%s", %d)'
                                  % (o, ic, self.srcname(), node['line']), ('string',))
             e = ot[1]
+            if nc:
+                return ('%s%s->d[%s]' % (elem_cast(e), o, ic), e, None)
             return ('%s%s->d[fz_check_index(%s, %s->len, "%s", %d)]'
                     % (elem_cast(e), o, ic, o, self.srcname(), node['line']), e, None)
 

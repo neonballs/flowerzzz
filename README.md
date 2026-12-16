@@ -393,6 +393,7 @@ silently give you zero.
 Arrays are growable and may hold any type, including skeletons (`Dog[]`) and nested arrays (`int[][]`). An empty array literal `[]` infers its element type from context (declaration, argument, return, or the target of an assignment — a variable, a field `d.xs = []`, or an element `grid[i] = []`); a bare `[]` with no type context is a compile error.
 
 * **Indexing & properties:** `arr[i]` (bounds-checked at runtime), `arr.len`.
+* **Unchecked indexing:** `exists nocheck int[] a = ...;` drops the bounds check on `a[i]` for that one array only — reads, writes and `+=` all go straight to the element. Every other array keeps its check. A `nocheck` index out of range is undefined behaviour, not a panic. `bytes` accepts it too.
 * **Mutation:** `arr.push(v)`, `arr.pop()`, `arr.insert(i, v)`, `arr.remove(i)`, `arr.clear()`, `arr.reverse()`, `arr.fill(v)`, `arr.sort()` (on `int[]`, `int64[]`, `float[]`, or `string[]`), `arr.shuffle()` (on `int[]`, `int64[]`, or `string[]`).
 * **Queries & copies:** `arr.contains(v)`, `arr.index_of(v)`, `arr.count(v)`, `arr.first()`, `arr.last()`, `arr.slice(a, b)`, `arr.concat(other)`, `arr.copy()`, `arr.unique()` (on `int[]` or `string[]`), `arr.binary_search(v)` (on sorted `int[]` or `string[]`), `arr.join(sep)` (on `string[]`).
 * **Numeric aggregates:** `arr.sum()`, `arr.avg()`, `arr.min()`, `arr.max()` (on `int[]`, `int64[]`, and `float[]`).

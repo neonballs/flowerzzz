@@ -1,0 +1,39 @@
+// `exists nocheck` drops the bounds check on a[i] for that one array.
+// The check is still there for everything else.
+exists int[] a = [7, 8, 9, 10];
+exists nocheck int[] b = [1, 2, 3, 4];
+println(a[1]);
+println(b[1]);
+b[1] += 5;
+println(b[1]);
+println(b.len);
+exists int i = 0;
+while (i < 4) {
+    b[i] = i * 3;
+    i += 1;
+}
+println(b[3]);
+println(a[2]);
+// a nocheck array still grows and shrinks like any other
+b.push(11);
+println(b.len); println(b.pop());
+// a shadowing declaration that is not nocheck gets its check back
+{
+    exists int[] b = [4, 5];
+    println(b[1]);
+    free(b);
+}
+println(b[0]);
+// bytes too
+exists nocheck bytes cb = to_bytes("hello");
+println(cb[1]);
+cb[0] = 65;
+println(cb[0]);
+// the checked array still panics on a bad index
+try {
+    println(a[9]);
+} catch (e) {
+    println("caught: " + e);
+}
+println(b[1] > 0);
+free(a); free(b); free(cb);

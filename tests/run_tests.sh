@@ -293,6 +293,8 @@ checkerr e_mix     "cannot mix int64 and uint64"
 checkerr e_suffix  "unknown suffix 'q' on the number 12q"
 checkerr e_usuffix "a float literal cannot take the integer suffix 'u64'"
 check t_bytes   $'65\n67\n3\n65,66,67\nA'
+check t_nocheck $'8\n2\n7\n4\n9\n9\n5\n11\n5\n0\n101\n65\ncaught: index 9 out of bounds for length 4\ntrue'
+checkerr e_nocheck "nocheck is only for arrays and bytes"
 check t_strsort $'apple,fig,pear\n1\n-4'
 check t_old     $'105'
 # the utility libraries

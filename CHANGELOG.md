@@ -38,6 +38,27 @@ println(to_int64(0xFFFFFFFFFFFFFFFFu64));   // -1
 * `uint` is 32 bits; `to_uint64(-1)` wraps to `18446744073709551615` like C's
   cast, which is why it has to be asked for by name
 
+### `exists nocheck` — a bounds check you switch off per array
+
+`arr[i]` is bounds-checked on every read and write.  For a hot loop you can
+declare one array `nocheck` and its indices go straight to `->d[i]`:
+
+```java
+exists nocheck int[] grid = [0, 0, 0, 0];
+exists int i = 0;
+while (i < 4) { grid[i] = i * 3; i += 1; }   // no check, no call
+```
+
+* per declaration, not global: every other array keeps its check, including a
+  `nocheck` array's own `push`/`pop`/`slice` and a shadowing declaration that
+  is not `nocheck`
+* `nocheck` is only for arrays and `bytes`; anything else is a compile error
+* works on read, `a[i] = v` and `a[i] += v`, and on `bytes` (`cb[i]`)
+* an out-of-range index on a `nocheck` array is undefined behaviour, exactly
+  like the unchecked `arr[i]` in C — that is the trade
+* `~` now also takes `uint` / `uint64` / `uint128`, and the shift helpers are
+  `static inline` so a shift inlines to one instruction instead of a call
+
 ## 6.5.0 — a shift drops bits instead of stopping
 
 `<<` and `>>` no longer panic on an out-of-range count. Bits that leave the

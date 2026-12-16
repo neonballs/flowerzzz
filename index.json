@@ -3995,6 +3995,14 @@
   },
   {
    "kind": "keyword",
+   "name": "nocheck",
+   "owner": "keyword",
+   "sig": "nocheck",
+   "meaning": "",
+   "where": "man/fz.1"
+  },
+  {
+   "kind": "keyword",
    "name": "overt",
    "owner": "keyword",
    "sig": "overt",
