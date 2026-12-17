@@ -7150,7 +7150,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.8.0'
+VERSION = '6.9.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -7180,6 +7180,8 @@ usage: fz FILE [options]
   -W, --no-warn       silence every warning
       --release       compile require/ensure out (contracts vanish)
       --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
+      --native        pass -march=native: tune for this exact CPU
+                      (best with --opt 3; the binary runs here, not elsewhere)
       --asan          build with address/UB sanitisers (debugging)
       --cc CC         C compiler to use (default: $FZ_CC, else gcc)
       --tcc           shorthand for --cc tcc; links fast, does not optimise
@@ -7400,6 +7402,9 @@ def main():
                     help='build with address/undefined sanitisers')
     ap.add_argument('--opt', choices=['0', '1', '2', '3', 's'], default='2',
                     help='gcc optimisation level (default: 2)')
+    ap.add_argument('--native', action='store_true',
+                    help='pass -march=native: tune for this exact CPU '
+                         '(pair it with --opt 3)')
     ap.add_argument('--cc', metavar='CC',
                     help='C compiler to use (default: $FZ_CC, else gcc). '
                          'tcc is supported and links far faster.')
@@ -7599,9 +7604,17 @@ def main():
     # alloc registry. Debug symbols kept so the report names a line.
     asanflags = (['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-g']
                  if a.asan else [])
+    # --native: let gcc pick the instruction set of the CPU it is running on.
+    # The binary then runs here and only here - AVX-512 or whatever this box
+    # has - so it is a build flag, not a distribution flag.
+    nativeflags = []
+    if a.native:
+        nativeflags = ['-march=native']
     # explicit --cc beats --tcc, which beats the environment, which beats gcc.
     cc = a.cc or ('tcc' if a.tcc else None) or os.environ.get('FZ_CC') or 'gcc'
     if os.path.basename(cc).startswith('tcc'):
+        if a.native:
+            sys.stderr.write('fz: --native is a gcc flag; tcc ignores it\n')
         # TinyCC: no warning flags to speak of, no optimiser, and it defaults to
         # the glibc loader path (/lib/ld-linux.so.2). Point it at the musl loader
         # that actually exists on this system, or the binary will not exec.
@@ -7614,7 +7627,8 @@ def main():
         ccargs = ([cc, '-std=c11', '-I', os.path.dirname(RUNTIME),
                    '-o', binp, cpath, '-lm'] + loader + gfxflags)
     else:
-        ccargs = ([cc, optflag, '-fwrapv', '-std=c11', '-Wall', '-Wextra',
+        ccargs = ([cc, optflag] + nativeflags + ['-fwrapv', '-std=c11',
+                   '-Wall', '-Wextra',
                    '-Wno-unused-parameter', '-Wno-unused-variable',
                    '-Wno-unused-but-set-variable', '-Wno-unused-function',
                    '-I', os.path.dirname(RUNTIME),

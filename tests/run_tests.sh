@@ -323,6 +323,22 @@ if [ "$_argout" = "$(printf '2\nfoo\nbar baz')" ]; then
 else
   echo "  FAIL  t_argv"; echo "        got: $(echo "$_argout" | tr '\n' '|')"; fail=$((fail+1))
 fi
+# --native reaches the C compiler as -march=native (via a cc wrapper that logs)
+_cclog=$(mktemp)
+cat > "$_cclog.cc" <<'CCEOF'
+#!/bin/sh
+echo "$*" >> "$FZ_CCLOG"
+exec /usr/bin/gcc "$@"
+CCEOF
+chmod +x "$_cclog.cc"
+FZ_CCLOG=$_cclog python3 flowerzzz.py tests/t_argv.fz --opt 3 --native \
+    --cc "$_cclog.cc" -o "$_cclog.bin" >/dev/null 2>&1
+if grep -q -- '-O3 -march=native' "$_cclog"; then
+  echo "  PASS  t_native_flag"; pass=$((pass+1))
+else
+  echo "  FAIL  t_native_flag"; echo "        cc args: $(cut -c1-80 "$_cclog")"; fail=$((fail+1))
+fi
+rm -f "$_cclog" "$_cclog.cc" "$_cclog.bin"
 # the searchable index
 python3 tools/mkindex.py >/dev/null 2>&1
 checksum string "UTF-8 text"

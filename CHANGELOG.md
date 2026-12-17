@@ -1,3 +1,16 @@
+## 6.9.0 — `--native`: `-march=native` as a flag
+
+`fz prog.fz --opt 3 --native` passes `-march=native` to gcc, so the build picks
+the instruction set of the CPU it is running on instead of the generic
+baseline. The same thing as writing `gcc -O3 -march=native` by hand:
+
+* `--opt 3` raises the optimisation level (unchanged, default is still `-O2`);
+* `--native` adds `-march=native` to the cc line, right after the `-O` flag.
+* the binary is tuned for this machine and may use AVX2/AVX-512 — do not copy
+  it to an older CPU;
+* `--tcc` ignores the flag and says so on stderr;
+* `fz build` targets forward it like any other flag.
+
 ## 6.8.0 — overloaded procedures
 
 One name, several arities:

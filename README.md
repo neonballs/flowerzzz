@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.8.0**.
+Current version: **6.9.0**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1461,6 +1461,23 @@ The optimisation level is clamped to `-Og` in this mode, because `-O2` inlines
 the procedure away and a breakpoint you cannot set is worse than none. Without
 the flag the generated C is unchanged.
 
+## Fast builds: `--opt 3 --native` (6.9.0)
+
+`--native` passes `-march=native` to gcc, so the instruction set is chosen for
+the CPU doing the build instead of the generic baseline:
+
+```
+$ fz bench.fz --opt 3 --native --run
+```
+
+The same thing `gcc -O3 -march=native` does by hand: AVX2/AVX-512 and whatever
+else this machine has, picked up by the auto-vectoriser. The default is `-O2`
+with no `-march`, which is portable; `--opt 3 --native` is the fast build.
+
+The binary then runs **on this CPU only** — do not copy it to an older machine.
+`--tcc` ignores the flag (with a note on stderr): tcc has no code generator to
+tune. `fz build` targets forward it like any other flag.
+
 ## Servers (`4.5.0`)
 
 `--net` compiles the socket builtins and `lib/net.fz` wraps them in HTTP.
@@ -1736,7 +1753,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.8.0
+## What's not in v6.9.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

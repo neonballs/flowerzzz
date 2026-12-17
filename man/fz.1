@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 6.8.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 6.9.0" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -135,6 +135,19 @@ compiler driver's own start-up dominates build time; reach for
 with
 .B gcc
 when the program itself is compute-heavy.
+.TP
+.B \-\-native
+Pass
+.B \-march=native
+to the C compiler: the instruction set is chosen for the CPU doing the build,
+so the binary may use every extension this machine has (AVX2, AVX-512, ...).
+Pair it with
+.B \-\-opt 3
+for the fast build.
+The binary then runs on this CPU and only on this one — do not copy it to an
+older machine, and do not ship it.
+.B tcc
+ignores the flag (with a note on stderr); it has no code generator to tune.
 .TP
 .B \-\-check
 Run the full front end and the code generator, write the C file, then stop
