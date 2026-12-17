@@ -1,5 +1,5 @@
 .\" fz(1) - flowerzzz compiler
-.TH FZ 1 "December 2026" "flowerzzz 6.9.0" "User Commands"
+.TH FZ 1 "December 2026" "flowerzzz 6.9.1" "User Commands"
 .SH NAME
 fz \- compile flowerzzz programs to plain C
 .SH SYNOPSIS
@@ -1257,7 +1257,15 @@ and a portable fallback where it does not: the
 .B pdep
 family probes BMI2 once at run time and
 .B b_clmul
-probes PCLMUL, so the same binary runs on an older CPU without crashing.  A
+probes PCLMUL, so the same binary runs on an older CPU without crashing.
+When the build names a CPU
+.RB ( \-\-native ,
+or a
+.B \-march=
+passed through
+.BR \-\-cc )
+the probe is not compiled at all: the intrinsic is called directly and the
+fallback loop is removed by the compiler.  A
 zero input is defined, never undefined: the count forms return the width
 .RB ( 32 ,
 .B 64

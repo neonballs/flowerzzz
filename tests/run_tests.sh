@@ -217,6 +217,15 @@ checkerr e_tern_cond 'the condition of `cond ? a : b` must be a bool, got int'
 checkerr e_tern_type 'the branches of `cond ? a : b` must have the same type, got int and string'
 checkerr e_tern_void 'and the branch after the `?` is void'
 check t_bits $'28\n3\n8\n3\n8\n134217728\n-2147483648\n-2147483648\n-2147483648\n3\n65535\n32\n32\n0\n0\n0\n0\n0\n32\n60\n3\n576460752303423488\n16\n32\n64\n15\n0\n1\n127\n1\n100\n128\n1329227995784915872903807060280344576\n3\n3\n4\n4'
+# the same intrinsics, built with a CPU named: __BMI2__/__PCLMUL__ are set and
+# the runtime probe is compiled out. The answers must not change.
+_plain=$(python3 flowerzzz.py --no-warn tests/t_bits.fz --opt 3 --run 2>/dev/null)
+_native=$(python3 flowerzzz.py --no-warn tests/t_bits.fz --opt 3 --native --run 2>/dev/null)
+if [ -n "$_plain" ] && [ "$_plain" = "$_native" ]; then
+  echo "  PASS  t_bits_native"; pass=$((pass+1))
+else
+  echo "  FAIL  t_bits_native"; echo "        plain and --native disagree"; fail=$((fail+1))
+fi
 checkerr e_bits_type  "b_clz needs an integer, not float"
 checkerr e_bits_bytes "b_popcount_bytes needs a bytes, not string"
 check t_method_ensure $'5\n8\n10\n210\nplain 210'

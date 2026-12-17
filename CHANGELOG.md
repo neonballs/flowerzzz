@@ -1,3 +1,17 @@
+## 6.9.1 — b_pext/b_pdep/b_clmul dispatch at compile time
+
+The runtime header always took the runtime path: a cached
+`__builtin_cpu_supports("bmi2")` probe on every call to `b_pext`/`b_pdep`, and
+a 64-iteration software fallback kept alive in the same function. Under
+`--march=native` the compiler knew better and could not use it.
+
+* `#if defined(__BMI2__)` now calls `_pext_u64`/`_pdep_u64` directly; same for
+  `__PCLMUL__` and `b_clmul`. The probe and the fallback loop become dead code.
+* a build that names no CPU keeps the runtime probe unchanged — one cached
+  check per process, same binary everywhere.
+* effect on a 250M-iteration bit benchmark: `--opt 3 --native` 2.59s -> 0.64s,
+  no `cpu_indicator` call and no stack spill of the accumulator.
+
 ## 6.9.0 — `--native`: `-march=native` as a flag
 
 `fz prog.fz --opt 3 --native` passes `-march=native` to gcc, so the build picks

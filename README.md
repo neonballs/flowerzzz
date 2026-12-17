@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.9.0**.
+Current version: **6.9.1**.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -705,6 +705,14 @@ hardware-only ones (`pdep`/`pext`, `clmul`) go through a target-attributed
 helper behind a one-time `__builtin_cpu_supports` probe, with a portable
 fallback for CPUs that do not have BMI2 or PCLMUL. The same binary runs
 everywhere.
+
+**Compile-time dispatch (6.9.1).** When the build names a CPU — `--native`, or
+`--cc` with your own `-march=` — `__BMI2__` / `__PCLMUL__` are set, the
+intrinsic is called directly and the probe and the fallback loop are dead code
+the compiler removes. That matters in a loop: a per-call probe costs a branch
+and pins a register, and the 64-iteration fallback pins the rest, so `acc` gets
+spilled to the stack. `--opt 3 --native` on the 250M-iteration bit benchmark
+goes 2.59s → 0.64s with no probe left in the disassembly.
 
 **Shadowing.** A user procedure named `b_clz` (or any other `b_` name) shadows
 the builtin, the way a procedure shadows a `STDLIB` entry.
@@ -1753,7 +1761,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.9.0
+## What's not in v6.9.1
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

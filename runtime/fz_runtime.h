@@ -3249,6 +3249,12 @@ static FzString *fz_concat_128s(fz_i128 a, FzString *b) { FzString *x = fz_str_o
    through a target-attributed helper (pdep/pext, pclmul) with a portable
    fallback for CPUs that do not have it.
 
+   The instruction is chosen at COMPILE time when the build named a CPU
+   (-march=native sets __BMI2__ and __PCLMUL__): the intrinsic is called
+   directly, the fallback loop is unreachable and the compiler deletes it.
+   Only a build that named no CPU falls back to the cached __builtin_cpu_supports
+   probe, and even that runs once per process, never per call.
+
    Every count takes an unsigned view of the value, so a negative int is
    measured over its two's-complement bits. A zero input returns the width for
    clz/ctz and 0 for ffs/bitwidth - the answers a shift loop would give, never
@@ -3263,7 +3269,13 @@ static FzString *fz_concat_128s(fz_i128 a, FzString *b) { FzString *x = fz_str_o
 #define FZ_X86_BITS 1
 #endif
 
-/* --- hardware-feature probes: cached, one __builtin_cpu_supports per call --- */
+/* --- hardware-feature probes: cached, one __builtin_cpu_supports per call ---
+   These are the RUNTIME path: built without -march=, so the compiler cannot
+   know what the CPU has and the answer has to be looked up once and cached.
+   When the build DOES name the CPU (-march=native, -march=haswell, ...) the
+   __BMI2__ / __PCLMUL__ macros are set and the probes below are not used at
+   all - the intrinsic is emitted directly and the fallback loop is dead code
+   the compiler deletes. */
 #if defined(FZ_X86_BITS)
 static int fz_cpu_has_bmi2(void) {
     static int v = -1;
@@ -3514,28 +3526,44 @@ static unsigned long long fz_b_pext_sw64(unsigned long long x, unsigned long lon
 }
 
 static unsigned int fz_b_pdep32(unsigned int x, unsigned int m) {
-#if defined(FZ_X86_BITS)
+#if defined(__BMI2__)
+    return _pdep_u32(x, m);          /* compile-time: -march= said so */
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_bmi2()) return fz_pdep_hw32(x, m);
-#endif
     return fz_b_pdep_sw32(x, m);
+#else
+    return fz_b_pdep_sw32(x, m);
+#endif
 }
 static unsigned long long fz_b_pdep64(unsigned long long x, unsigned long long m) {
-#if defined(FZ_X86_BITS)
+#if defined(__BMI2__)
+    return _pdep_u64(x, m);          /* compile-time: -march= said so */
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_bmi2()) return fz_pdep_hw64(x, m);
-#endif
     return fz_b_pdep_sw64(x, m);
+#else
+    return fz_b_pdep_sw64(x, m);
+#endif
 }
 static unsigned int fz_b_pext32(unsigned int x, unsigned int m) {
-#if defined(FZ_X86_BITS)
+#if defined(__BMI2__)
+    return _pext_u32(x, m);          /* compile-time: -march= said so */
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_bmi2()) return fz_pext_hw32(x, m);
-#endif
     return fz_b_pext_sw32(x, m);
+#else
+    return fz_b_pext_sw32(x, m);
+#endif
 }
 static unsigned long long fz_b_pext64(unsigned long long x, unsigned long long m) {
-#if defined(FZ_X86_BITS)
+#if defined(__BMI2__)
+    return _pext_u64(x, m);          /* compile-time: -march= said so */
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_bmi2()) return fz_pext_hw64(x, m);
-#endif
     return fz_b_pext_sw64(x, m);
+#else
+    return fz_b_pext_sw64(x, m);
+#endif
 }
 static fz_u128 fz_b_pdep128(fz_u128 x, fz_u128 m) {
 #ifdef FZ_NO_I128
@@ -3592,19 +3620,31 @@ static void fz_b_clmul_sw64(unsigned long long a, unsigned long long b,
 
 static unsigned long long fz_b_clmul64(unsigned long long a, unsigned long long b) {
     unsigned long long lo, hi;
-#if defined(FZ_X86_BITS)
+#if defined(__PCLMUL__)
+    fz_clmul_hw64(a, b, &lo, &hi);   /* compile-time: -march= said so */
+    return lo;
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_pclmul()) { fz_clmul_hw64(a, b, &lo, &hi); return lo; }
-#endif
     fz_b_clmul_sw64(a, b, &lo, &hi);
     return lo;
+#else
+    fz_b_clmul_sw64(a, b, &lo, &hi);
+    return lo;
+#endif
 }
 static unsigned long long fz_b_clmul_hi64(unsigned long long a, unsigned long long b) {
     unsigned long long lo, hi;
-#if defined(FZ_X86_BITS)
+#if defined(__PCLMUL__)
+    fz_clmul_hw64(a, b, &lo, &hi);   /* compile-time: -march= said so */
+    return hi;
+#elif defined(FZ_X86_BITS)
     if (fz_cpu_has_pclmul()) { fz_clmul_hw64(a, b, &lo, &hi); return hi; }
-#endif
     fz_b_clmul_sw64(a, b, &lo, &hi);
     return hi;
+#else
+    fz_b_clmul_sw64(a, b, &lo, &hi);
+    return hi;
+#endif
 }
 
 /* ---------------- float128 ----------------
