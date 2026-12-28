@@ -1,3 +1,14 @@
+## 6.13.1
+
+* Fix: the unused-variable pass never looked inside an `else` branch.  It
+  asked the If node for a key named `other`; the parser writes `else`, so
+  every else body was invisible to the analysis.  Two symptoms, both wrong:
+  a parameter read only in the else arm was reported as "never read" (and the
+  warning was a lie, not a style note), and a genuinely dead local declared
+  inside an else body was never reported at all.
+* `tests/run_diag.sh`: `diag_else_branch_uses` (no false warning) and
+  `diag_else_branch_dead` (the real one still fires).
+
 ## 6.13.0
 
 * `STDLIB`: native trigonometry and logarithms.  Angles are radians, floats in

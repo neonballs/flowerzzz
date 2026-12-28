@@ -7052,13 +7052,14 @@ class Auditor:
         elif k == 'If':
             self.walk_expr(n['cond'])
             self.walk_block(n['then'])
-            if n.get('other') is not None:
-                if n['other']['t'] == 'Block':
-                    self.walk_block(n['other'])
+            els = n.get('else')
+            if els is not None:
+                if els['t'] == 'Block':
+                    self.walk_block(els)
                 else:
                     self.scopes.append({})
-                    self.walk_stmt(n['other'])
-                    self.close_scope(n['other'].get('line', 0))
+                    self.walk_stmt(els)
+                    self.close_scope(els.get('line', 0))
         elif k == 'While':
             self.walk_expr(n['cond'])
             self.walk_block(n['body'])

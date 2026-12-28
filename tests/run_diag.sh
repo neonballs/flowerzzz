@@ -256,6 +256,24 @@ overt main(): void {
 }
 EOF
 
+# an `else` branch is a real branch: a use inside one counts.  The pass used
+# to look for a node key the parser never writes, so every else body was
+# invisible and its uses never landed - a parameter read only in the else
+# arm was reported as never read, and a genuinely dead local inside one was
+# never reported at all.
+diag_absent else_branch_uses "'never used'" <<'EOF'
+overt f(int a, int b): int {
+  if (a > 0) { return a; } else { return b; }
+}
+overt main(): void { println(f(1, 2)); }
+EOF
+warn else_branch_dead "'s' is declared but never used" <<'EOF'
+overt f(int a): int {
+  if (a > 0) { return a; } else { exists string s = "hi"; return 0; }
+}
+overt main(): void { println(f(1)); }
+EOF
+
 # ---- -W silences every warning
 diag_absent no_warn_unused "'s' is declared but never used" <<'EOF'
 overt main(): void {
