@@ -1,3 +1,12 @@
+## 6.11.0
+
+* `gfx`: new builtin `gfx_key_down(code)` - 1 while that key is held. `gfx_key()`
+  only reports key-down events, one per call, so a game could not tell that a
+  key was still down a frame later. `code` is an SDL keycode: letters and
+  digits are their ASCII value (119 = w, 32 = space), arrows are 1073741903..6.
+  This is what a real-time game needs to read movement every frame.
+* `lib/gfx.fz`: `Canvas.key_down(code)` wraps it.
+
 ## 6.10.0
 
 * `gfx`: the window is resizable and the renderer gets a logical size of

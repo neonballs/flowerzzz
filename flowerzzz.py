@@ -1992,6 +1992,7 @@ STDLIB = {
     'gfx_mouse_x':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_x()'},
     'gfx_mouse_y':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_y()'},
     'gfx_mouse_btn': {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_btn()'},
+    'gfx_key_down': {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_gfx_key_down(%s)'},
     'gfx_end':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_end()'},
 
     # ---- network (only compiled with --net; see runtime FZ_NET block) ----
@@ -7153,7 +7154,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.10.0'
+VERSION = '6.11.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

@@ -2429,6 +2429,20 @@ static int fz_gfx_mouse_btn(void) {
     return b;
 }
 
+/* 1 if the key with this SDL keycode is held down right now. SDLK values for
+   letters and digits are their ASCII codes (97 'a', 119 'w', 32 space), which
+   is what a game wants to test every frame - gfx_key() only reports the
+   key-down *events*, one per call, so it cannot see a held key. */
+static int fz_gfx_key_down(int code) {
+    SDL_Scancode sc;
+    const Uint8 *ks;
+    if (!fz_gfx_live) return 0;
+    sc = SDL_GetScancodeFromKey((SDL_Keycode)code);
+    if (sc == SDL_SCANCODE_UNKNOWN) return 0;
+    ks = SDL_GetKeyboardState(NULL);
+    return (ks && ks[sc]) ? 1 : 0;
+}
+
 static void fz_gfx_end(void) {
     if (fz_gfx_ren) { SDL_DestroyRenderer(fz_gfx_ren); fz_gfx_ren = NULL; }
     if (fz_gfx_win) { SDL_DestroyWindow(fz_gfx_win);   fz_gfx_win = NULL; }

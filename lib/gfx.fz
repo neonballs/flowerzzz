@@ -126,6 +126,10 @@ overt skeleton Canvas {
 	overt key() : int { return gfx_key(); }
 	overt quit() : bool { return gfx_quit() == 1; }
 
+	// true while the key is held. code is an SDL keycode: letters are their
+	// lowercase ASCII (119 = w, 32 = space), arrows are 1073741903..6.
+	overt key_down(int code) : bool { return gfx_key_down(code) == 1; }
+
 	overt end() : void {
 		if (my.live == 1) { gfx_end(); my.live = 0; }
 	}
