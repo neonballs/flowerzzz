@@ -1979,6 +1979,10 @@ STDLIB = {
                     'tmpl': 'fz_gfx_rect(%s, %s, %s, %s, %s, %s, %s, %s)'},
     'gfx_pixel':   {'args': [('int',), ('int',), ('int',), ('int',), ('int',), ('int',)],
                     'ret': ('void',), 'tmpl': 'fz_gfx_pixel(%s, %s, %s, %s, %s, %s)'},
+    'gfx_tri':     {'args': [('int',)] * 10, 'ret': ('void',),
+                    'tmpl': 'fz_gfx_tri(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
+    'gfx_tri3':    {'args': [('int',)] * 15, 'ret': ('void',),
+                    'tmpl': 'fz_gfx_tri3(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
     'gfx_line':    {'args': [('int',), ('int',), ('int',), ('int',),
                              ('int',), ('int',), ('int',), ('int',)], 'ret': ('void',),
                     'tmpl': 'fz_gfx_line(%s, %s, %s, %s, %s, %s, %s, %s)'},
@@ -1999,6 +2003,27 @@ STDLIB = {
     'gfx_fullscreen': {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_fullscreen(%s)'},
     'gfx_is_fullscreen': {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_is_fullscreen()'},
     'gfx_end':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_end()'},
+
+    # ---- post-processing (runtime: the fz_post_* block) -------------------
+    'gfx_blend':          {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_blend(%s)'},
+    'gfx_post_capture':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_post_capture()'},
+    'gfx_post_present':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_post_present()'},
+    'gfx_post_bloom':     {'args': [('int',), ('int',), ('float',)], 'ret': ('void',),
+                           'tmpl': 'fz_post_bloom(%s, %s, (float)%s)'},
+    'gfx_post_blur':      {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_post_blur(%s)'},
+    'gfx_post_sharpen':   {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_sharpen((float)%s)'},
+    'gfx_post_vignette':  {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_vignette((float)%s)'},
+    'gfx_post_chroma':    {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_chroma((float)%s)'},
+    'gfx_post_grain':     {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_grain((float)%s)'},
+    'gfx_post_scanlines': {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_scanlines((float)%s)'},
+    'gfx_post_contrast':  {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_contrast((float)%s)'},
+    'gfx_post_saturate':  {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_saturate((float)%s)'},
+    'gfx_post_brightness':{'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_post_brightness(%s)'},
+    'gfx_post_tint':      {'args': [('int',), ('int',), ('int',), ('float',)], 'ret': ('void',),
+                           'tmpl': 'fz_post_tint(%s, %s, %s, (float)%s)'},
+    'gfx_post_invert':    {'args': [], 'ret': ('void',), 'tmpl': 'fz_post_invert()'},
+    'gfx_post_pixelate':  {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_post_pixelate(%s)'},
+    'gfx_post_feedback':  {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_post_feedback((float)%s)'},
 
     # ---- network (only compiled with --net; see runtime FZ_NET block) ----
     # Every call that can fail returns -1 or "" rather than panicking: the whole

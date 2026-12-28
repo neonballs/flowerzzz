@@ -1,0 +1,184 @@
+// fzparticles.fz — a small, allocation-light 3D particle system for fz3d.
+//
+//   use "fz3d.fz";
+//   use "fzparticles.fz";
+//
+//   exists ParticleSystem ps = new ParticleSystem(600);
+//   ps.gravity = -9.0;          // world units/s^2, -y is down
+//   ps.drag = 1.5;              // velocity damping per second
+//   ps.emit(0.0, 1.0, 0.0,  0.0, 3.0, 0.0,  0.8, 0.09, 255, 180, 60);
+//   ps.burst(x, y, z, 24, 4.0, 0.5, 0.08, 255, 90, 40);
+//   ps.update(dt);
+//   ps.draw(ren, cam);          // after the meshes, before the HUD
+//
+// Particles are stored in parallel float/int arrays (no per-particle object,
+// nothing to free) and drawn as screen-space squares, sorted by nothing —
+// they are additive glow, so order does not matter.  Set ps.additive = 0 for
+// plain alpha-blended debris.
+
+overt skeleton ParticleSystem {
+	overt int cap;          // hard ceiling on live particles
+	overt int count;        // live particles
+
+	overt float[] px; overt float[] py; overt float[] pz;
+	overt float[] vx; overt float[] vy; overt float[] vz;
+	overt float[] life; overt float[] maxlife;
+	overt float[] size;
+
+	overt int[] cr; overt int[] cg; overt int[] cb;
+
+	overt float gravity;    // world units / s^2 along y (negative = falls)
+	overt float drag;       // 1/s, velocity decays by this much per second
+	overt int additive;     // 1 = additive glow (default), 0 = alpha blend
+	overt float fade;       // 1 = fade alpha with remaining life, 0 = hold
+
+	overt ParticleSystem(int max_particles) {
+		my.cap = max_particles;
+		my.count = 0;
+		my.px = []; my.py = []; my.pz = [];
+		my.vx = []; my.vy = []; my.vz = [];
+		my.life = []; my.maxlife = [];
+		my.size = [];
+		my.cr = []; my.cg = []; my.cb = [];
+		my.gravity = 0.0;
+		my.drag = 0.0;
+		my.additive = 1;
+		my.fade = 1.0;
+	}
+
+	// ---- emit one -----------------------------------------------------------
+	overt emit(float x, float y, float z,
+	           float vx0, float vy0, float vz0,
+	           float life0, float size0, int r, int g, int b) : void {
+		if (my.count >= my.cap) { return; }
+		my.px.push(x); my.py.push(y); my.pz.push(z);
+		my.vx.push(vx0); my.vy.push(vy0); my.vz.push(vz0);
+		my.life.push(life0); my.maxlife.push(life0);
+		my.size.push(size0);
+		my.cr.push(r); my.cg.push(g); my.cb.push(b);
+		my.count = my.count + 1;
+	}
+
+	// ---- emit a sphere burst ------------------------------------------------
+	// speed is the mean launch speed, speed_jitter 0..1 adds randomness.
+	overt burst(float x, float y, float z, int n, float speed, float life0,
+	            float size0, int r, int g, int b) : void {
+		forall i in range(0, n) {
+			exists float a = to_float(random(0, 6283)) * 0.001;
+			exists float u = to_float(random(-1000, 1001)) * 0.001;
+			exists float s = sqrt(1.0 - u * u);
+			exists float sp = speed * (0.55 + to_float(random(0, 90)) * 0.01);
+			exists float lf = life0 * (0.7 + to_float(random(0, 60)) * 0.01);
+			my.emit(x, y, z, cos(a) * s * sp, u * sp, sin(a) * s * sp,
+			        lf, size0, r, g, b);
+		}
+	}
+
+	// ---- emit a cone along a direction (muzzle flash, thrusters) ------------
+	overt cone(float x, float y, float z, float dx, float dy, float dz,
+	           int n, float spread, float speed, float life0, float size0,
+	           int r, int g, int b) : void {
+		forall i in range(0, n) {
+			exists float sx = dx + to_float(random(-100, 101)) * 0.01 * spread;
+			exists float sy = dy + to_float(random(-100, 101)) * 0.01 * spread;
+			exists float sz = dz + to_float(random(-100, 101)) * 0.01 * spread;
+			exists float len = sqrt(sx * sx + sy * sy + sz * sz);
+			if (len > 0.0001) { sx = sx / len; sy = sy / len; sz = sz / len; }
+			exists float sp = speed * (0.6 + to_float(random(0, 80)) * 0.01);
+			my.emit(x, y, z, sx * sp, sy * sp, sz * sp,
+			        life0 * (0.7 + to_float(random(0, 60)) * 0.01), size0, r, g, b);
+		}
+	}
+
+	// ---- integrate ----------------------------------------------------------
+	overt update(float dt) : void {
+		if (my.count == 0) { return; }
+		exists float damp = 1.0;
+		if (my.drag > 0.0) { damp = 1.0 / (1.0 + my.drag * dt); }
+		exists int i = 0;
+		while (i < my.count) {
+			my.life[i] = my.life[i] - dt;
+			if (my.life[i] <= 0.0) {
+				// swap-pop: move the last particle into this slot
+				exists int last = my.count - 1;
+				if (last != i) {
+					my.px[i] = my.px[last]; my.py[i] = my.py[last]; my.pz[i] = my.pz[last];
+					my.vx[i] = my.vx[last]; my.vy[i] = my.vy[last]; my.vz[i] = my.vz[last];
+					my.life[i] = my.life[last]; my.maxlife[i] = my.maxlife[last];
+					my.size[i] = my.size[last];
+					my.cr[i] = my.cr[last]; my.cg[i] = my.cg[last]; my.cb[i] = my.cb[last];
+				}
+				my.px.pop(); my.py.pop(); my.pz.pop();
+				my.vx.pop(); my.vy.pop(); my.vz.pop();
+				my.life.pop(); my.maxlife.pop();
+				my.size.pop();
+				my.cr.pop(); my.cg.pop(); my.cb.pop();
+				my.count = my.count - 1;
+			} else {
+				my.vy[i] = my.vy[i] + my.gravity * dt;
+				my.vx[i] = my.vx[i] * damp;
+				my.vy[i] = my.vy[i] * damp;
+				my.vz[i] = my.vz[i] * damp;
+				my.px[i] = my.px[i] + my.vx[i] * dt;
+				my.py[i] = my.py[i] + my.vy[i] * dt;
+				my.pz[i] = my.pz[i] + my.vz[i] * dt;
+				i = i + 1;
+			}
+		}
+	}
+
+	// ---- draw ---------------------------------------------------------------
+	// Projects each particle through the camera and stamps a square.  Size is
+	// in world units, so particles shrink with distance like everything else.
+	overt draw(Renderer ren, Camera3D cam) : void {
+		if (my.count == 0) { return; }
+		exists Mat4 v = cam.view();
+		exists float fov = ren.fov;
+		exists float hw = to_float(ren.width) * 0.5;
+		exists float hh = to_float(ren.height) * 0.5;
+		exists float aspect = to_float(ren.width) / to_float(ren.height);
+
+		if (my.additive == 1) { gfx_blend(1); } else { gfx_blend(0); }
+
+		forall i in range(0, my.count) {
+			exists float wx = my.px[i]; exists float wy = my.py[i]; exists float wz = my.pz[i];
+			exists float vx_ = v.m[0] * wx + v.m[1] * wy + v.m[2] * wz + v.m[3];
+			exists float vy_ = v.m[4] * wx + v.m[5] * wy + v.m[6] * wz + v.m[7];
+			exists float vz_ = v.m[8] * wx + v.m[9] * wy + v.m[10] * wz + v.m[11];
+			if (vz_ <= 0.08) { continue; }
+			exists float sx = (vx_ * fov * aspect / vz_ + 1.0) * hw;
+			exists float sy = (1.0 - vy_ * fov / vz_) * hh;
+			if (sx < -64.0 || sx > to_float(ren.width) + 64.0) { continue; }
+			if (sy < -64.0 || sy > to_float(ren.height) + 64.0) { continue; }
+
+			exists float px_size = my.size[i] * fov * hh / vz_;
+			if (px_size < 1.0) { px_size = 1.0; }
+			exists int s = to_int(px_size);
+			if (s > 400) { s = 400; }
+
+			exists int alpha = 255;
+			if (my.fade > 0.0) {
+				exists float k = my.life[i] / my.maxlife[i];
+				if (k < 0.0) { k = 0.0; }
+				if (k > 1.0) { k = 1.0; }
+				alpha = to_int((0.15 + 0.85 * k) * 255.0 * my.fade);
+				if (alpha > 255) { alpha = 255; }
+			}
+
+			exists int x0 = to_int(sx) - s / 2;
+			exists int y0 = to_int(sy) - s / 2;
+			gfx_rect(x0, y0, s, s, my.cr[i], my.cg[i], my.cb[i], alpha);
+		}
+
+		gfx_blend(0);
+	}
+
+	overt clear() : void {
+		my.px.clear(); my.py.clear(); my.pz.clear();
+		my.vx.clear(); my.vy.clear(); my.vz.clear();
+		my.life.clear(); my.maxlife.clear();
+		my.size.clear();
+		my.cr.clear(); my.cg.clear(); my.cb.clear();
+		my.count = 0;
+	}
+}

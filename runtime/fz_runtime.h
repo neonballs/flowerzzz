@@ -2336,6 +2336,8 @@ static SDL_Renderer *fz_gfx_ren  = NULL;
 static int           fz_gfx_live = 0;
 static int           fz_gfx_quit = 0;
 static uint64_t      fz_gfx_t0   = 0;
+static int           fz_gfx_w    = 0;
+static int           fz_gfx_h    = 0;
 
 /* returns 1 on success, 0 on failure. calling twice is a no-op success. */
 static int fz_gfx_begin(int w, int h, FzString *title) {
@@ -2368,6 +2370,7 @@ static int fz_gfx_begin(int w, int h, FzString *title) {
     /* logical coordinates: a HiDPI or resized drawable scales the frame
        instead of cropping it, so (w, h) always means the same thing. */
     SDL_RenderSetLogicalSize(fz_gfx_ren, w, h);
+    fz_gfx_w = w; fz_gfx_h = h;
     fz_gfx_t0   = SDL_GetTicks64();
     fz_gfx_live = 1;
     fz_gfx_quit = 0;
@@ -2398,6 +2401,90 @@ static void fz_gfx_rect(int x, int y, int w, int h, int r, int g, int b, int a) 
     SDL_RenderFillRect(fz_gfx_ren, &q);
 }
 
+/* Filled triangle, software scanline fill.
+   SDL_RenderGeometry is not dependable everywhere (it returns 0 and draws
+   nothing on the llvmpipe/GL path this box lands on), so the fill is done
+   here: one horizontal SDL_RenderDrawLine per scanline, colour interpolated
+   along the span.  Vertices are sorted by y, the long edge is walked against
+   the two short ones, and the colour is taken at the span midpoint, which
+   makes the result a smooth vertical gradient per face. */
+static void fz_gfx_tri_rgb(float x1, float y1, float r1, float g1, float b1,
+                           float x2, float y2, float r2, float g2, float b2,
+                           float x3, float y3, float r3, float g3, float b3,
+                           int a) {
+    float tx, ty, tr, tg, tb;
+    int y, ya, yb;
+    if (!fz_gfx_ren) return;
+    /* sort by y ascending */
+    if (y1 > y2) { tx=x1;x1=x2;x2=tx; ty=y1;y1=y2;y2=ty; tr=r1;r1=r2;r2=tr; tg=g1;g1=g2;g2=tg; tb=b1;b1=b2;b2=tb; }
+    if (y2 > y3) { tx=x2;x2=x3;x3=tx; ty=y2;y2=y3;y3=ty; tr=r2;r2=r3;r3=tr; tg=g2;g2=g3;g3=tg; tb=b2;b2=b3;b3=tb; }
+    if (y1 > y2) { tx=x1;x1=x2;x2=tx; ty=y1;y1=y2;y2=ty; tr=r1;r1=r2;r2=tr; tg=g1;g1=g2;g2=tg; tb=b1;b1=b2;b2=tb; }
+    if (y3 - y1 < 0.0001f) return;              /* zero-height: nothing to fill */
+    ya = (int)y1; if (ya < 0) ya = 0;
+    yb = (int)y3; if (yb > fz_gfx_h - 1) yb = fz_gfx_h - 1;
+    for (y = ya; y <= yb; y++) {
+        float fy = (float)y + 0.5f;
+        float t = (fy - y1) / (y3 - y1);
+        float xa = x1 + (x3 - x1) * t;
+        float ra = r1 + (r3 - r1) * t, ga = g1 + (g3 - g1) * t, ba = b1 + (b3 - b1) * t;
+        float xb, rb, gb, bb;
+        if (fy <= y2) {
+            float u = (fy - y1) / ((y2 - y1) < 0.0001f ? 0.0001f : (y2 - y1));
+            xb = x1 + (x2 - x1) * u;
+            rb = r1 + (r2 - r1) * u; gb = g1 + (g2 - g1) * u; bb = b1 + (b2 - b1) * u;
+        } else {
+            float u = (fy - y2) / ((y3 - y2) < 0.0001f ? 0.0001f : (y3 - y2));
+            xb = x2 + (x3 - x2) * u;
+            rb = r2 + (r3 - r2) * u; gb = g2 + (g3 - g2) * u; bb = b2 + (b3 - b2) * u;
+        }
+        float lx = xa < xb ? xa : xb, rx = xa < xb ? xb : xa;
+        float lr = xa < xb ? ra : rb, lg = xa < xb ? ga : gb, lb = xa < xb ? ba : bb;
+        float rr = xa < xb ? rb : ra, rg = xa < xb ? gb : ga, rbb = xa < xb ? bb : ba;
+        int ix0 = (int)lx, ix1 = (int)rx;
+        if (ix1 < 0 || ix0 > fz_gfx_w - 1) continue;
+        if (ix0 < 0) ix0 = 0;
+        if (ix1 > fz_gfx_w - 1) ix1 = fz_gfx_w - 1;
+        if (ix1 < ix0) continue;
+        /* colour at the clipped span midpoint */
+        float m = (rx > lx) ? (((float)ix0 + (float)ix1) * 0.5f - lx) / (rx - lx) : 0.0f;
+        if (m < 0.0f) m = 0.0f;
+        if (m > 1.0f) m = 1.0f;
+        SDL_SetRenderDrawColor(fz_gfx_ren,
+            (Uint8)(lr + (rr - lr) * m), (Uint8)(lg + (rg - lg) * m),
+            (Uint8)(lb + (rbb - lb) * m), (Uint8)a);
+        SDL_RenderDrawLine(fz_gfx_ren, ix0, y, ix1, y);
+    }
+}
+
+/* Filled triangle, flat colour. */
+static void fz_gfx_tri(int x1, int y1, int x2, int y2, int x3, int y3,
+                       int r, int g, int b, int a) {
+    fz_gfx_tri_rgb((float)x1, (float)y1, (float)r, (float)g, (float)b,
+                   (float)x2, (float)y2, (float)r, (float)g, (float)b,
+                   (float)x3, (float)y3, (float)r, (float)g, (float)b, a);
+}
+
+/* Gouraud triangle: one colour per corner, interpolated down each scanline. */
+static void fz_gfx_tri3(int x1, int y1, int x2, int y2, int x3, int y3,
+                        int r1, int g1, int b1,
+                        int r2, int g2, int b2,
+                        int r3, int g3, int b3) {
+    fz_gfx_tri_rgb((float)x1, (float)y1, (float)r1, (float)g1, (float)b1,
+                   (float)x2, (float)y2, (float)r2, (float)g2, (float)b2,
+                   (float)x3, (float)y3, (float)r3, (float)g3, (float)b3, 255);
+}
+
+/* blend mode for everything drawn after this call.
+   0 = alpha blend (the default), 1 = additive (glow), 2 = multiply, 3 = off. */
+static void fz_gfx_blend(int mode) {
+    if (!fz_gfx_ren) return;
+    SDL_BlendMode m = SDL_BLENDMODE_BLEND;
+    if (mode == 1) m = SDL_BLENDMODE_ADD;
+    else if (mode == 2) m = SDL_BLENDMODE_MOD;
+    else if (mode == 3) m = SDL_BLENDMODE_NONE;
+    SDL_SetRenderDrawBlendMode(fz_gfx_ren, m);
+}
+
 static void fz_gfx_pixel(int x, int y, int r, int g, int b, int a) {
     if (!fz_gfx_ren) return;
     fz_gfx_set(r, g, b, a);
@@ -2408,6 +2495,351 @@ static void fz_gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int
     if (!fz_gfx_ren) return;
     fz_gfx_set(r, g, b, a);
     SDL_RenderDrawLine(fz_gfx_ren, x1, y1, x2, y2);
+}
+
+/* ---- post-processing -----------------------------------------------------
+   Everything above draws straight to the SDL renderer, so a post chain has to
+   go through system memory: gfx_post_capture() pulls the frame back into a CPU
+   buffer, the gfx_post_* effects chew on it, and gfx_post_present() throws the
+   result back up over the whole canvas.  Buffers are ARGB8888, so a pixel is
+   one Uint32 and the shifts are free.  All of it runs at the renderer's OUTPUT
+   size, so a resized or HiDPI window is handled without a resample.
+
+   The convention every effect follows: they edit fz_post_px in place. */
+
+static Uint32 *fz_post_px    = NULL;   /* the frame being worked on */
+static Uint32 *fz_post_tmp   = NULL;   /* scratch A */
+static Uint32 *fz_post_tmp2  = NULL;   /* scratch B */
+static Uint32 *fz_post_prev  = NULL;   /* last presented frame (feedback) */
+static SDL_Texture *fz_post_tex = NULL;
+static int fz_post_w = 0, fz_post_h = 0;
+
+static void fz_post_free(void) {
+    free(fz_post_px); free(fz_post_tmp); free(fz_post_tmp2); free(fz_post_prev);
+    fz_post_px = fz_post_tmp = fz_post_tmp2 = fz_post_prev = NULL;
+    if (fz_post_tex) SDL_DestroyTexture(fz_post_tex);
+    fz_post_tex = NULL;
+    fz_post_w = fz_post_h = 0;
+}
+
+static int fz_post_ensure(void) {
+    int ow = 0, oh = 0;
+    if (!fz_gfx_ren) return 0;
+    SDL_GetRendererOutputSize(fz_gfx_ren, &ow, &oh);
+    if (ow <= 0 || oh <= 0) return 0;
+    if (fz_post_px && fz_post_w == ow && fz_post_h == oh) return 1;
+    fz_post_free();
+    size_t n = (size_t)ow * (size_t)oh;
+    fz_post_px   = (Uint32 *)malloc(n * 4);
+    fz_post_tmp  = (Uint32 *)malloc(n * 4);
+    fz_post_tmp2 = (Uint32 *)malloc(n * 4);
+    fz_post_prev = (Uint32 *)calloc(n, 4);
+    if (!fz_post_px || !fz_post_tmp || !fz_post_tmp2 || !fz_post_prev) { fz_post_free(); return 0; }
+    fz_post_tex = SDL_CreateTexture(fz_gfx_ren, SDL_PIXELFORMAT_ARGB8888,
+                                    SDL_TEXTUREACCESS_STREAMING, ow, oh);
+    if (!fz_post_tex) { fz_post_free(); return 0; }
+    fz_post_w = ow; fz_post_h = oh;
+    return 1;
+}
+
+/* Pull the current render target into the post buffer.  1 on success, 0 if
+   there is no canvas or the readback failed. */
+static int fz_post_capture(void) {
+    if (!fz_gfx_live || !fz_post_ensure()) return 0;
+    if (SDL_RenderReadPixels(fz_gfx_ren, NULL, SDL_PIXELFORMAT_ARGB8888,
+                             fz_post_px, fz_post_w * 4) != 0) return 0;
+    size_t n = (size_t)fz_post_w * (size_t)fz_post_h;
+    for (size_t i = 0; i < n; i++) fz_post_px[i] |= 0xFF000000u;
+    return 1;
+}
+
+/* Push the post buffer back over the whole canvas.  The caller can keep
+   drawing (HUD, weapon, text) on top of it afterwards. */
+static void fz_post_present(void) {
+    SDL_Rect dst;
+    if (!fz_gfx_live || !fz_post_px || !fz_post_tex) return;
+    SDL_UpdateTexture(fz_post_tex, NULL, fz_post_px, fz_post_w * 4);
+    dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
+    SDL_RenderCopy(fz_gfx_ren, fz_post_tex, NULL, &dst);
+    memcpy(fz_post_prev, fz_post_px, (size_t)fz_post_w * fz_post_h * 4);
+}
+
+static inline Uint32 fz_pack(int r, int g, int b) {
+    if (r < 0) r = 0; if (r > 255) r = 255;
+    if (g < 0) g = 0; if (g > 255) g = 255;
+    if (b < 0) b = 0; if (b > 255) b = 255;
+    return 0xFF000000u | ((Uint32)r << 16) | ((Uint32)g << 8) | (Uint32)b;
+}
+
+/* One separable box blur, in place on buf.  tmp is scratch, same size.
+   Running sums make it O(1) per pixel regardless of radius. */
+static void fz_post_box(Uint32 *buf, Uint32 *tmp, int r) {
+    int w = fz_post_w, h = fz_post_h;
+    int win = 2 * r + 1;
+    if (r < 1) return;
+    for (int y = 0; y < h; y++) {
+        const Uint32 *row = buf + (size_t)y * w;
+        Uint32 *out = tmp + (size_t)y * w;
+        int sr = 0, sg = 0, sb = 0;
+        for (int i = -r; i <= r; i++) {
+            int x = i < 0 ? 0 : (i >= w ? w - 1 : i);
+            Uint32 p = row[x];
+            sr += (int)((p >> 16) & 255); sg += (int)((p >> 8) & 255); sb += (int)(p & 255);
+        }
+        for (int x = 0; x < w; x++) {
+            out[x] = 0xFF000000u | ((Uint32)(sr / win) << 16)
+                                 | ((Uint32)(sg / win) << 8) | (Uint32)(sb / win);
+            int xo = x - r; if (xo < 0) xo = 0;
+            int xn = x + r + 1; if (xn >= w) xn = w - 1;
+            Uint32 po = row[xo], pn = row[xn];
+            sr += (int)((pn >> 16) & 255) - (int)((po >> 16) & 255);
+            sg += (int)((pn >> 8) & 255)  - (int)((po >> 8) & 255);
+            sb += (int)(pn & 255)         - (int)(po & 255);
+        }
+    }
+    for (int x = 0; x < w; x++) {
+        int sr = 0, sg = 0, sb = 0;
+        for (int i = -r; i <= r; i++) {
+            int y = i < 0 ? 0 : (i >= h ? h - 1 : i);
+            Uint32 p = tmp[(size_t)y * w + x];
+            sr += (int)((p >> 16) & 255); sg += (int)((p >> 8) & 255); sb += (int)(p & 255);
+        }
+        for (int y = 0; y < h; y++) {
+            buf[(size_t)y * w + x] = 0xFF000000u | ((Uint32)(sr / win) << 16)
+                                                  | ((Uint32)(sg / win) << 8) | (Uint32)(sb / win);
+            int yo = y - r; if (yo < 0) yo = 0;
+            int yn = y + r + 1; if (yn >= h) yn = h - 1;
+            Uint32 po = tmp[(size_t)yo * w + x], pn = tmp[(size_t)yn * w + x];
+            sr += (int)((pn >> 16) & 255) - (int)((po >> 16) & 255);
+            sg += (int)((pn >> 8) & 255)  - (int)((po >> 8) & 255);
+            sb += (int)(pn & 255)         - (int)(po & 255);
+        }
+    }
+}
+
+/* Three box passes stack into something close enough to a gaussian. */
+static void fz_post_blur(int radius) {
+    if (!fz_post_px || radius < 1) return;
+    for (int k = 0; k < 3; k++) fz_post_box(fz_post_px, fz_post_tmp, radius);
+}
+
+/* bloom: bright-pass, blur the brights, add them back.
+   threshold 0..255 (what counts as "bright"), radius in px, intensity ~0.6-2. */
+static void fz_post_bloom(int threshold, int radius, float intensity) {
+    int w = fz_post_w, h = fz_post_h;
+    size_t n;
+    if (!fz_post_px || radius < 1) return;
+    n = (size_t)w * h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255), b = (int)(p & 255);
+        int m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        if (m <= threshold || m == 0) { fz_post_tmp2[i] = 0xFF000000u; continue; }
+        /* keep only the overshoot above the threshold, scaled back to 0..255 */
+        int over = m - threshold;
+        int span = 255 - threshold;
+        int nr = span > 0 ? r * over / span : 0;
+        int ng = span > 0 ? g * over / span : 0;
+        int nb = span > 0 ? b * over / span : 0;
+        fz_post_tmp2[i] = fz_pack(nr, ng, nb);
+    }
+    for (int k = 0; k < 3; k++) fz_post_box(fz_post_tmp2, fz_post_tmp, radius);
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i], q = fz_post_tmp2[i];
+        int r = (int)((p >> 16) & 255) + (int)(((q >> 16) & 255) * intensity);
+        int g = (int)((p >> 8) & 255)  + (int)(((q >> 8) & 255) * intensity);
+        int b = (int)(p & 255)         + (int)((q & 255) * intensity);
+        fz_post_px[i] = fz_pack(r, g, b);
+    }
+}
+
+/* unsharp mask: out = px + amount * (px - blur(px)).  amount 0.3 subtle,
+   1.0 crunchy, 2.0 looks like a bad TV. */
+static void fz_post_sharpen(float amount) {
+    size_t n, i;
+    if (!fz_post_px) return;
+    n = (size_t)fz_post_w * fz_post_h;
+    memcpy(fz_post_tmp2, fz_post_px, n * 4);
+    fz_post_box(fz_post_tmp2, fz_post_tmp, 1);
+    fz_post_box(fz_post_tmp2, fz_post_tmp, 1);
+    for (i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i], q = fz_post_tmp2[i];
+        int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255), b = (int)(p & 255);
+        int br = (int)((q >> 16) & 255), bg = (int)((q >> 8) & 255), bb = (int)(q & 255);
+        fz_post_px[i] = fz_pack(r + (int)((r - br) * amount),
+                                g + (int)((g - bg) * amount),
+                                b + (int)((b - bb) * amount));
+    }
+}
+
+/* darken the corners.  strength 0..1.5 */
+static void fz_post_vignette(float strength) {
+    int w = fz_post_w, h = fz_post_h;
+    float cx = (float)w * 0.5f, cy = (float)h * 0.5f;
+    float inv = 1.0f / sqrtf(cx * cx + cy * cy);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            float dx = (float)x - cx, dy = (float)y - cy;
+            float d = sqrtf(dx * dx + dy * dy) * inv;      /* 0 centre .. 1 corner */
+            float k = 1.0f - strength * d * d;
+            if (k < 0.0f) k = 0.0f;
+            Uint32 p = fz_post_px[(size_t)y * w + x];
+            fz_post_px[(size_t)y * w + x] = fz_pack(
+                (int)(((p >> 16) & 255) * k), (int)(((p >> 8) & 255) * k), (int)((p & 255) * k));
+        }
+    }
+}
+
+/* radial chromatic aberration: R pushed out, B pulled in.  amount in px at
+   the edge.  1-3 is a subtle lens, 10+ is a hangover. */
+static void fz_post_chroma(float amount) {
+    int w = fz_post_w, h = fz_post_h;
+    float cx = (float)w * 0.5f, cy = (float)h * 0.5f;
+    float inv = 1.0f / sqrtf(cx * cx + cy * cy);
+    memcpy(fz_post_tmp, fz_post_px, (size_t)w * h * 4);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            float dx = (float)x - cx, dy = (float)y - cy;
+            float len = sqrtf(dx * dx + dy * dy);
+            float k = amount * len * inv;
+            float ux = 0.0f, uy = 0.0f;
+            if (len > 0.0001f) { ux = dx / len; uy = dy / len; }
+            int rx = (int)(x + ux * k), ry = (int)(y + uy * k);
+            int bx = (int)(x - ux * k), by = (int)(y - uy * k);
+            if (rx < 0) rx = 0; if (rx >= w) rx = w - 1;
+            if (ry < 0) ry = 0; if (ry >= h) ry = h - 1;
+            if (bx < 0) bx = 0; if (bx >= w) bx = w - 1;
+            if (by < 0) by = 0; if (by >= h) by = h - 1;
+            Uint32 pr = fz_post_tmp[(size_t)ry * w + rx];
+            Uint32 pg = fz_post_tmp[(size_t)y * w + x];
+            Uint32 pb = fz_post_tmp[(size_t)by * w + bx];
+            fz_post_px[(size_t)y * w + x] = 0xFF000000u
+                | (((pr >> 16) & 255) << 16) | (((pg >> 8) & 255) << 8) | (pb & 255);
+        }
+    }
+}
+
+/* film grain.  amount 0..60 is the useful range. */
+static void fz_post_grain(float amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    Uint32 seed = (Uint32)(SDL_GetTicks64() * 2654435761u) | 1u;
+    for (size_t i = 0; i < n; i++) {
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+        int g = (int)((seed & 255) - 128) * (int)amount / 128;
+        Uint32 p = fz_post_px[i];
+        fz_post_px[i] = fz_pack((int)((p >> 16) & 255) + g,
+                                (int)((p >> 8) & 255) + g,
+                                (int)(p & 255) + g);
+    }
+}
+
+/* CRT scanlines.  strength 0..1. */
+static void fz_post_scanlines(float strength) {
+    int w = fz_post_w, h = fz_post_h;
+    for (int y = 0; y < h; y++) {
+        float k = (y & 1) ? (1.0f - strength) : 1.0f;
+        for (int x = 0; x < w; x++) {
+            Uint32 p = fz_post_px[(size_t)y * w + x];
+            fz_post_px[(size_t)y * w + x] = fz_pack(
+                (int)(((p >> 16) & 255) * k), (int)(((p >> 8) & 255) * k), (int)((p & 255) * k));
+        }
+    }
+}
+
+/* contrast around mid-grey.  amount 1.0 = unchanged, 1.3 punchy, 0.7 flat. */
+static void fz_post_contrast(float amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        fz_post_px[i] = fz_pack(
+            (int)((((int)((p >> 16) & 255)) - 128) * amount + 128),
+            (int)((((int)((p >> 8) & 255)) - 128) * amount + 128),
+            (int)((((int)(p & 255)) - 128) * amount + 128));
+    }
+}
+
+/* saturation.  amount 0 = greyscale, 1 = unchanged, 1.6 = lurid. */
+static void fz_post_saturate(float amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        float r = (float)((p >> 16) & 255), g = (float)((p >> 8) & 255), b = (float)(p & 255);
+        float l = r * 0.299f + g * 0.587f + b * 0.114f;
+        fz_post_px[i] = fz_pack((int)(l + (r - l) * amount),
+                                (int)(l + (g - l) * amount),
+                                (int)(l + (b - l) * amount));
+    }
+}
+
+/* brightness: add a flat value, -255..255 */
+static void fz_post_brightness(int amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        fz_post_px[i] = fz_pack((int)((p >> 16) & 255) + amount,
+                                (int)((p >> 8) & 255) + amount,
+                                (int)(p & 255) + amount);
+    }
+}
+
+/* tint towards a colour.  amount 0..1 */
+static void fz_post_tint(int r, int g, int b, float amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        fz_post_px[i] = fz_pack(
+            (int)(((p >> 16) & 255) * (1.0f - amount) + r * amount),
+            (int)(((p >> 8) & 255)  * (1.0f - amount) + g * amount),
+            (int)((p & 255)         * (1.0f - amount) + b * amount));
+    }
+}
+
+/* invert the image (a flashbang, or a hit reaction) */
+static void fz_post_invert(void) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i];
+        fz_post_px[i] = fz_pack(255 - (int)((p >> 16) & 255),
+                                255 - (int)((p >> 8) & 255),
+                                255 - (int)(p & 255));
+    }
+}
+
+/* blocky pixelate: every size x size block becomes one flat colour. */
+static void fz_post_pixelate(int size) {
+    int w = fz_post_w, h = fz_post_h;
+    if (size < 2) return;
+    for (int by = 0; by < h; by += size) {
+        for (int bx = 0; bx < w; bx += size) {
+            int ex = bx + size; if (ex > w) ex = w;
+            int ey = by + size; if (ey > h) ey = h;
+            int sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (int y = by; y < ey; y++) {
+                for (int x = bx; x < ex; x++) {
+                    Uint32 p = fz_post_px[(size_t)y * w + x];
+                    sr += (int)((p >> 16) & 255); sg += (int)((p >> 8) & 255); sb += (int)(p & 255);
+                    cnt++;
+                }
+            }
+            if (cnt < 1) cnt = 1;
+            Uint32 c = fz_pack(sr / cnt, sg / cnt, sb / cnt);
+            for (int y = by; y < ey; y++)
+                for (int x = bx; x < ex; x++) fz_post_px[(size_t)y * w + x] = c;
+        }
+    }
+}
+
+/* frame feedback / trails: blend the previous presented frame in.
+   amount 0..0.95.  Big amounts smear into a light-trail. */
+static void fz_post_feedback(float amount) {
+    size_t n = (size_t)fz_post_w * fz_post_h;
+    for (size_t i = 0; i < n; i++) {
+        Uint32 p = fz_post_px[i], q = fz_post_prev[i];
+        fz_post_px[i] = fz_pack(
+            (int)(((p >> 16) & 255) * (1.0f - amount) + ((q >> 16) & 255) * amount),
+            (int)(((p >> 8) & 255)  * (1.0f - amount) + ((q >> 8) & 255)  * amount),
+            (int)((p & 255)         * (1.0f - amount) + (q & 255)         * amount));
+    }
 }
 
 /* relative mouse motion, sampled at most once per frame.  dx() and dy() must
@@ -2538,6 +2970,7 @@ static int fz_gfx_key_down(int code) {
 }
 
 static void fz_gfx_end(void) {
+    fz_post_free();
     if (fz_gfx_ren) { SDL_DestroyRenderer(fz_gfx_ren); fz_gfx_ren = NULL; }
     if (fz_gfx_win) { SDL_DestroyWindow(fz_gfx_win);   fz_gfx_win = NULL; }
     if (fz_gfx_live) { SDL_Quit(); fz_gfx_live = 0; }
