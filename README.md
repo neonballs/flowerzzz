@@ -981,7 +981,10 @@ Optional SDL2 graphics builtins, enabled when compiling with `--gfx`:
 `gfx_now`, `gfx_delay`, `gfx_key`, `gfx_key_down` (a key held right now, not
 just the key-down event), `gfx_mouse_x`, `gfx_mouse_y`, `gfx_mouse_btn`,
 `gfx_width`, `gfx_height`, `gfx_fullscreen`, `gfx_is_fullscreen`,
-`gfx_should_quit`, `gfx_quit`, `gfx_end`.  The logical canvas size is fixed at
+`gfx_quit`, `gfx_end`.  The name is `gfx_quit`, not `gfx_should_quit` (that is
+the C function behind it) and it returns an **int**: `0` keep going, `1` quit.
+Every `gfx_*` predicate is int 0/1, so `while (gfx_quit() == 0)`, never
+`while (!gfx_quit())` — there is no truthiness and that is FZ0003.  The logical canvas size is fixed at
 `gfx_begin`, so a fullscreen window scales and letterboxes the frame and mouse
 coordinates stay in canvas space.
 

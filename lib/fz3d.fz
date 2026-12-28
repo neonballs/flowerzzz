@@ -10,6 +10,12 @@
 //   4  HUD                       glyph_5x7, draw_text, panels, crosshair
 //   5  collision                 push_out_of, move_and_slide, ray_hits_entity
 //   6  models                    Model, load_model, load_obj, load_stl
+//   7  input helpers             should_quit, key_held, key_hit, key_either,
+//                                mouse_held/left/middle/right, draw_rect
+//
+// The raw gfx_* predicates return int 0/1 and flowerzzz has no truthiness:
+// `while (gfx_quit() == 0)` is right, `while (!gfx_quit())` is FZ0003 and
+// `gfx_should_quit()` does not exist. Section 7 has the bool-returning names.
 //
 // Everything is flat: a Mesh is three flat arrays, a triangle is three indices
 // and an rgb colour, and the renderer shades it flat from the triangle normal.
@@ -1782,4 +1788,46 @@ overt load_stl(string path, int r, int g, int b) : Model {
 	free(text);
 	md.refresh();
 	return md;
+}
+
+
+// ===========================================================================
+// 7. INPUT HELPERS - the names you will reach for first, returning real bools
+// ===========================================================================
+//
+// Every raw gfx_* predicate returns int 0/1, and flowerzzz has NO truthiness.
+// So all four of these are wrong, and only the first is right:
+//
+//   while (gfx_quit() == 0) { ... }    // right
+//   while (gfx_quit()) { ... }         // WRONG - 0 is "keep going", loop never runs
+//   while (!gfx_quit()) { ... }        // WRONG - FZ0003: int is not a bool
+//   while (gfx_should_quit()) { ... }  // WRONG - FZ0002: the name is gfx_quit
+//
+// Same story for input: gfx_key_down() returns int, so `if (gfx_key_down(27))`
+// is FZ0003 and `exists bool b = gfx_key_down(27);` is FZ0004. Compare it, or
+// use the helpers below, which do the `!= 0` for you.
+
+overt should_quit() : bool { return gfx_quit() != 0; }
+overt key_held(int code) : bool { return gfx_key_down(code) != 0; }
+
+// key_hit = the key event THIS frame (fires once per press, then goes false).
+// key_held = still down (true every frame while you hold it). Not the same.
+overt key_hit(int code) : bool { return gfx_key() == code; }
+
+// mouse button bitmask is 1 left, 2 middle, 4 right
+overt mouse_held() : bool { return gfx_mouse_btn() != 0; }
+overt mouse_left() : bool { return (gfx_mouse_btn() & 1) != 0; }
+overt mouse_middle() : bool { return (gfx_mouse_btn() & 2) != 0; }
+overt mouse_right() : bool { return (gfx_mouse_btn() & 4) != 0; }
+
+// one key, two codes: the X11 scancode (physical key) or the ASCII code (the
+// letter). Either one being down counts. This is game_demo's is_pressed().
+overt key_either(int scancode, int ascii) : bool {
+	return (gfx_key_down(scancode) != 0) || (gfx_key_down(ascii) != 0);
+}
+
+// gfx_rect is 8 args: x, y, w, h, r, g, b, a. This is the 7-arg HUD form
+// (opaque), so you stop passing 7 to an 8-arg call and getting FZ0003.
+overt draw_rect(int x, int y, int w, int h, int r, int g, int b) : void {
+	gfx_rect(x, y, w, h, r, g, b, 255);
 }
