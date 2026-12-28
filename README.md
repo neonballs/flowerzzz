@@ -1793,7 +1793,14 @@ if (gfx_post_capture() != 0) {
 }
 draw_hud_panel(0, 0, 200, 24);     // HUD is drawn after present, so it stays crisp
 draw_text(8, 8, "score 0", 1, 255, 255, 255);
+gfx_present();                     // canvas -> window: the frame is not visible without this
 ```
+
+`gfx_post_present()` only writes the processed buffer back into the SDL canvas;
+it does **not** commit anything to the window. `gfx_present()` is what actually
+presents (`SDL_RenderPresent`). Both are needed, in that order, every frame —
+skip the final `gfx_present()` and the window stays alive, the loop keeps
+running, and nothing is ever drawn on screen.
 
 `gfx_post_capture()` returns `int` — 1 on success, 0 if there is no live window —
 and there is no truthiness, so test it with `!= 0`.
