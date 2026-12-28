@@ -1,0 +1,1785 @@
+// fz3d.fz - a complete, single-file 3D engine for flowerzzz.
+//
+//   use "fz3d.fz";
+//   fz app.fz --gfx --opt 3 --native --run
+//
+// Sections:
+//   1  vectors and matrices      Vec3, Mat4, vec3_* , mat4_*
+//   2  meshes and the rasterizer Mesh, Renderer, Camera3D, Entity3D, shape makers
+//   3  GPU                       GpuMesh - Blacksmith OpenCL vertex transform
+//   4  HUD                       glyph_5x7, draw_text, panels, crosshair
+//   5  collision                 push_out_of, move_and_slide, ray_hits_entity
+//   6  models                    Model, load_model, load_obj, load_stl
+//
+// Everything is flat: a Mesh is three flat arrays, a triangle is three indices
+// and an rgb colour, and the renderer shades it flat from the triangle normal.
+
+// ===========================================================================
+// 1. VECTORS AND MATRICES
+// ===========================================================================
+
+overt skeleton Vec3 {
+	overt float x;
+	overt float y;
+	overt float z;
+
+	overt Vec3(float vx, float vy, float vz) {
+		my.x = vx;
+		my.y = vy;
+		my.z = vz;
+	}
+}
+
+// Copies src's components into an existing dst.  Use this instead of
+// `field = vec3_foo(...)`: a returned Vec3 is an owned temporary, and the
+// temporary is released when the block ends, leaving the field dangling.
+overt vec3_copy_into(Vec3 dst, Vec3 src) : void {
+	dst.x = src.x;
+	dst.y = src.y;
+	dst.z = src.z;
+}
+
+overt vec3_add(Vec3 a, Vec3 b) : Vec3 {
+	return new Vec3(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+overt vec3_sub(Vec3 a, Vec3 b) : Vec3 {
+	return new Vec3(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+overt vec3_dot(Vec3 a, Vec3 b) : float {
+	return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+overt vec3_cross(Vec3 a, Vec3 b) : Vec3 {
+	return new Vec3(
+		a.y * b.z - a.z * b.y,
+		a.z * b.x - a.x * b.z,
+		a.x * b.y - a.y * b.x
+	);
+}
+
+overt vec3_norm(Vec3 v) : Vec3 {
+	exists float len = sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+	if (len <= 0.000001) {
+		return new Vec3(0.0, 0.0, 0.0);
+	}
+	return new Vec3(v.x / len, v.y / len, v.z / len);
+}
+
+overt skeleton Mat4 {
+	overt float[] m;
+
+	overt Mat4() {
+		my.m = [];
+		forall i in range(0, 16) {
+			my.m.push(0.0);
+		}
+		my.m[0] = 1.0;
+		my.m[5] = 1.0;
+		my.m[10] = 1.0;
+		my.m[15] = 1.0;
+	}
+}
+
+overt mat4_mul(Mat4 a, Mat4 b) : Mat4 {
+	exists Mat4 out = new Mat4();
+	forall r in range(0, 4) {
+		forall c in range(0, 4) {
+			exists float sum = 0.0;
+			forall k in range(0, 4) {
+				sum = sum + a.m[r * 4 + k] * b.m[k * 4 + c];
+			}
+			out.m[r * 4 + c] = sum;
+		}
+	}
+	return out;
+}
+
+overt mat4_rot_x(float angle) : Mat4 {
+	exists Mat4 out = new Mat4();
+	exists float c = cos(angle);
+	exists float s = sin(angle);
+	out.m[5] = c;
+	out.m[6] = -s;
+	out.m[9] = s;
+	out.m[10] = c;
+	return out;
+}
+
+overt mat4_rot_y(float angle) : Mat4 {
+	exists Mat4 out = new Mat4();
+	exists float c = cos(angle);
+	exists float s = sin(angle);
+	out.m[0] = c;
+	out.m[2] = s;
+	out.m[8] = -s;
+	out.m[10] = c;
+	return out;
+}
+
+overt mat4_rot_z(float angle) : Mat4 {
+	exists Mat4 out = new Mat4();
+	exists float c = cos(angle);
+	exists float s = sin(angle);
+	out.m[0] = c;
+	out.m[1] = -s;
+	out.m[4] = s;
+	out.m[5] = c;
+	return out;
+}
+
+overt mat4_translate(float tx, float ty, float tz) : Mat4 {
+	exists Mat4 out = new Mat4();
+	out.m[3] = tx;
+	out.m[7] = ty;
+	out.m[11] = tz;
+	return out;
+}
+
+overt mat4_transform(Mat4 mat, Vec3 v) : Vec3 {
+	exists float x = mat.m[0] * v.x + mat.m[1] * v.y + mat.m[2] * v.z + mat.m[3];
+	exists float y = mat.m[4] * v.x + mat.m[5] * v.y + mat.m[6] * v.z + mat.m[7];
+	exists float z = mat.m[8] * v.x + mat.m[9] * v.y + mat.m[10] * v.z + mat.m[11];
+	return new Vec3(x, y, z);
+}
+
+// GPU-compatible kernel: transforms 1 float stream [x, y, z, x, y, z, ...]
+// using row-major 4x4 matrix entries passed as uniform arguments.
+overt gpu_xform_kernel(
+	float x, float y, float z,
+	float m0, float m1, float m2, float m3,
+	float m4, float m5, float m6, float m7,
+	float m8, float m9, float m10, float m11
+) : float[] {
+	// Placeholder signature helper; see gpu3d.fz for multi-metal forge execution
+	exists float[] out = [];
+	out.push(m0 * x + m1 * y + m2 * z + m3);
+	out.push(m4 * x + m5 * y + m6 * z + m7);
+	out.push(m8 * x + m9 * y + m10 * z + m11);
+	return out;
+}
+
+overt skeleton Mesh {
+	overt float[] verts;   // packed [x, y, z, x, y, z, ...]
+	overt int[] tris;      // packed [i0, i1, i2, ...]
+	overt int[] colors;    // packed [r, g, b, ...] per triangle
+
+	overt Mesh() {
+		my.verts = [];
+		my.tris = [];
+		my.colors = [];
+	}
+
+	overt add_vert(float x, float y, float z) : int {
+		exists int idx = my.verts.len / 3;
+		my.verts.push(x);
+		my.verts.push(y);
+		my.verts.push(z);
+		return idx;
+	}
+
+	overt add_tri(int i0, int i1, int i2, int r, int g, int b) : void {
+		my.tris.push(i0);
+		my.tris.push(i1);
+		my.tris.push(i2);
+		my.colors.push(r);
+		my.colors.push(g);
+		my.colors.push(b);
+	}
+
+	overt tri_count() : int {
+		return my.tris.len / 3;
+	}
+
+	// Axis-aligned box around every vertex.  One pass, no allocation.
+	overt bounds() : Bounds {
+		exists Bounds bd = new Bounds();
+		exists int n = my.verts.len / 3;
+		if (n == 0) { return bd; }
+		bd.min_x = my.verts[0];
+		bd.max_x = my.verts[0];
+		bd.min_y = my.verts[1];
+		bd.max_y = my.verts[1];
+		bd.min_z = my.verts[2];
+		bd.max_z = my.verts[2];
+		forall i in range(1, n) {
+			exists float x = my.verts[i * 3];
+			exists float y = my.verts[i * 3 + 1];
+			exists float z = my.verts[i * 3 + 2];
+			bd.min_x = min(bd.min_x, x);
+			bd.max_x = max(bd.max_x, x);
+			bd.min_y = min(bd.min_y, y);
+			bd.max_y = max(bd.max_y, y);
+			bd.min_z = min(bd.min_z, z);
+			bd.max_z = max(bd.max_z, z);
+		}
+		return bd;
+	}
+
+	// Moves every vertex so the box is centred on the origin.
+	overt recenter() : void {
+		exists Bounds bd = my.bounds();
+		exists float cx = bd.center_x();
+		exists float cy = bd.center_y();
+		exists float cz = bd.center_z();
+		exists int n = my.verts.len / 3;
+		forall i in range(0, n) {
+			my.verts[i * 3] = my.verts[i * 3] - cx;
+			my.verts[i * 3 + 1] = my.verts[i * 3 + 1] - cy;
+			my.verts[i * 3 + 2] = my.verts[i * 3 + 2] - cz;
+		}
+		free(bd);
+	}
+
+	// Scales about the origin so the longest side of the box is `target` units.
+	overt rescale(float target) : void {
+		exists Bounds bd = my.bounds();
+		exists float longest = bd.longest();
+		if (longest > 0.0) {
+			exists float k = target / longest;
+			exists int n = my.verts.len / 3;
+			forall i in range(0, n) {
+				my.verts[i * 3] = my.verts[i * 3] * k;
+				my.verts[i * 3 + 1] = my.verts[i * 3 + 1] * k;
+				my.verts[i * 3 + 2] = my.verts[i * 3 + 2] * k;
+			}
+		}
+		free(bd);
+	}
+
+	// Paints every triangle the same colour, in place.
+	overt tint(int r, int g, int b) : void {
+		exists int n = my.tris.len / 3;
+		forall i in range(0, n) {
+			my.colors[i * 3] = r;
+			my.colors[i * 3 + 1] = g;
+			my.colors[i * 3 + 2] = b;
+		}
+	}
+}
+
+// An axis-aligned bounding box, in the same flat-scalar style as the rest.
+overt skeleton Bounds {
+	overt float min_x;
+	overt float min_y;
+	overt float min_z;
+	overt float max_x;
+	overt float max_y;
+	overt float max_z;
+
+	overt Bounds() {
+		my.min_x = 0.0;
+		my.min_y = 0.0;
+		my.min_z = 0.0;
+		my.max_x = 0.0;
+		my.max_y = 0.0;
+		my.max_z = 0.0;
+	}
+
+	overt size_x() : float { return my.max_x - my.min_x; }
+	overt size_y() : float { return my.max_y - my.min_y; }
+	overt size_z() : float { return my.max_z - my.min_z; }
+	overt center_x() : float { return (my.min_x + my.max_x) * 0.5; }
+	overt center_y() : float { return (my.min_y + my.max_y) * 0.5; }
+	overt center_z() : float { return (my.min_z + my.max_z) * 0.5; }
+
+	// Longest side of the box.
+	overt longest() : float {
+		return max(my.size_x(), max(my.size_y(), my.size_z()));
+	}
+
+	// Radius of the sphere that encloses the box.
+	overt radius() : float {
+		exists float hx = my.size_x() * 0.5;
+		exists float hy = my.size_y() * 0.5;
+		exists float hz = my.size_z() * 0.5;
+		return sqrt(hx * hx + hy * hy + hz * hz);
+	}
+
+	overt contains(float x, float y, float z) : bool {
+		if (x < my.min_x || x > my.max_x) { return false; }
+		if (y < my.min_y || y > my.max_y) { return false; }
+		if (z < my.min_z || z > my.max_z) { return false; }
+		return true;
+	}
+}
+
+overt make_cube() : Mesh {
+	exists Mesh m = new Mesh();
+	m.add_vert(-1.0, -1.0, -1.0); // 0
+	m.add_vert( 1.0, -1.0, -1.0); // 1
+	m.add_vert( 1.0,  1.0, -1.0); // 2
+	m.add_vert(-1.0,  1.0, -1.0); // 3
+	m.add_vert(-1.0, -1.0,  1.0); // 4
+	m.add_vert( 1.0, -1.0,  1.0); // 5
+	m.add_vert( 1.0,  1.0,  1.0); // 6
+	m.add_vert(-1.0,  1.0,  1.0); // 7
+
+	m.add_tri(0, 2, 1, 235, 85, 85);
+	m.add_tri(0, 3, 2, 235, 85, 85);
+	m.add_tri(5, 7, 4, 85, 210, 115);
+	m.add_tri(5, 6, 7, 85, 210, 115);
+	m.add_tri(4, 3, 0, 85, 145, 240);
+	m.add_tri(4, 7, 3, 85, 145, 240);
+	m.add_tri(1, 6, 5, 240, 200, 75);
+	m.add_tri(1, 2, 6, 240, 200, 75);
+	m.add_tri(3, 6, 2, 195, 105, 235);
+	m.add_tri(3, 7, 6, 195, 105, 235);
+	m.add_tri(4, 1, 5, 85, 215, 215);
+	m.add_tri(4, 0, 1, 85, 215, 215);
+
+	return m;
+}
+
+// Helper: linearly interpolates between two Vec3s at z = near_z
+overt intersect_near(Vec3 a, Vec3 b, float near_z) : Vec3 {
+	exists float t = (near_z - a.z) / (b.z - a.z);
+	return new Vec3(
+		a.x + t * (b.x - a.x),
+		a.y + t * (b.y - a.y),
+		near_z
+	);
+}
+
+overt skeleton Renderer {
+	overt int width;
+	overt int height;
+	overt float fov;
+	overt float[] zbuf;
+	overt Vec3 light_dir;
+
+	overt Renderer(int w, int h, float fov_deg) {
+		my.width = w;
+		my.height = h;
+		my.fov = 1.0 / tan(rad(fov_deg * 0.5));
+		my.zbuf = [];
+		exists int total = w * h;
+		forall i in range(0, total) {
+			my.zbuf.push(1000000.0);
+		}
+		my.light_dir = new Vec3(0.0, 1.0, 0.0);
+		my.set_light(0.4, 0.8, -0.7);
+	}
+
+	overt clear(int r, int g, int b) : void {
+		gfx_clear(r, g, b, 255);
+		my.zbuf.fill(1000000.0);
+	}
+
+	// Points the light somewhere else.  The direction is normalised, so the
+	// caller can pass a raw direction (0, -1, 0.5) and not care about length.
+	overt set_light(float lx, float ly, float lz) : void {
+		exists Vec3 raw = new Vec3(lx, ly, lz);
+		exists Vec3 n = vec3_norm(raw);
+		vec3_copy_into(my.light_dir, n);
+		free(raw);
+		free(n);
+	}
+
+	overt draw_tri_2d(
+		float x0, float y0, float z0,
+		float x1, float y1, float z1,
+		float x2, float y2, float z2,
+		int r, int g, int b
+	) : void {
+		exists float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+		if (abs(area) < 0.0001) { return; }
+
+		exists int min_x = clamp(floor(min(x0, min(x1, x2))), 0, my.width - 1);
+		exists int max_x = clamp(ceil(max(x0, max(x1, x2))), 0, my.width - 1);
+		exists int min_y = clamp(floor(min(y0, min(y1, y2))), 0, my.height - 1);
+		exists int max_y = clamp(ceil(max(y0, max(y1, y2))), 0, my.height - 1);
+
+		exists float inv_area = 1.0 / area;
+		exists int w = my.width;
+
+		// Edge step deltas so we only add instead of multiplying per pixel
+		exists float dy0 = (y1 - y2) * inv_area;
+		exists float dy1 = (y2 - y0) * inv_area;
+		exists float dx0 = (x2 - x1) * inv_area;
+		exists float dx1 = (x0 - x2) * inv_area;
+
+		exists float start_fx = to_float(min_x) + 0.5;
+		exists float start_fy = to_float(min_y) + 0.5;
+
+		exists float row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
+		exists float row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
+
+		for (exists int py = min_y; py <= max_y; py++) {
+			exists float w0 = row_w0;
+			exists float w1 = row_w1;
+			exists int row_off = py * w;
+			exists int span_start = -1;
+
+			for (exists int px = min_x; px <= max_x; px++) {
+				exists float w2 = 1.0 - w0 - w1;
+				exists bool drew = false;
+
+				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+					exists float depth = w0 * z0 + w1 * z1 + w2 * z2;
+					exists int idx = row_off + px;
+					if (depth < my.zbuf[idx]) {
+						my.zbuf[idx] = depth;
+						drew = true;
+						if (span_start < 0) {
+							span_start = px;
+						}
+					}
+				}
+
+				if (!drew && span_start >= 0) {
+					gfx_line(span_start, py, px - 1, py, r, g, b, 255);
+					span_start = -1;
+				}
+
+				w0 = w0 + dy0;
+				w1 = w1 + dy1;
+			}
+
+			if (span_start >= 0) {
+				gfx_line(span_start, py, max_x, py, r, g, b, 255);
+			}
+
+			row_w0 = row_w0 + dx0;
+			row_w1 = row_w1 + dx1;
+		}
+	}
+
+
+	// Projects and rasterizes a single already-clipped view-space triangle
+	overt project_and_draw_tri(Vec3 v0, Vec3 v1, Vec3 v2, int r, int g, int b) : void {
+		exists float half_w = to_float(my.width) * 0.5;
+		exists float half_h = to_float(my.height) * 0.5;
+		exists float aspect = to_float(my.height) / to_float(my.width);
+
+		exists float sx0 = (v0.x * my.fov * aspect / v0.z + 1.0) * half_w;
+		exists float sy0 = (1.0 - v0.y * my.fov / v0.z) * half_h;
+		exists float sx1 = (v1.x * my.fov * aspect / v1.z + 1.0) * half_w;
+		exists float sy1 = (1.0 - v1.y * my.fov / v1.z) * half_h;
+		exists float sx2 = (v2.x * my.fov * aspect / v2.z + 1.0) * half_w;
+		exists float sy2 = (1.0 - v2.y * my.fov / v2.z) * half_h;
+
+		my.draw_tri_2d(sx0, sy0, v0.z, sx1, sy1, v1.z, sx2, sy2, v2.z, r, g, b);
+	}
+
+	// Clips a view-space triangle against z = 0.2 (producing 0, 1, or 2 triangles) and draws it
+	overt clip_and_draw_tri(Vec3 v0, Vec3 v1, Vec3 v2, int base_r, int base_g, int base_b) : void {
+		exists float near_z = 0.2;
+		exists bool in0 = v0.z >= near_z;
+		exists bool in1 = v1.z >= near_z;
+		exists bool in2 = v2.z >= near_z;
+
+		// All 3 behind near plane -> reject
+		if (!in0 && !in1 && !in2) { return; }
+
+		// Surface normal, backface cull and shading, all in scalars.  This
+		// runs once per triangle per frame, so it must not allocate: the
+		// vec3_* helpers would build and free four Vec3s here.
+		exists float ax = v1.x - v0.x;
+		exists float ay = v1.y - v0.y;
+		exists float az = v1.z - v0.z;
+		exists float bx = v2.x - v0.x;
+		exists float by = v2.y - v0.y;
+		exists float bz = v2.z - v0.z;
+
+		exists float nx = ay * bz - az * by;
+		exists float ny = az * bx - ax * bz;
+		exists float nz = ax * by - ay * bx;
+
+		exists float nlen = sqrt(nx * nx + ny * ny + nz * nz);
+		if (nlen < 0.0000001) {
+			return;   // degenerate triangle, no normal to shade with
+		}
+		nx = nx / nlen;
+		ny = ny / nlen;
+		nz = nz / nlen;
+
+		// Cull anything facing away from the camera.  In view space the
+		// camera sits at the origin, so `dot(n, v0)` is the facing test.
+		if (nx * v0.x + ny * v0.y + nz * v0.z >= 0.0) {
+			return;
+		}
+
+		exists float shade = clamp(nx * my.light_dir.x + ny * my.light_dir.y + nz * my.light_dir.z, 0.18, 1.0);
+		exists int r = to_int(to_float(base_r) * shade);
+		exists int g = to_int(to_float(base_g) * shade);
+		exists int b = to_int(to_float(base_b) * shade);
+
+		// Case 1: All 3 vertices in front
+		if (in0 && in1 && in2) {
+			my.project_and_draw_tri(v0, v1, v2, r, g, b);
+			return;
+		}
+
+		// Case 2: Only 1 vertex in front -> clip into 1 smaller triangle
+		if (in0 && !in1 && !in2) {
+			exists Vec3 p1 = intersect_near(v0, v1, near_z);
+			exists Vec3 p2 = intersect_near(v0, v2, near_z);
+			my.project_and_draw_tri(v0, p1, p2, r, g, b);
+			free(p1);
+			free(p2);
+			return;
+		}
+		if (in1 && !in0 && !in2) {
+			exists Vec3 p0 = intersect_near(v1, v0, near_z);
+			exists Vec3 p2 = intersect_near(v1, v2, near_z);
+			my.project_and_draw_tri(p0, v1, p2, r, g, b);
+			free(p0);
+			free(p2);
+			return;
+		}
+		if (in2 && !in0 && !in1) {
+			exists Vec3 p0 = intersect_near(v2, v0, near_z);
+			exists Vec3 p1 = intersect_near(v2, v1, near_z);
+			my.project_and_draw_tri(p0, p1, v2, r, g, b);
+			free(p0);
+			free(p1);
+			return;
+		}
+
+		// Case 3: 2 vertices in front -> clip quad into 2 triangles
+		if (!in0 && in1 && in2) {
+			exists Vec3 p01 = intersect_near(v0, v1, near_z);
+			exists Vec3 p02 = intersect_near(v0, v2, near_z);
+			my.project_and_draw_tri(p01, v1, v2, r, g, b);
+			my.project_and_draw_tri(p01, v2, p02, r, g, b);
+			free(p01);
+			free(p02);
+			return;
+		}
+		if (!in1 && in0 && in2) {
+			exists Vec3 p10 = intersect_near(v1, v0, near_z);
+			exists Vec3 p12 = intersect_near(v1, v2, near_z);
+			my.project_and_draw_tri(v0, p10, p12, r, g, b);
+			my.project_and_draw_tri(v0, p12, v2, r, g, b);
+			free(p10);
+			free(p12);
+			return;
+		}
+		if (!in2 && in0 && in1) {
+			exists Vec3 p20 = intersect_near(v2, v0, near_z);
+			exists Vec3 p21 = intersect_near(v2, v1, near_z);
+			my.project_and_draw_tri(v0, v1, p21, r, g, b);
+			my.project_and_draw_tri(v0, p21, p20, r, g, b);
+			free(p20);
+			free(p21);
+			return;
+		}
+	}
+
+	// Renders using pre-transformed view-space vertex buffer [x, y, z, ...]
+	overt render_transformed(Mesh mesh, float[] view_verts) : void {
+		exists int tri_count = mesh.tris.len / 3;
+		// three scratch vertices for the whole mesh: a frame allocates nothing
+		exists Vec3 v0 = new Vec3(0.0, 0.0, 0.0);
+		exists Vec3 v1 = new Vec3(0.0, 0.0, 0.0);
+		exists Vec3 v2 = new Vec3(0.0, 0.0, 0.0);
+
+		forall t in range(0, tri_count) {
+			exists int i0 = mesh.tris[t * 3] * 3;
+			exists int i1 = mesh.tris[t * 3 + 1] * 3;
+			exists int i2 = mesh.tris[t * 3 + 2] * 3;
+
+			v0.x = view_verts[i0];
+			v0.y = view_verts[i0 + 1];
+			v0.z = view_verts[i0 + 2];
+			v1.x = view_verts[i1];
+			v1.y = view_verts[i1 + 1];
+			v1.z = view_verts[i1 + 2];
+			v2.x = view_verts[i2];
+			v2.y = view_verts[i2 + 1];
+			v2.z = view_verts[i2 + 2];
+
+			my.clip_and_draw_tri(v0, v1, v2, mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]);
+		}
+
+		free(v0);
+		free(v1);
+		free(v2);
+	}
+
+	// Transforms each vertex by `model_view` and rasterizes the triangle.
+	// The matrix entries are hoisted into scalars and the three scratch
+	// vertices are reused, so rendering a mesh allocates nothing at all.
+	overt render_mesh(Mesh mesh, Mat4 model_view) : void {
+		exists int tri_count = mesh.tris.len / 3;
+		exists float m0 = model_view.m[0];
+		exists float m1 = model_view.m[1];
+		exists float m2 = model_view.m[2];
+		exists float m3 = model_view.m[3];
+		exists float m4 = model_view.m[4];
+		exists float m5 = model_view.m[5];
+		exists float m6 = model_view.m[6];
+		exists float m7 = model_view.m[7];
+		exists float m8 = model_view.m[8];
+		exists float m9 = model_view.m[9];
+		exists float m10 = model_view.m[10];
+		exists float m11 = model_view.m[11];
+
+		exists Vec3 v0 = new Vec3(0.0, 0.0, 0.0);
+		exists Vec3 v1 = new Vec3(0.0, 0.0, 0.0);
+		exists Vec3 v2 = new Vec3(0.0, 0.0, 0.0);
+		for (exists int t = 0; t < tri_count; t++) {
+			exists int i0 = mesh.tris[t * 3] * 3;
+			exists int i1 = mesh.tris[t * 3 + 1] * 3;
+			exists int i2 = mesh.tris[t * 3 + 2] * 3;
+
+			exists float x = mesh.verts[i0];
+			exists float y = mesh.verts[i0 + 1];
+			exists float z = mesh.verts[i0 + 2];
+			v0.x = m0 * x + m1 * y + m2 * z + m3;
+			v0.y = m4 * x + m5 * y + m6 * z + m7;
+			v0.z = m8 * x + m9 * y + m10 * z + m11;
+
+			x = mesh.verts[i1];
+			y = mesh.verts[i1 + 1];
+			z = mesh.verts[i1 + 2];
+			v1.x = m0 * x + m1 * y + m2 * z + m3;
+			v1.y = m4 * x + m5 * y + m6 * z + m7;
+			v1.z = m8 * x + m9 * y + m10 * z + m11;
+
+			x = mesh.verts[i2];
+			y = mesh.verts[i2 + 1];
+			z = mesh.verts[i2 + 2];
+			v2.x = m0 * x + m1 * y + m2 * z + m3;
+			v2.y = m4 * x + m5 * y + m6 * z + m7;
+			v2.z = m8 * x + m9 * y + m10 * z + m11;
+
+			my.clip_and_draw_tri(v0, v1, v2, mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]);
+		}
+
+		free(v0);
+		free(v1);
+		free(v2);
+	}
+}
+
+// ===========================================================================
+// 2. MESHES
+// ===========================================================================
+
+
+overt mat4_scale(float sx, float sy, float sz) : Mat4 {
+	exists Mat4 out = new Mat4();
+	out.m[0] = sx;
+	out.m[5] = sy;
+	out.m[10] = sz;
+	return out;
+}
+
+overt skeleton Camera3D {
+	overt float x;
+	overt float y;
+	overt float z;
+	overt float yaw;
+	overt float pitch;
+
+	overt Mat4 view_mat;   // scratch, rebuilt by view()
+
+	overt Camera3D(float cx, float cy, float cz) {
+		my.x = cx;
+		my.y = cy;
+		my.z = cz;
+		my.yaw = 0.0;
+		my.pitch = 0.0;
+		my.view_mat = new Mat4();
+	}
+
+	// Rebuilds my.view_mat in place and hands it back.  Same matrix as
+	// view_matrix(), written straight from the five numbers instead of
+	// multiplying three fresh Mat4s, so calling it every frame costs
+	// nothing.  The result belongs to the camera - do not free it.
+	overt view() : Mat4 {
+		exists float ca = cos(my.pitch);
+		exists float sa = -sin(my.pitch);
+		exists float cb = cos(my.yaw);
+		exists float sb = -sin(my.yaw);
+
+		my.view_mat.m[0] = cb;
+		my.view_mat.m[1] = 0.0;
+		my.view_mat.m[2] = sb;
+		my.view_mat.m[3] = -(cb * my.x + sb * my.z);
+		my.view_mat.m[4] = sa * sb;
+		my.view_mat.m[5] = ca;
+		my.view_mat.m[6] = -sa * cb;
+		my.view_mat.m[7] = -(sa * sb * my.x + ca * my.y - sa * cb * my.z);
+		my.view_mat.m[8] = -ca * sb;
+		my.view_mat.m[9] = sa;
+		my.view_mat.m[10] = ca * cb;
+		my.view_mat.m[11] = -(-ca * sb * my.x + sa * my.y + ca * cb * my.z);
+		my.view_mat.m[12] = 0.0;
+		my.view_mat.m[13] = 0.0;
+		my.view_mat.m[14] = 0.0;
+		my.view_mat.m[15] = 1.0;
+		return my.view_mat;
+	}
+
+	// Moves forward/backward along the camera's horizontal facing direction
+	overt move_forward(float dist) : void {
+		my.x = my.x + sin(my.yaw) * dist;
+		my.z = my.z + cos(my.yaw) * dist;
+	}
+
+	// Strafes right/left perpendicular to the camera's horizontal facing direction
+	overt move_right(float dist) : void {
+		my.x = my.x + cos(my.yaw) * dist;
+		my.z = my.z - sin(my.yaw) * dist;
+	}
+
+	overt eye() : Vec3 {
+		return new Vec3(my.x, my.y, my.z);
+	}
+
+	// The unit vector the camera is looking along, pitch included.
+	// This is the same direction move_forward() travels.
+	overt forward() : Vec3 {
+		exists float cp = cos(my.pitch);
+		return new Vec3(sin(my.yaw) * cp, -sin(my.pitch), cos(my.yaw) * cp);
+	}
+
+	// Same as forward(), written into a Vec3 you already own - for the
+	// per-frame paths that must not allocate.
+	overt write_forward(Vec3 dst) : void {
+		exists float cp = cos(my.pitch);
+		dst.x = sin(my.yaw) * cp;
+		dst.y = -sin(my.pitch);
+		dst.z = cos(my.yaw) * cp;
+	}
+
+	// The unit vector pointing out of the camera's right side.
+	overt right() : Vec3 {
+		return new Vec3(cos(my.yaw), 0.0, -sin(my.yaw));
+	}
+
+	overt set_pos(float nx, float ny, float nz) : void {
+		my.x = nx;
+		my.y = ny;
+		my.z = nz;
+	}
+
+	// Turns the camera so it looks at a world point.
+	overt look_at(float tx, float ty, float tz) : void {
+		exists float dx = tx - my.x;
+		exists float dy = ty - my.y;
+		exists float dz = tz - my.z;
+		exists float flat = sqrt(dx * dx + dz * dz);
+		if (flat > 0.000001) {
+			my.yaw = atan2(dx, dz);
+		}
+		if (flat > 0.000001 || dy != 0.0) {
+			my.pitch = -atan2(dy, flat);
+		}
+	}
+
+	// Builds the View matrix (inverse camera transform)
+	overt view_matrix() : Mat4 {
+		exists Mat4 trans = mat4_translate(-my.x, -my.y, -my.z);
+		exists Mat4 ry = mat4_rot_y(-my.yaw);
+		exists Mat4 rx = mat4_rot_x(-my.pitch);
+		exists Mat4 rot = mat4_mul(rx, ry);
+		exists Mat4 view = mat4_mul(rot, trans);
+		free(trans);
+		free(ry);
+		free(rx);
+		free(rot);
+		return view;
+	}
+}
+
+overt skeleton Entity3D {
+	overt float x;
+	overt float y;
+	overt float z;
+	overt float rx;
+	overt float ry;
+	overt float rz;
+	overt float sx;
+	overt float sy;
+	overt float sz;
+	overt float half_w;
+	overt float half_h;
+	overt float half_d;
+	overt Mat4 mat;   // scratch: this entity's model matrix
+	overt Mat4 mv;    // scratch: model * view, what the rasterizer eats
+
+	overt Entity3D(float px, float py, float pz) {
+		my.x = px;
+		my.y = py;
+		my.z = pz;
+		my.rx = 0.0;
+		my.ry = 0.0;
+		my.rz = 0.0;
+		my.sx = 1.0;
+		my.sy = 1.0;
+		my.sz = 1.0;
+		my.half_w = 1.0;
+		my.half_h = 1.0;
+		my.half_d = 1.0;
+		my.mat = new Mat4();
+		my.mv = new Mat4();
+	}
+
+	overt set_scale(float s) : void {
+		my.sx = s;
+		my.sy = s;
+		my.sz = s;
+		my.half_w = s;
+		my.half_h = s;
+		my.half_d = s;
+	}
+
+	overt set_collider(float hw, float hh, float hd) : void {
+		my.half_w = hw;
+		my.half_h = hh;
+		my.half_d = hd;
+	}
+
+	// Turns the entity to face a point on the ground plane.  `ry` is a yaw
+	// about +Y, so the entity's +Z side ends up pointing at the target.
+	overt face(float tx, float tz) : void {
+		exists float dx = tx - my.x;
+		exists float dz = tz - my.z;
+		if (abs(dx) > 0.000001 || abs(dz) > 0.000001) {
+			my.ry = atan2(dx, dz);
+		}
+	}
+
+	overt distance_to(Entity3D other) : float {
+		exists float dx = other.x - my.x;
+		exists float dy = other.y - my.y;
+		exists float dz = other.z - my.z;
+		return sqrt(dx * dx + dy * dy + dz * dz);
+	}
+
+	overt overlaps(Entity3D other) : bool {
+		if (abs(my.x - other.x) > (my.half_w + other.half_w)) { return false; }
+		if (abs(my.y - other.y) > (my.half_h + other.half_h)) { return false; }
+		if (abs(my.z - other.z) > (my.half_d + other.half_d)) { return false; }
+		return true;
+	}
+
+	// Writes the model matrix straight into my.mat: T * Rz * Ry * Rx * S,
+	// expanded so that no Mat4 is allocated.  Same numbers as
+	// model_matrix(), 1/9th the garbage.  Call it after moving the entity.
+	overt update_matrix() : void {
+		exists float ca = cos(my.rx);
+		exists float sa = sin(my.rx);
+		exists float cb = cos(my.ry);
+		exists float sb = sin(my.ry);
+		exists float cc = cos(my.rz);
+		exists float sc = sin(my.rz);
+
+		exists float r00 = cc * cb;
+		exists float r01 = cc * sb * sa - sc * ca;
+		exists float r02 = cc * sb * ca + sc * sa;
+		exists float r10 = sc * cb;
+		exists float r11 = sc * sb * sa + cc * ca;
+		exists float r12 = sc * sb * ca - cc * sa;
+		exists float r20 = -sb;
+		exists float r21 = cb * sa;
+		exists float r22 = cb * ca;
+
+		my.mat.m[0] = r00 * my.sx;
+		my.mat.m[1] = r01 * my.sy;
+		my.mat.m[2] = r02 * my.sz;
+		my.mat.m[3] = my.x;
+		my.mat.m[4] = r10 * my.sx;
+		my.mat.m[5] = r11 * my.sy;
+		my.mat.m[6] = r12 * my.sz;
+		my.mat.m[7] = my.y;
+		my.mat.m[8] = r20 * my.sx;
+		my.mat.m[9] = r21 * my.sy;
+		my.mat.m[10] = r22 * my.sz;
+		my.mat.m[11] = my.z;
+		my.mat.m[12] = 0.0;
+		my.mat.m[13] = 0.0;
+		my.mat.m[14] = 0.0;
+		my.mat.m[15] = 1.0;
+	}
+
+	// Draws a mesh through this entity's transform, using a view matrix the
+	// caller already built (cam.view()).  Allocates nothing at all.
+	overt draw_view(Renderer ren, Mesh mesh, Mat4 view) : void {
+		my.update_matrix();
+		// Indexed through the fields on purpose: assigning an array to a
+		// local copies it, which would defeat the whole point of this path.
+		for (exists int r = 0; r < 4; r++) {
+			for (exists int c = 0; c < 4; c++) {
+				exists float sum = 0.0;
+				for (exists int k = 0; k < 4; k++) {
+					sum = sum + view.m[r * 4 + k] * my.mat.m[k * 4 + c];
+				}
+				my.mv.m[r * 4 + c] = sum;
+			}
+		}
+		ren.render_mesh(mesh, my.mv);
+	}
+
+	overt model_matrix() : Mat4 {
+		exists Mat4 sc = mat4_scale(my.sx, my.sy, my.sz);
+		exists Mat4 mrx = mat4_rot_x(my.rx);
+		exists Mat4 mry = mat4_rot_y(my.ry);
+		exists Mat4 mrz = mat4_rot_z(my.rz);
+		exists Mat4 rxy = mat4_mul(mry, mrx);
+		exists Mat4 rxyz = mat4_mul(mrz, rxy);
+		exists Mat4 tr = mat4_translate(my.x, my.y, my.z);
+
+		exists Mat4 tr_rot = mat4_mul(tr, rxyz);
+		exists Mat4 model = mat4_mul(tr_rot, sc);
+
+		free(sc);
+		free(mrx);
+		free(mry);
+		free(mrz);
+		free(rxy);
+		free(rxyz);
+		free(tr);
+		free(tr_rot);
+		return model;
+	}
+
+	overt draw(Renderer ren, Mesh mesh, Camera3D cam) : void {
+		my.draw_view(ren, mesh, cam.view());
+	}
+}
+
+overt make_pyramid() : Mesh {
+	exists Mesh m = new Mesh();
+	m.add_vert( 0.0,  1.0,  0.0); // 0: apex
+	m.add_vert(-1.0, -1.0, -1.0); // 1
+	m.add_vert( 1.0, -1.0, -1.0); // 2
+	m.add_vert( 1.0, -1.0,  1.0); // 3
+	m.add_vert(-1.0, -1.0,  1.0); // 4
+
+	// Sides
+	m.add_tri(0, 1, 2, 245, 175, 65);
+	m.add_tri(0, 2, 3, 230, 140, 50);
+	m.add_tri(0, 3, 4, 210, 115, 45);
+	m.add_tri(0, 4, 1, 235, 160, 60);
+	// Base
+	m.add_tri(1, 4, 3, 120, 90, 60);
+	m.add_tri(1, 3, 2, 120, 90, 60);
+
+	return m;
+}
+
+overt make_floor_grid(int tiles, float tile_size) : Mesh {
+	exists Mesh m = new Mesh();
+	exists float half_span = to_float(tiles) * tile_size * 0.5;
+
+	forall gz in range(0, tiles) {
+		forall gx in range(0, tiles) {
+			exists float x0 = -half_span + to_float(gx) * tile_size;
+			exists float z0 = -half_span + to_float(gz) * tile_size;
+			exists float x1 = x0 + tile_size;
+			exists float z1 = z0 + tile_size;
+
+			exists int v0 = m.add_vert(x0, 0.0, z0);
+			exists int v1 = m.add_vert(x1, 0.0, z0);
+			exists int v2 = m.add_vert(x1, 0.0, z1);
+			exists int v3 = m.add_vert(x0, 0.0, z1);
+
+			exists int r = 55;
+			exists int g = 60;
+			exists int b = 72;
+			if (((gx + gz) % 2) == 0) {
+				r = 85;
+				g = 92;
+				b = 108;
+			}
+
+			m.add_tri(v0, v2, v1, r, g, b);
+			m.add_tri(v0, v3, v2, r, g, b);
+		}
+	}
+	return m;
+}
+
+// Loads a Wavefront .obj file (supports 'v x y z' and 'f i0 i1 i2' with 1-based or v/vt/vn indices)
+// Loads a .obj as a plain Mesh in one flat colour.  Kept for callers that
+// just want geometry; load_model() below keeps materials and groups.
+overt load_obj(string path, int r, int g, int b) : Mesh {
+	exists Model md = load_model(path, r, g, b);
+	exists Mesh m = md.take_mesh();
+	m.tint(r, g, b);
+	free(md);
+	return m;
+}
+
+// ===========================================================================
+// 3. GPU
+// ===========================================================================
+
+
+// GPU OpenCL kernels: all parameters must be float so forge() infers a float kernel.
+overt gpu_dot_x(float x, float y, float z, float m0, float m1, float m2, float m3) : float {
+	return m0 * x + m1 * y + m2 * z + m3;
+}
+
+overt gpu_dot_y(float x, float y, float z, float m4, float m5, float m6, float m7) : float {
+	return m4 * x + m5 * y + m6 * z + m7;
+}
+
+overt gpu_dot_z(float x, float y, float z, float m8, float m9, float m10, float m11) : float {
+	return m8 * x + m9 * y + m10 * z + m11;
+}
+
+// Uploads a Mesh's X, Y, Z vertex coordinates into persistent GPU metal buffers
+overt skeleton GpuMesh {
+	overt metal mx;
+	overt metal my_v;
+	overt metal mz;
+	overt int vert_count;
+
+	overt GpuMesh(Mesh mesh) {
+		exists int count = mesh.verts.len / 3;
+		my.vert_count = count;
+
+		exists float[] xs = [];
+		exists float[] ys = [];
+		exists float[] zs = [];
+		forall i in range(0, count) {
+			xs.push(mesh.verts[i * 3]);
+			ys.push(mesh.verts[i * 3 + 1]);
+			zs.push(mesh.verts[i * 3 + 2]);
+		}
+
+		my.mx = metal_of(xs);
+		my.my_v = metal_of(ys);
+		my.mz = metal_of(zs);
+
+		free(xs);
+		free(ys);
+		free(zs);
+	}
+
+	overt destroy() : void {
+		free(my.mx);
+		free(my.my_v);
+		free(my.mz);
+	}
+}
+
+
+// Transforms all vertices on the GPU via blacksmith `forge` and rasterizes the clipped result
+overt gpu_draw_entity(Renderer ren, Entity3D ent, Mesh mesh, GpuMesh gmesh, Camera3D cam) : void {
+	exists Mat4 view = cam.view_matrix();
+	exists Mat4 model = ent.model_matrix();
+	exists Mat4 mv = mat4_mul(view, model);
+
+	exists int n = gmesh.vert_count;
+	exists float[] a0 = []; exists float[] a1 = []; exists float[] a2 = []; exists float[] a3 = [];
+	exists float[] a4 = []; exists float[] a5 = []; exists float[] a6 = []; exists float[] a7 = [];
+	exists float[] a8 = []; exists float[] a9 = []; exists float[] a10 = []; exists float[] a11 = [];
+
+		for (exists int k = 0; k < n; k++) {
+		a0.push(mv.m[0]); a1.push(mv.m[1]); a2.push(mv.m[2]); a3.push(mv.m[3]);
+		a4.push(mv.m[4]); a5.push(mv.m[5]); a6.push(mv.m[6]); a7.push(mv.m[7]);
+		a8.push(mv.m[8]); a9.push(mv.m[9]); a10.push(mv.m[10]); a11.push(mv.m[11]);
+	}
+
+	exists metal mm0 = metal_of(a0); exists metal mm1 = metal_of(a1);
+	exists metal mm2 = metal_of(a2); exists metal mm3 = metal_of(a3);
+	exists metal mm4 = metal_of(a4); exists metal mm5 = metal_of(a5);
+	exists metal mm6 = metal_of(a6); exists metal mm7 = metal_of(a7);
+	exists metal mm8 = metal_of(a8); exists metal mm9 = metal_of(a9);
+	exists metal mm10 = metal_of(a10); exists metal mm11 = metal_of(a11);
+
+	exists metal out_x = forge(gpu_dot_x, gmesh.mx, gmesh.my_v, gmesh.mz, mm0, mm1, mm2, mm3);
+	exists metal out_y = forge(gpu_dot_y, gmesh.mx, gmesh.my_v, gmesh.mz, mm4, mm5, mm6, mm7);
+	exists metal out_z = forge(gpu_dot_z, gmesh.mx, gmesh.my_v, gmesh.mz, mm8, mm9, mm10, mm11);
+
+	exists float[] vx = thaw(out_x);
+	exists float[] vy = thaw(out_y);
+	exists float[] vz = thaw(out_z);
+
+	exists float[] view_verts = [];
+	forall i in range(0, n) {
+		view_verts.push(vx[i]);
+		view_verts.push(vy[i]);
+		view_verts.push(vz[i]);
+	}
+
+	ren.render_transformed(mesh, view_verts);
+
+	free(view_verts);
+	free(vx); free(vy); free(vz);
+	free(out_x); free(out_y); free(out_z);
+	free(mm0); free(mm1); free(mm2); free(mm3);
+	free(mm4); free(mm5); free(mm6); free(mm7);
+	free(mm8); free(mm9); free(mm10); free(mm11);
+	free(a0); free(a1); free(a2); free(a3);
+	free(a4); free(a5); free(a6); free(a7);
+	free(a8); free(a9); free(a10); free(a11);
+	free(view); free(model); free(mv);
+}
+
+// Procedural high-poly Torus Knot generator (great for testing GPU vertex throughput)
+overt make_torus_knot(int steps, int sides, float r_major, float r_minor) : Mesh {
+	exists Mesh m = new Mesh();
+	exists float two_pi = pi() * 2.0;
+
+	forall i in range(0, steps) {
+		exists float u = (to_float(i) / to_float(steps)) * two_pi;
+		exists float u_next = (to_float(i + 1) / to_float(steps)) * two_pi;
+
+		exists float cx = (r_major + cos(3.0 * u) * 0.5) * cos(2.0 * u);
+		exists float cy = sin(3.0 * u) * 0.6;
+		exists float cz = (r_major + cos(3.0 * u) * 0.5) * sin(2.0 * u);
+
+		exists float nx = (r_major + cos(3.0 * u_next) * 0.5) * cos(2.0 * u_next);
+		exists float ny = sin(3.0 * u_next) * 0.6;
+		exists float nz = (r_major + cos(3.0 * u_next) * 0.5) * sin(2.0 * u_next);
+
+		exists Vec3 p = new Vec3(cx, cy, cz);
+		exists Vec3 pn = new Vec3(nx, ny, nz);
+		exists Vec3 tang_raw = vec3_sub(pn, p);
+		exists Vec3 tang = vec3_norm(tang_raw);
+		exists Vec3 up = new Vec3(0.0, 1.0, 0.0);
+		exists Vec3 side_raw = vec3_cross(tang, up);
+		exists Vec3 side = vec3_norm(side_raw);
+		exists Vec3 binorm = vec3_cross(side, tang);
+
+		forall j in range(0, sides) {
+			exists float v = (to_float(j) / to_float(sides)) * two_pi;
+			exists float cv = cos(v) * r_minor;
+			exists float sv = sin(v) * r_minor;
+
+			exists float vx = cx + side.x * cv + binorm.x * sv;
+			exists float vy = cy + side.y * cv + binorm.y * sv;
+			exists float vz = cz + side.z * cv + binorm.z * sv;
+			m.add_vert(vx, vy, vz);
+		}
+
+		free(p); free(pn); free(tang_raw); free(tang);
+		free(up); free(side_raw); free(side); free(binorm);
+	}
+
+	forall i in range(0, steps) {
+		exists int i_next = (i + 1) % steps;
+		forall j in range(0, sides) {
+			exists int j_next = (j + 1) % sides;
+			exists int v00 = i * sides + j;
+			exists int v10 = i_next * sides + j;
+			exists int v11 = i_next * sides + j_next;
+			exists int v01 = i * sides + j_next;
+
+			exists int cr = 110 + to_int(sin(to_float(i) * 0.1) * 90.0);
+			exists int cg = 160 + to_int(cos(to_float(j) * 0.5) * 70.0);
+			exists int cb = 230;
+
+			m.add_tri(v00, v10, v11, cr, cg, cb);
+			m.add_tri(v00, v11, v01, cr, cg, cb);
+		}
+	}
+
+	return m;
+}
+
+// ===========================================================================
+// 4. HUD
+// ===========================================================================
+
+
+// Returns a 35-char 5x7 bitmap pattern ('#' = on, '.' = off) for an ASCII character
+overt glyph_5x7(int ch) : string {
+	// Uppercase letters (65..90)
+	if (ch == 65) { return ".###.#...######...##...##...##...#."; } // A
+	if (ch == 66) { return "#####...##...######...##...######.."; } // B
+	if (ch == 67) { return ".####...##....#....#....#...#.####."; } // C
+	if (ch == 68) { return "#####...##...##...##...##...######."; } // D
+	if (ch == 69) { return "######....#....####.#....#....#####"; } // E
+	if (ch == 70) { return "######....#....####.#....#....#...."; } // F
+	if (ch == 71) { return ".####...##....#..###...##...#.####."; } // G
+	if (ch == 72) { return "#...##...##...#######...##...##...#"; } // H
+	if (ch == 73) { return ".###...#....#....#....#....#...###."; } // I
+	if (ch == 74) { return "..####...#....#....##...##...#.###."; } // J
+	if (ch == 75) { return "#...##..#.#.#..##...#.#..#..#.#...#"; } // K
+	if (ch == 76) { return "#....#....#....#....#....#....#####"; } // L
+	if (ch == 77) { return "#...###.###.#.##.#.##...##...##...#"; } // M
+	if (ch == 78) { return "#...###..##.#.##..###...##...##...#"; } // N
+	if (ch == 79) { return ".###.#...##...##...##...##...#.###."; } // O
+	if (ch == 80) { return "#####...##...######.#....#....#...."; } // P
+	if (ch == 81) { return ".###.#...##...##...##.#.##..#.####."; } // Q
+	if (ch == 82) { return "#####...##...######.#..#..#..##...#"; } // R
+	if (ch == 83) { return ".####...##.....###.....#...#.####.."; } // S
+	if (ch == 84) { return "#####..#....#....#....#....#....#.."; } // T
+	if (ch == 85) { return "#...##...##...##...##...##...#.###."; } // U
+	if (ch == 86) { return "#...##...##...##...#.#.#..#.#...#.."; } // V
+	if (ch == 87) { return "#...##...##...##.#.##.#.###.###...#"; } // W
+	if (ch == 88) { return "#...#.#.#...#....#....#...#.#.#...#"; } // X
+	if (ch == 89) { return "#...#.#.#...#....#....#....#....#.."; } // Y
+	if (ch == 90) { return "#####....#...#...#...#...#....#####"; } // Z
+
+	// Digits (48..57)
+	if (ch == 48) { return ".###.#..###.##.#.##.##..##...#.###."; } // 0
+	if (ch == 49) { return "..#...##....#....#....#....#..#####"; } // 1
+	if (ch == 50) { return ".###.#...#....#..##..#...#....#####"; } // 2
+	if (ch == 51) { return "#####....#...#..##.....##...#.###.."; } // 3
+	if (ch == 52) { return "...#...##..#.#.#..#######....#....#"; } // 4
+	if (ch == 53) { return "######....####.....#....##...#.###."; } // 5
+	if (ch == 54) { return ".###.#....#....####.#...##...#.###."; } // 6
+	if (ch == 55) { return "#####....#...#...#...#....#....#..."; } // 7
+	if (ch == 56) { return ".###.#...##...#.###.#...##...#.###."; } // 8
+	if (ch == 57) { return ".###.#...##...#.####....#....#.###."; } // 9
+
+	// Punctuation & symbols
+	if (ch == 58) { return "......###..###.......###..###......"; } // :
+	if (ch == 46) { return "..........................###..###."; } // .
+	if (ch == 44) { return ".....................###..###...#.."; } // ,
+	if (ch == 45) { return "...............#####..............."; } // -
+	if (ch == 43) { return ".......#....#..#####..#....#......."; } // +
+	if (ch == 47) { return "....#...#...#...#...#...#...#......"; } // /
+	if (ch == 33) { return "..#....#....#....#....#.........#.."; } // !
+	if (ch == 63) { return ".###.#...#....#..##...#.........#.."; } // ?
+	if (ch == 40) { return "...#...#...#....#....#....#....#..."; } // (
+	if (ch == 41) { return ".#....#....#....#....#...#...#....."; } // )
+	if (ch == 91) { return ".###..#....#....#....#....#....###."; } // [
+	if (ch == 93) { return ".###....#....#....#....#....#..###."; } // ]
+	if (ch == 61) { return "..........#####.....#####.........."; } // =
+	if (ch == 37) { return "##..#.##.#...#...#...#...#.##.#..##"; } // %
+
+	return "..................................."; // space / fallback
+}
+
+// Draws crisp 5x7 bitmap text at (x, y) with pixel scale `scale` (1 = 5x7px, 2 = 10x14px)
+overt draw_text(int x, int y, string text, int scale, int r, int g, int b) : void {
+	exists string up = text.upper();
+	exists int cx = x;
+	exists int cy = y;
+	exists int advance = 6 * scale;
+	exists int line_h = 9 * scale;
+
+	for (exists int i = 0; i < up.len; i++) {
+		exists int ch = up.byte_at(i);
+		if (ch == 10) {
+			cx = x;
+			cy = cy + line_h;
+		} else {
+			if (ch != 32) {
+				exists string pat = glyph_5x7(ch);
+				for (exists int row = 0; row < 7; row++) {
+					for (exists int col = 0; col < 5; col++) {
+						if (pat.byte_at(row * 5 + col) == 35) {
+							gfx_rect(cx + col * scale, cy + row * scale, scale, scale, r, g, b, 255);
+						}
+					}
+				}
+			}
+			cx = cx + advance;
+		}
+	}
+	free(up);
+}
+
+// Draws a dark HUD backing box with a subtle 1px border
+overt draw_hud_panel(int x, int y, int w, int h) : void {
+	gfx_rect(x, y, w, h, 12, 15, 22, 210);
+	gfx_line(x, y, x + w, y, 70, 85, 115, 255);
+	gfx_line(x, y + h, x + w, y + h, 70, 85, 115, 255);
+	gfx_line(x, y, x, y + h, 70, 85, 115, 255);
+	gfx_line(x + w, y, x + w, y + h, 70, 85, 115, 255);
+}
+
+// Draws a centered + reticle on screen
+overt draw_crosshair(int screen_w, int screen_h, int r, int g, int b) : void {
+	exists int cx = screen_w / 2;
+	exists int cy = screen_h / 2;
+	gfx_line(cx - 6, cy, cx - 2, cy, r, g, b, 255);
+	gfx_line(cx + 2, cy, cx + 6, cy, r, g, b, 255);
+	gfx_line(cx, cy - 6, cx, cy - 2, r, g, b, 255);
+	gfx_line(cx, cy + 2, cx, cy + 6, r, g, b, 255);
+}
+
+// ===========================================================================
+// 5. COLLISION
+// ===========================================================================
+//
+// Every entity carries a box: half_w, half_h, half_d around its position.
+// `push_out_of` separates two boxes on the axis of least penetration,
+// `move_and_slide` is the per-axis mover built on it, and `ray_hits_entity`
+// is a slab test for picking.
+
+// Pushes `mover` out of `solid` along the minimum penetration axis (returns true if collided)
+overt push_out_of(Entity3D mover, Entity3D solid) : bool {
+	if (!mover.overlaps(solid)) {
+		return false;
+	}
+
+	exists float dx = mover.x - solid.x;
+	exists float dy = mover.y - solid.y;
+	exists float dz = mover.z - solid.z;
+
+	exists float pen_x = (mover.half_w + solid.half_w) - abs(dx);
+	exists float pen_y = (mover.half_h + solid.half_h) - abs(dy);
+	exists float pen_z = (mover.half_d + solid.half_d) - abs(dz);
+
+	if (pen_x <= pen_y && pen_x <= pen_z) {
+		if (dx >= 0.0) { mover.x = mover.x + pen_x; }
+		else { mover.x = mover.x - pen_x; }
+	} else if (pen_z <= pen_x && pen_z <= pen_y) {
+		if (dz >= 0.0) { mover.z = mover.z + pen_z; }
+		else { mover.z = mover.z - pen_z; }
+	} else {
+		if (dy >= 0.0) { mover.y = mover.y + pen_y; }
+		else { mover.y = mover.y - pen_y; }
+	}
+	return true;
+}
+
+// Moves `mover` by (vx, vy, vz) and slides smoothly against all obstacles in `solids`
+overt move_and_slide(Entity3D mover, float vx, float vy, float vz, Entity3D[] solids) : bool {
+	exists bool hit_any = false;
+
+	// 1. Move & resolve X axis
+	mover.x = mover.x + vx;
+	forall s in solids {
+		if (push_out_of(mover, s)) { hit_any = true; }
+	}
+
+	// 2. Move & resolve Z axis (allows sliding along walls!)
+	mover.z = mover.z + vz;
+	forall s in solids {
+		if (push_out_of(mover, s)) { hit_any = true; }
+	}
+
+	// 3. Move & resolve Y axis (floors / jumping)
+	mover.y = mover.y + vy;
+	forall s in solids {
+		if (push_out_of(mover, s)) { hit_any = true; }
+	}
+
+	return hit_any;
+}
+
+// Ray-AABB intersection test: returns hit distance (>= 0.0) or -1.0 if missed
+overt ray_hits_entity(Vec3 origin, Vec3 dir, Entity3D target, float max_dist) : float {
+	exists float min_x = target.x - target.half_w;
+	exists float max_x = target.x + target.half_w;
+	exists float min_y = target.y - target.half_h;
+	exists float max_y = target.y + target.half_h;
+	exists float min_z = target.z - target.half_d;
+	exists float max_z = target.z + target.half_d;
+
+	exists float tmin = 0.0;
+	exists float tmax = max_dist;
+
+	// X slab
+	if (abs(dir.x) < 0.00001) {
+		if (origin.x < min_x || origin.x > max_x) { return -1.0; }
+	} else {
+		exists float inv_x = 1.0 / dir.x;
+		exists float t1 = (min_x - origin.x) * inv_x;
+		exists float t2 = (max_x - origin.x) * inv_x;
+		if (t1 > t2) { exists float tmp = t1; t1 = t2; t2 = tmp; }
+		tmin = max(tmin, t1);
+		tmax = min(tmax, t2);
+		if (tmin > tmax) { return -1.0; }
+	}
+
+	// Y slab
+	if (abs(dir.y) < 0.00001) {
+		if (origin.y < min_y || origin.y > max_y) { return -1.0; }
+	} else {
+		exists float inv_y = 1.0 / dir.y;
+		exists float t1 = (min_y - origin.y) * inv_y;
+		exists float t2 = (max_y - origin.y) * inv_y;
+		if (t1 > t2) { exists float tmp = t1; t1 = t2; t2 = tmp; }
+		tmin = max(tmin, t1);
+		tmax = min(tmax, t2);
+		if (tmin > tmax) { return -1.0; }
+	}
+
+	// Z slab
+	if (abs(dir.z) < 0.00001) {
+		if (origin.z < min_z || origin.z > max_z) { return -1.0; }
+	} else {
+		exists float inv_z = 1.0 / dir.z;
+		exists float t1 = (min_z - origin.z) * inv_z;
+		exists float t2 = (max_z - origin.z) * inv_z;
+		if (t1 > t2) { exists float tmp = t1; t1 = t2; t2 = tmp; }
+		tmin = max(tmin, t1);
+		tmax = min(tmax, t2);
+		if (tmin > tmax) { return -1.0; }
+	}
+
+	return tmin;
+}
+
+// Helper: computes the normalized forward look vector from Camera3D yaw and pitch
+overt camera_forward_vec(Camera3D cam) : Vec3 {
+	exists float cp = cos(cam.pitch);
+	return new Vec3(
+		sin(cam.yaw) * cp,
+		-sin(cam.pitch),
+		cos(cam.yaw) * cp
+	);
+}
+
+
+// ===========================================================================
+// 6. MODELS
+// ===========================================================================
+//
+// load_model() reads Wavefront .obj: `v`, `f` with 3, 4 or more corners (fan
+// triangulated), `a`, `a/b`, `a//c` and `a/b/c` index forms, negative
+// (relative) indices, `o` / `g` groups, and `usemtl` + `mtllib` with the
+// `Kd` diffuse colour of each material.  Normals and texture coordinates are
+// stepped over: the rasterizer shades flat from the triangle's own geometry.
+// load_stl() reads ASCII STL.  Both return a Model - a Mesh plus its bounding
+// box and its group table.
+//
+//   exists Model m = load_model("teapot.obj", 200, 200, 210);
+//   m.fit(2.0);                    // centre on the origin, longest side = 2
+//   m.draw(ren, ent, cam);         // ent.model_matrix() * cam.view_matrix()
+
+overt skeleton Model {
+	overt Mesh mesh;
+	overt string name;
+	overt string[] group_names;
+	overt int[] group_colors;   // packed [r, g, b, ...] per group
+	overt Bounds box;
+
+	overt Model() {
+		my.mesh = new Mesh();
+		my.name = "";
+		my.group_names = [];
+		my.group_colors = [];
+		my.box = new Bounds();
+	}
+
+	overt tri_count() : int {
+		return my.mesh.tri_count();
+	}
+
+	overt vert_count() : int {
+		return my.mesh.verts.len / 3;
+	}
+
+	overt group_count() : int {
+		return my.group_names.len;
+	}
+
+	// Recomputes the bounding box from the current vertices.
+	overt refresh() : void {
+		exists Bounds bd = my.mesh.bounds();
+		my.box.min_x = bd.min_x;
+		my.box.min_y = bd.min_y;
+		my.box.min_z = bd.min_z;
+		my.box.max_x = bd.max_x;
+		my.box.max_y = bd.max_y;
+		my.box.max_z = bd.max_z;
+		free(bd);
+	}
+
+	// Centres the mesh on the origin and scales it so its longest side is
+	// `target` units.  Call it once after loading: model files are in
+	// whatever units the author used.
+	overt fit(float target) : void {
+		my.mesh.recenter();
+		my.mesh.rescale(target);
+		my.refresh();
+	}
+
+	overt radius() : float {
+		return my.box.radius();
+	}
+
+	// Hands the mesh over and leaves the model empty.  `load_obj` uses this:
+	// free(model) would free the mesh out from under the caller.
+	overt take_mesh() : Mesh {
+		exists Mesh out = my.mesh;
+		my.mesh = new Mesh();
+		return out;
+	}
+
+	// A copy of the bounding box, so the caller can free it without
+	// taking the model's own box with it.
+	overt bounds() : Bounds {
+		exists Bounds out = new Bounds();
+		out.min_x = my.box.min_x;
+		out.min_y = my.box.min_y;
+		out.min_z = my.box.min_z;
+		out.max_x = my.box.max_x;
+		out.max_y = my.box.max_y;
+		out.max_z = my.box.max_z;
+		return out;
+	}
+
+	// Draws the whole model through an entity's transform.
+	overt draw(Renderer ren, Entity3D ent, Camera3D cam) : void {
+		ent.draw(ren, my.mesh, cam);
+	}
+}
+
+// Parallel arrays: one name and one packed rgb per `newmtl`.
+overt skeleton Mtl {
+	overt string[] names;
+	overt int[] colors;
+
+	overt Mtl() {
+		my.names = [];
+		my.colors = [];
+	}
+
+	overt count() : int {
+		return my.names.len;
+	}
+
+	// Index of a material by name, or -1.
+	overt find(string name) : int {
+		forall i in range(0, my.names.len) {
+			if (my.names[i] == name) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	// Appends another .mtl file's contents to this table.
+	overt merge(string path) : void {
+		exists string text = read_file(path);
+		exists string[] raw = text.lines();
+		exists string cur = "";
+		forall raw_line in raw {
+			exists string line = raw_line.trim();
+			if (line.len == 0) {
+				free(line);
+				continue;
+			}
+			if (line.starts_with("#")) {
+				free(line);
+				continue;
+			}
+			exists string[] parts = line.words();
+			if (line.starts_with("newmtl ") && parts.len >= 2) {
+				free(cur);
+				cur = parts[1];
+				parts[1] = "";
+				my.names.push(cur);
+				my.colors.push(200);
+				my.colors.push(200);
+				my.colors.push(200);
+			} else if (line.starts_with("Kd ") && parts.len >= 4 && my.names.len > 0) {
+				exists int slot = (my.names.len - 1) * 3;
+				my.colors[slot] = clamp(to_int(to_float(parts[1]) * 255.0), 0, 255);
+				my.colors[slot + 1] = clamp(to_int(to_float(parts[2]) * 255.0), 0, 255);
+				my.colors[slot + 2] = clamp(to_int(to_float(parts[3]) * 255.0), 0, 255);
+			}
+			free(parts);
+			free(line);
+		}
+		free(cur);
+		free(raw);
+		free(text);
+	}
+}
+
+// "models/teapot.obj" -> "models/";  "teapot.obj" -> ""
+overt dir_of(string path) : string {
+	exists int cut = path.last_index_of("/");
+	if (cut < 0) {
+		exists string none = "";
+		return none;
+	}
+	return path.substr(0, cut + 1);
+}
+
+// A colour for a group that names no material, so a bare .obj still reads
+// as separate parts instead of one grey lump.
+overt group_palette(int i) : int[] {
+	exists int k = i % 6;
+	exists int[] c = [];
+	if (k == 0) { c.push(215); c.push(120); c.push(95); }
+	else if (k == 1) { c.push(120); c.push(165); c.push(210); }
+	else if (k == 2) { c.push(140); c.push(190); c.push(120); }
+	else if (k == 3) { c.push(205); c.push(180); c.push(95); }
+	else if (k == 4) { c.push(170); c.push(130); c.push(200); }
+	else { c.push(200); c.push(200); c.push(200); }
+	return c;
+}
+
+// Parses one .obj.  `r`, `g`, `b` are the colour for geometry that has no
+// material of its own.  Groups get a palette colour only when the file
+// declares materials but this group never selects one.
+overt load_model(string path, int r, int g, int b) : Model {
+	exists Model md = new Model();
+	md.name = path;
+	exists string text = read_file(path);
+	exists string[] raw = text.lines();
+	exists string dir = dir_of(path);
+
+	exists Mtl mtl = new Mtl();
+	exists bool have_mtl = false;
+	exists int cur_r = r;
+	exists int cur_g = g;
+	exists int cur_b = b;
+	exists string cur_group = "";
+	exists int group_start = 0;
+
+	forall raw_line in raw {
+		exists string line = raw_line.trim();
+		if (line.len == 0) {
+			free(line);
+			continue;
+		}
+		if (line.starts_with("#")) {
+			free(line);
+			continue;
+		}
+
+		if (line.starts_with("v ")) {
+			exists string[] parts = line.words();
+			if (parts.len >= 4) {
+				md.mesh.add_vert(to_float(parts[1]), to_float(parts[2]), to_float(parts[3]));
+			}
+			free(parts);
+		} else if (line.starts_with("f ")) {
+			exists string[] parts = line.words();
+			if (parts.len >= 4) {
+				exists int[] face_idx = [];
+				forall k in range(1, parts.len) {
+					exists string[] slash = parts[k].split("/");
+					exists int v_num = to_int(slash[0]);
+					if (v_num < 0) {
+						v_num = (md.mesh.verts.len / 3) + v_num;
+					} else {
+						v_num = v_num - 1;
+					}
+					face_idx.push(v_num);
+					free(slash);
+				}
+				// Fan-triangulate: tris, quads, ngons all go through here.
+				forall k in range(1, face_idx.len - 1) {
+					md.mesh.add_tri(face_idx[0], face_idx[k], face_idx[k + 1], cur_r, cur_g, cur_b);
+				}
+				free(face_idx);
+			}
+			free(parts);
+		} else if (line.starts_with("o ") || line.starts_with("g ")) {
+			exists string[] parts = line.words();
+			if (md.mesh.tri_count() > group_start) {
+				md.group_names.push(cur_group);
+				md.group_colors.push(cur_r);
+				md.group_colors.push(cur_g);
+				md.group_colors.push(cur_b);
+				group_start = md.mesh.tri_count();
+				free(cur_group);
+				cur_group = "";
+			}
+			if (parts.len >= 2) {
+				free(cur_group);
+				cur_group = parts[1];
+			}
+			free(parts);
+		} else if (line.starts_with("usemtl ")) {
+			exists string[] parts = line.words();
+			if (parts.len >= 2) {
+				exists int slot = mtl.find(parts[1]);
+				if (slot >= 0) {
+					cur_r = mtl.colors[slot * 3];
+					cur_g = mtl.colors[slot * 3 + 1];
+					cur_b = mtl.colors[slot * 3 + 2];
+				} else if (have_mtl) {
+					// a name with no Kd: give it a palette colour, not a
+					// copy of whatever the last material was
+					exists int[] pal = group_palette(md.group_names.len);
+					cur_r = pal[0];
+					cur_g = pal[1];
+					cur_b = pal[2];
+					free(pal);
+				}
+			}
+			free(parts);
+		} else if (line.starts_with("mtllib ")) {
+			exists string[] parts = line.words();
+			if (parts.len >= 2) {
+				exists string mtl_path = dir + parts[1];
+				mtl.merge(mtl_path);
+				have_mtl = true;
+				free(mtl_path);
+			}
+			free(parts);
+		}
+		// vt, vn, vp, s, l, p: stepped over on purpose
+		free(line);
+	}
+
+	if (md.mesh.tri_count() > group_start) {
+		md.group_names.push(cur_group);
+		md.group_colors.push(cur_r);
+		md.group_colors.push(cur_g);
+		md.group_colors.push(cur_b);
+	}
+	free(cur_group);
+	free(mtl);
+	free(raw);
+	free(text);
+	free(dir);
+	md.refresh();
+	return md;
+}
+
+// ASCII STL: every `vertex x y z` line, taken three at a time.  A binary STL
+// starts with a length word rather than "solid", and to_float aborts on it,
+// so a wrong file fails loudly instead of silently producing garbage.
+overt load_stl(string path, int r, int g, int b) : Model {
+	exists Model md = new Model();
+	md.name = path;
+	exists string text = read_file(path);
+	exists string[] raw = text.lines();
+
+	exists float[] pending = [];
+	forall raw_line in raw {
+		exists string line = raw_line.trim();
+		if (line.starts_with("vertex ")) {
+			exists string[] parts = line.words();
+			if (parts.len >= 4) {
+				pending.push(to_float(parts[1]));
+				pending.push(to_float(parts[2]));
+				pending.push(to_float(parts[3]));
+			}
+			free(parts);
+		}
+		free(line);
+	}
+
+	exists int vcount = pending.len / 3;
+	if (vcount >= 3) {
+		// STL repeats shared corners, so weld identical vertices on the way in.
+		exists int[] weld = [];
+		exists int welded = 0;
+		forall i in range(0, vcount) {
+			exists float x = pending[i * 3];
+			exists float y = pending[i * 3 + 1];
+			exists float z = pending[i * 3 + 2];
+			exists int found = -1;
+			forall j in range(0, welded) {
+				if (abs(md.mesh.verts[j * 3] - x) < 0.00001
+					&& abs(md.mesh.verts[j * 3 + 1] - y) < 0.00001
+					&& abs(md.mesh.verts[j * 3 + 2] - z) < 0.00001) {
+					found = j;
+				}
+			}
+			if (found < 0) {
+				found = md.mesh.add_vert(x, y, z);
+				welded = welded + 1;
+			}
+			weld.push(found);
+		}
+		forall i in range(0, vcount / 3) {
+			md.mesh.add_tri(weld[i * 3], weld[i * 3 + 1], weld[i * 3 + 2], r, g, b);
+		}
+		free(weld);
+	}
+	md.group_names.push("");
+	md.group_colors.push(r);
+	md.group_colors.push(g);
+	md.group_colors.push(b);
+	free(pending);
+	free(raw);
+	free(text);
+	md.refresh();
+	return md;
+}

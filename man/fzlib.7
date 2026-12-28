@@ -595,6 +595,171 @@ Workers read disjoint slices of the same array, shared rather than copied. A
 .B task[]
 parameter cannot be waited on, so jobs are created and drained in one
 procedure.
+.SS fz3d
+.BR lib/fz3d.fz
+is a complete 3D engine in one file: vectors and matrices, a software
+rasterizer with a z-buffer and near-plane clipping, a camera and entity layer
+with AABB collision, a 5x7 bitmap HUD, an optional OpenCL vertex path, and a
+Wavefront
+.B .obj
+and ASCII
+.B .stl
+reader.
+.PP
+Built with
+.BR \-\-gfx ,
+like
+.BR gfx .
+It draws to a
+.B Canvas
+from
+.BR gfx ,
+so it needs no other library.
+.PP
+.B Vec3
+and
+.B Mat4
+are skeletons of plain floats;
+.B vec3_add
+,
+.BR vec3_sub ,
+.BR vec3_dot ,
+.BR vec3_cross ,
+.BR vec3_norm
+and
+.BR vec3_copy_into ,
+with
+.BR mat4_mul ,
+.BR mat4_translate ,
+.BR mat4_scale ,
+.BR mat4_rot_x ,
+.BR mat4_rot_y ,
+.BR mat4_rot_z
+and
+.BR mat4_transform .
+A
+.B Mesh
+is three flat arrays - 
+.B verts
+as xyz triples,
+.B tris
+as index triples and
+.B colors
+as rgb triples - so a mesh is copied like any other array.
+.B add_vert
+,
+.B add_tri
+,
+.B tri_count
+,
+.B bounds
+,
+.B recenter
+,
+.B rescale
+and
+.B tint
+operate on it in place.
+.PP
+.B Renderer
+owns the z-buffer:
+.B clear
+,
+.B set_light
+,
+.B render_mesh
+,
+.B render_transformed
+and
+.B clip_and_draw_tri
+are its workhorses.
+.B Camera3D
+carries position and yaw/pitch:
+.B view
+rebuilds its view matrix in place and returns it,
+.B look_at
+,
+.B forward
+,
+.B write_forward
+,
+.B right
+,
+.B move_forward
+and
+.B move_right .
+.B Entity3D
+is a transform plus a box:
+.B update_matrix
+,
+.B model_matrix
+,
+.B draw_view
+,
+.B draw
+,
+.B face
+,
+.B overlaps
+,
+.B distance_to
+and
+.B set_collider .
+.PP
+.B make_cube
+,
+.B make_pyramid
+,
+.B make_floor_grid
+and
+.B make_torus_knot
+build meshes from nothing.
+.B push_out_of
+,
+.B move_and_slide
+and
+.B ray_hits_entity
+are the collision layer.
+.B glyph_5x7
+,
+.B draw_text
+,
+.B draw_hud_panel
+and
+.B draw_crosshair
+are the HUD.
+.PP
+.B load_model
+reads
+.B .obj
+- faces of any corner count, negative indices, groups, and
+.B usemtl
+/
+.B mtllib
+with the
+.B Kd
+diffuse colour - and returns a
+.B Model
+holding the mesh, its
+.B Bounds
+and its group table.
+.B Model.fit
+centres the mesh and scales it to a given size,
+.B take_mesh
+hands the mesh out of the model.
+.B load_obj
+is the same reader returning one flat-coloured
+.B Mesh
+.
+.B load_stl
+reads ASCII STL and welds repeated corners.
+.B GpuMesh
+uploads a mesh once and transforms its vertices through an OpenCL kernel.
+.PP
+One rule the whole file leans on: assigning an array to a local copies it,
+so write
+.B my.field.m[i]
+rather than aliasing the array into a variable first.
 .SH THE PROOF CHECKER
 .BR lib/logic.fz
 holds formulas in a flat arena.

@@ -1,3 +1,16 @@
+## 6.13.3
+
+* New standard library: `lib/fz3d.fz`, a 3D engine in one file.  Vectors and
+  matrices, a software rasterizer with a z-buffer and near-plane clipping, a
+  camera/entity layer with AABB collision, a 5x7 bitmap HUD, an optional
+  OpenCL vertex path, and a Wavefront `.obj` / ASCII `.stl` reader.  Built
+  with `--gfx`, like `gfx.fz`, and it needs nothing else.
+* The `.obj` reader (`load_model`) keeps groups and `usemtl`/`mtllib` `Kd`
+  colours, fan-triangulates n-gons, and handles the negative index form.
+  `load_obj` is the flat-colour path; `Model.fit` centres and scales a mesh.
+* `man/fzlib.7` gains an `fz3d` section; `index.json` regenerated (137 new
+  entries).
+
 ## 6.13.2
 
 * Fix: leaving a `forall` early leaked the iterator array.  `return`, `break`
