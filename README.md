@@ -1681,8 +1681,10 @@ bloom keeps the grain sharp.
 is what particles and glows want.
 
 Cost: the buffer is the renderer's output size and every effect is a full pass
-over it on the CPU, one thread. The chain above is cheap at 640×480; add bloom
-at 1280×720 and you will feel it. `gfx_now()` is the clock if you want a number.
+over it on the CPU, one thread - except `gfx_post_bloom`, which builds its
+bright pass at 1/4 size, blurs there and upsamples bilinearly (about 6 ms at
+1280×720, where a full-resolution blur was 30 ms). `gfx_now()` is the clock if
+you want a number.
 
 ### `lib/fzparticles.fz` — particles
 

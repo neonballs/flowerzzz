@@ -1,3 +1,20 @@
+## 6.13.4
+
+* gfx post-processing is fast enough to actually use. `gfx_post_bloom` was 90%
+  of a frame at 1280x720 (~30 ms): it blurred the bright pass at full
+  resolution, three boxes x (horizontal + transpose + horizontal + transpose).
+  It now builds the bright pass at 1/4 size, blurs there, and upsamples
+  bilinearly (separable, 8.8 fixed point) - 26 ms -> 6 ms, same look.
+* `fz_post_box` runs its vertical pass as a horizontal pass over a 16x16
+  blocked transpose instead of walking columns at a w*4 stride, and divides by
+  the box width with a 16.16 reciprocal instead of three integer divides per
+  pixel.
+* `gfx_post_vignette` drops a `sqrtf` per pixel: the falloff is already a
+  function of d*d.
+* `lib/fz3d.fz`: 24 `forall i in range(0, n)` loops became C-style `for` -
+  `range()` allocates an array, and several of these are inside the per-
+  triangle rasteriser and the per-vertex transform loops.
+
 ## 6.13.3
 
 * New standard library: `lib/fz3d.fz`, a 3D engine in one file.  Vectors and

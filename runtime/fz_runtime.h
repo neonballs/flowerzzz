@@ -2573,13 +2573,14 @@ static inline Uint32 fz_pack(int r, int g, int b) {
 
 /* One separable box blur, in place on buf.  tmp is scratch, same size.
    Running sums make it O(1) per pixel regardless of radius. */
-static void fz_post_box(Uint32 *buf, Uint32 *tmp, int r) {
-    int w = fz_post_w, h = fz_post_h;
+static void fz_post_hpass(const Uint32 *src, Uint32 *dst, int w, int h, int r) {
     int win = 2 * r + 1;
-    if (r < 1) return;
+    /* 1/win as 16.16 fixed point: an integer divide per channel per pixel was
+       the whole cost of this loop (3 divides x ~921k px x 6 passes a frame). */
+    int recip = 65536 / win;
     for (int y = 0; y < h; y++) {
-        const Uint32 *row = buf + (size_t)y * w;
-        Uint32 *out = tmp + (size_t)y * w;
+        const Uint32 *row = src + (size_t)y * w;
+        Uint32 *out = dst + (size_t)y * w;
         int sr = 0, sg = 0, sb = 0;
         for (int i = -r; i <= r; i++) {
             int x = i < 0 ? 0 : (i >= w ? w - 1 : i);
@@ -2587,8 +2588,9 @@ static void fz_post_box(Uint32 *buf, Uint32 *tmp, int r) {
             sr += (int)((p >> 16) & 255); sg += (int)((p >> 8) & 255); sb += (int)(p & 255);
         }
         for (int x = 0; x < w; x++) {
-            out[x] = 0xFF000000u | ((Uint32)(sr / win) << 16)
-                                 | ((Uint32)(sg / win) << 8) | (Uint32)(sb / win);
+            out[x] = 0xFF000000u | ((Uint32)((sr * recip + 32768) >> 16) << 16)
+                                 | ((Uint32)((sg * recip + 32768) >> 16) << 8)
+                                 | (Uint32)((sb * recip + 32768) >> 16);
             int xo = x - r; if (xo < 0) xo = 0;
             int xn = x + r + 1; if (xn >= w) xn = w - 1;
             Uint32 po = row[xo], pn = row[xn];
@@ -2597,24 +2599,37 @@ static void fz_post_box(Uint32 *buf, Uint32 *tmp, int r) {
             sb += (int)(pn & 255)         - (int)(po & 255);
         }
     }
-    for (int x = 0; x < w; x++) {
-        int sr = 0, sg = 0, sb = 0;
-        for (int i = -r; i <= r; i++) {
-            int y = i < 0 ? 0 : (i >= h ? h - 1 : i);
-            Uint32 p = tmp[(size_t)y * w + x];
-            sr += (int)((p >> 16) & 255); sg += (int)((p >> 8) & 255); sb += (int)(p & 255);
-        }
-        for (int y = 0; y < h; y++) {
-            buf[(size_t)y * w + x] = 0xFF000000u | ((Uint32)(sr / win) << 16)
-                                                  | ((Uint32)(sg / win) << 8) | (Uint32)(sb / win);
-            int yo = y - r; if (yo < 0) yo = 0;
-            int yn = y + r + 1; if (yn >= h) yn = h - 1;
-            Uint32 po = tmp[(size_t)yo * w + x], pn = tmp[(size_t)yn * w + x];
-            sr += (int)((pn >> 16) & 255) - (int)((po >> 16) & 255);
-            sg += (int)((pn >> 8) & 255)  - (int)((po >> 8) & 255);
-            sb += (int)(pn & 255)         - (int)(po & 255);
+}
+
+/* Blocked transpose of a w*h image into an h*w one.  Walking a column in
+   place costs a cache miss per pixel; tiling 16x16 keeps both sides hot. */
+static void fz_post_transpose(const Uint32 *src, Uint32 *dst, int w, int h) {
+    enum { B = 16 };
+    for (int y0 = 0; y0 < h; y0 += B) {
+        int y1 = y0 + B < h ? y0 + B : h;
+        for (int x0 = 0; x0 < w; x0 += B) {
+            int x1 = x0 + B < w ? x0 + B : w;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                    dst[(size_t)x * h + y] = src[(size_t)y * w + x];
         }
     }
+}
+
+/* One separable box blur, in place on buf.  tmp is scratch, same size.
+   Running sums make it O(1) per pixel regardless of radius.  The vertical
+   half is run as a horizontal pass over the transposed image: the old
+   column walk stepped w*4 bytes per pixel and missed cache every time. */
+static void fz_post_box_at(Uint32 *buf, Uint32 *tmp, int w, int h, int r) {
+    if (r < 1) return;
+    fz_post_hpass(buf, tmp, w, h, r);      /* horizontal, w x h */
+    fz_post_transpose(tmp, buf, w, h);     /* buf is now h x w */
+    fz_post_hpass(buf, tmp, h, w, r);      /* what was the vertical pass */
+    fz_post_transpose(tmp, buf, h, w);     /* back to w x h */
+}
+
+static void fz_post_box(Uint32 *buf, Uint32 *tmp, int r) {
+    fz_post_box_at(buf, tmp, fz_post_w, fz_post_h, r);
 }
 
 /* Three box passes stack into something close enough to a gaussian. */
@@ -2624,32 +2639,101 @@ static void fz_post_blur(int radius) {
 }
 
 /* bloom: bright-pass, blur the brights, add them back.
-   threshold 0..255 (what counts as "bright"), radius in px, intensity ~0.6-2. */
+   threshold 0..255 (what counts as "bright"), radius in px, intensity ~0.6-2.
+
+   The glow is low-frequency, so the bright pass is built at 1/BLOOM_DS and
+   blurred there, then bilinearly stretched back over the frame.  At full
+   resolution this was 12 full-image sweeps (2 hpass + 2 transpose per box,
+   3 boxes) = ~30 ms a frame at 1280x720, i.e. 90% of the whole frame. */
 static void fz_post_bloom(int threshold, int radius, float intensity) {
+    enum { BLOOM_DS = 4 };
     int w = fz_post_w, h = fz_post_h;
-    size_t n;
     if (!fz_post_px || radius < 1) return;
-    n = (size_t)w * h;
-    for (size_t i = 0; i < n; i++) {
-        Uint32 p = fz_post_px[i];
-        int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255), b = (int)(p & 255);
-        int m = r > g ? (r > b ? r : b) : (g > b ? g : b);
-        if (m <= threshold || m == 0) { fz_post_tmp2[i] = 0xFF000000u; continue; }
-        /* keep only the overshoot above the threshold, scaled back to 0..255 */
-        int over = m - threshold;
-        int span = 255 - threshold;
-        int nr = span > 0 ? r * over / span : 0;
-        int ng = span > 0 ? g * over / span : 0;
-        int nb = span > 0 ? b * over / span : 0;
-        fz_post_tmp2[i] = fz_pack(nr, ng, nb);
+    int sw = (w + BLOOM_DS - 1) / BLOOM_DS;
+    int sh = (h + BLOOM_DS - 1) / BLOOM_DS;
+    Uint32 *small = fz_post_tmp2;    /* sw*sh <= w*h, safe to reuse */
+    Uint32 *scr  = fz_post_tmp;
+    int span = 255 - threshold;
+
+    /* 1. bright pass, box-averaged down by BLOOM_DS */
+    for (int sy = 0; sy < sh; sy++) {
+        int y0 = sy * BLOOM_DS, y1 = y0 + BLOOM_DS; if (y1 > h) y1 = h;
+        for (int sx = 0; sx < sw; sx++) {
+            int x0 = sx * BLOOM_DS, x1 = x0 + BLOOM_DS; if (x1 > w) x1 = w;
+            int sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (int y = y0; y < y1; y++) {
+                const Uint32 *row = fz_post_px + (size_t)y * w;
+                for (int x = x0; x < x1; x++) {
+                    Uint32 p = row[x];
+                    sr += (int)((p >> 16) & 255);
+                    sg += (int)((p >> 8) & 255);
+                    sb += (int)(p & 255);
+                    cnt++;
+                }
+            }
+            int r = sr / cnt, g = sg / cnt, b = sb / cnt;
+            int m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            if (m <= threshold || span <= 0) { small[(size_t)sy * sw + sx] = 0xFF000000u; continue; }
+            float k = (float)(m - threshold) / (float)span;
+            small[(size_t)sy * sw + sx] = fz_pack((int)(r * k), (int)(g * k), (int)(b * k));
+        }
     }
-    for (int k = 0; k < 3; k++) fz_post_box(fz_post_tmp2, fz_post_tmp, radius);
-    for (size_t i = 0; i < n; i++) {
-        Uint32 p = fz_post_px[i], q = fz_post_tmp2[i];
-        int r = (int)((p >> 16) & 255) + (int)(((q >> 16) & 255) * intensity);
-        int g = (int)((p >> 8) & 255)  + (int)(((q >> 8) & 255) * intensity);
-        int b = (int)(p & 255)         + (int)((q & 255) * intensity);
-        fz_post_px[i] = fz_pack(r, g, b);
+
+    /* 2. three box passes, at the small size (radius scaled to match) */
+    int sr_ = radius / BLOOM_DS; if (sr_ < 1) sr_ = 1;
+    for (int k = 0; k < 3; k++) fz_post_box_at(small, scr, sw, sh, sr_);
+
+    /* 3. upsample + add, separable and in 8.8 fixed point: horizontal into a
+       mid buffer (w x sh), then vertical straight onto the frame.  A direct
+       4-tap bilinear per pixel was 12 float multiplies + 2 floorf()s and cost
+       more than the blur it was serving. */
+    Uint32 *mid = small + (((size_t)sw * sh + 63) & ~(size_t)63);
+    int *xtab = (int *)malloc(sizeof(int) * (size_t)w * 2);   /* ix, frac */
+    if (!xtab) return;
+    for (int x = 0; x < w; x++) {
+        float fx = ((float)x + 0.5f) / BLOOM_DS - 0.5f;
+        int ix = (int)floorf(fx);
+        float tx = fx - (float)ix;
+        if (ix < 0) { ix = 0; tx = 0.0f; }
+        if (ix > sw - 2) { ix = sw - 2; tx = 1.0f; }
+        if (ix < 0) ix = 0;
+        xtab[x * 2] = ix;
+        xtab[x * 2 + 1] = (int)(tx * 256.0f);
+    }
+    for (int sy = 0; sy < sh; sy++) {
+        const Uint32 *srow = small + (size_t)sy * sw;
+        Uint32 *mrow = mid + (size_t)sy * w;
+        for (int x = 0; x < w; x++) {
+            int ix = xtab[x * 2], tx = xtab[x * 2 + 1], it = 256 - tx;
+            Uint32 a = srow[ix], b = srow[ix + 1];
+            int r = (((int)((a >> 16) & 255) * it + (int)((b >> 16) & 255) * tx) >> 8);
+            int g = (((int)((a >> 8) & 255) * it  + (int)((b >> 8) & 255) * tx) >> 8);
+            int bl = (((int)(a & 255) * it         + (int)(b & 255) * tx) >> 8);
+            mrow[x] = fz_pack(r, g, bl);
+        }
+    }
+    free(xtab);
+    for (int y = 0; y < h; y++) {
+        float fy = ((float)y + 0.5f) / BLOOM_DS - 0.5f;
+        int iy = (int)floorf(fy);
+        float ty = fy - (float)iy;
+        if (iy < 0) { iy = 0; ty = 0.0f; }
+        if (iy > sh - 2) { iy = sh - 2; ty = 1.0f; }
+        if (iy < 0) iy = 0;
+        int it = 256 - (int)(ty * 256.0f), itt = (int)(ty * 256.0f);
+        const Uint32 *m0 = mid + (size_t)iy * w;
+        const Uint32 *m1 = mid + (size_t)(iy + 1) * w;
+        Uint32 *dst = fz_post_px + (size_t)y * w;
+        for (int x = 0; x < w; x++) {
+            Uint32 a = m0[x], b = m1[x];
+            int gr = ((int)((a >> 16) & 255) * it + (int)((b >> 16) & 255) * itt) >> 8;
+            int gg = ((int)((a >> 8) & 255) * it  + (int)((b >> 8) & 255) * itt) >> 8;
+            int gb = ((int)(a & 255) * it         + (int)(b & 255) * itt) >> 8;
+            Uint32 p = dst[x];
+            dst[x] = fz_pack((int)((p >> 16) & 255) + (int)(gr * intensity),
+                             (int)((p >> 8) & 255)  + (int)(gg * intensity),
+                             (int)(p & 255)         + (int)(gb * intensity));
+        }
     }
 }
 
@@ -2680,8 +2764,9 @@ static void fz_post_vignette(float strength) {
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             float dx = (float)x - cx, dy = (float)y - cy;
-            float d = sqrtf(dx * dx + dy * dy) * inv;      /* 0 centre .. 1 corner */
-            float k = 1.0f - strength * d * d;
+            /* d*d without the sqrt: (dx^2+dy^2) * inv^2 */
+            float d2 = (dx * dx + dy * dy) * inv * inv;    /* 0 centre .. 1 corner */
+            float k = 1.0f - strength * d2;
             if (k < 0.0f) k = 0.0f;
             Uint32 p = fz_post_px[(size_t)y * w + x];
             fz_post_px[(size_t)y * w + x] = fz_pack(

@@ -78,7 +78,7 @@ overt skeleton Mat4 {
 
 	overt Mat4() {
 		my.m = [];
-		forall i in range(0, 16) {
+		for (exists int i = 0; i < 16; i++) {
 			my.m.push(0.0);
 		}
 		my.m[0] = 1.0;
@@ -90,10 +90,10 @@ overt skeleton Mat4 {
 
 overt mat4_mul(Mat4 a, Mat4 b) : Mat4 {
 	exists Mat4 out = new Mat4();
-	forall r in range(0, 4) {
-		forall c in range(0, 4) {
+	for (exists int r = 0; r < 4; r++) {
+		for (exists int c = 0; c < 4; c++) {
 			exists float sum = 0.0;
-			forall k in range(0, 4) {
+			for (exists int k = 0; k < 4; k++) {
 				sum = sum + a.m[r * 4 + k] * b.m[k * 4 + c];
 			}
 			out.m[r * 4 + c] = sum;
@@ -209,7 +209,7 @@ overt skeleton Mesh {
 		bd.max_y = my.verts[1];
 		bd.min_z = my.verts[2];
 		bd.max_z = my.verts[2];
-		forall i in range(1, n) {
+		for (exists int i = 1; i < n; i++) {
 			exists float x = my.verts[i * 3];
 			exists float y = my.verts[i * 3 + 1];
 			exists float z = my.verts[i * 3 + 2];
@@ -230,7 +230,7 @@ overt skeleton Mesh {
 		exists float cy = bd.center_y();
 		exists float cz = bd.center_z();
 		exists int n = my.verts.len / 3;
-		forall i in range(0, n) {
+		for (exists int i = 0; i < n; i++) {
 			my.verts[i * 3] = my.verts[i * 3] - cx;
 			my.verts[i * 3 + 1] = my.verts[i * 3 + 1] - cy;
 			my.verts[i * 3 + 2] = my.verts[i * 3 + 2] - cz;
@@ -245,7 +245,7 @@ overt skeleton Mesh {
 		if (longest > 0.0) {
 			exists float k = target / longest;
 			exists int n = my.verts.len / 3;
-			forall i in range(0, n) {
+			for (exists int i = 0; i < n; i++) {
 				my.verts[i * 3] = my.verts[i * 3] * k;
 				my.verts[i * 3 + 1] = my.verts[i * 3 + 1] * k;
 				my.verts[i * 3 + 2] = my.verts[i * 3 + 2] * k;
@@ -257,7 +257,7 @@ overt skeleton Mesh {
 	// Paints every triangle the same colour, in place.
 	overt tint(int r, int g, int b) : void {
 		exists int n = my.tris.len / 3;
-		forall i in range(0, n) {
+		for (exists int i = 0; i < n; i++) {
 			my.colors[i * 3] = r;
 			my.colors[i * 3 + 1] = g;
 			my.colors[i * 3 + 2] = b;
@@ -361,7 +361,7 @@ overt skeleton Renderer {
 		my.fov = 1.0 / tan(rad(fov_deg * 0.5));
 		my.zbuf = [];
 		exists int total = w * h;
-		forall i in range(0, total) {
+		for (exists int i = 0; i < total; i++) {
 			my.zbuf.push(1000000.0);
 		}
 		my.light_dir = new Vec3(0.0, 1.0, 0.0);
@@ -582,7 +582,7 @@ overt skeleton Renderer {
 		exists Vec3 v1 = new Vec3(0.0, 0.0, 0.0);
 		exists Vec3 v2 = new Vec3(0.0, 0.0, 0.0);
 
-		forall t in range(0, tri_count) {
+		for (exists int t = 0; t < tri_count; t++) {
 			exists int i0 = mesh.tris[t * 3] * 3;
 			exists int i1 = mesh.tris[t * 3 + 1] * 3;
 			exists int i2 = mesh.tris[t * 3 + 2] * 3;
@@ -989,8 +989,8 @@ overt make_floor_grid(int tiles, float tile_size) : Mesh {
 	exists Mesh m = new Mesh();
 	exists float half_span = to_float(tiles) * tile_size * 0.5;
 
-	forall gz in range(0, tiles) {
-		forall gx in range(0, tiles) {
+	for (exists int gz = 0; gz < tiles; gz++) {
+		for (exists int gx = 0; gx < tiles; gx++) {
 			exists float x0 = -half_span + to_float(gx) * tile_size;
 			exists float z0 = -half_span + to_float(gz) * tile_size;
 			exists float x1 = x0 + tile_size;
@@ -1060,7 +1060,7 @@ overt skeleton GpuMesh {
 		exists float[] xs = [];
 		exists float[] ys = [];
 		exists float[] zs = [];
-		forall i in range(0, count) {
+		for (exists int i = 0; i < count; i++) {
 			xs.push(mesh.verts[i * 3]);
 			ys.push(mesh.verts[i * 3 + 1]);
 			zs.push(mesh.verts[i * 3 + 2]);
@@ -1116,7 +1116,7 @@ overt gpu_draw_entity(Renderer ren, Entity3D ent, Mesh mesh, GpuMesh gmesh, Came
 	exists float[] vz = thaw(out_z);
 
 	exists float[] view_verts = [];
-	forall i in range(0, n) {
+	for (exists int i = 0; i < n; i++) {
 		view_verts.push(vx[i]);
 		view_verts.push(vy[i]);
 		view_verts.push(vz[i]);
@@ -1141,7 +1141,7 @@ overt make_torus_knot(int steps, int sides, float r_major, float r_minor) : Mesh
 	exists Mesh m = new Mesh();
 	exists float two_pi = pi() * 2.0;
 
-	forall i in range(0, steps) {
+	for (exists int i = 0; i < steps; i++) {
 		exists float u = (to_float(i) / to_float(steps)) * two_pi;
 		exists float u_next = (to_float(i + 1) / to_float(steps)) * two_pi;
 
@@ -1162,7 +1162,7 @@ overt make_torus_knot(int steps, int sides, float r_major, float r_minor) : Mesh
 		exists Vec3 side = vec3_norm(side_raw);
 		exists Vec3 binorm = vec3_cross(side, tang);
 
-		forall j in range(0, sides) {
+		for (exists int j = 0; j < sides; j++) {
 			exists float v = (to_float(j) / to_float(sides)) * two_pi;
 			exists float cv = cos(v) * r_minor;
 			exists float sv = sin(v) * r_minor;
@@ -1177,9 +1177,9 @@ overt make_torus_knot(int steps, int sides, float r_major, float r_minor) : Mesh
 		free(up); free(side_raw); free(side); free(binorm);
 	}
 
-	forall i in range(0, steps) {
+	for (exists int i = 0; i < steps; i++) {
 		exists int i_next = (i + 1) % steps;
-		forall j in range(0, sides) {
+		for (exists int j = 0; j < sides; j++) {
 			exists int j_next = (j + 1) % sides;
 			exists int v00 = i * sides + j;
 			exists int v10 = i_next * sides + j;
@@ -1550,7 +1550,7 @@ overt skeleton Mtl {
 
 	// Index of a material by name, or -1.
 	overt find(string name) : int {
-		forall i in range(0, my.names.len) {
+		for (exists int i = 0; i < my.names.len; i++) {
 			if (my.names[i] == name) {
 				return i;
 			}
@@ -1660,7 +1660,7 @@ overt load_model(string path, int r, int g, int b) : Model {
 			exists string[] parts = line.words();
 			if (parts.len >= 4) {
 				exists int[] face_idx = [];
-				forall k in range(1, parts.len) {
+				for (exists int k = 1; k < parts.len; k++) {
 					exists string[] slash = parts[k].split("/");
 					exists int v_num = to_int(slash[0]);
 					if (v_num < 0) {
@@ -1672,7 +1672,7 @@ overt load_model(string path, int r, int g, int b) : Model {
 					free(slash);
 				}
 				// Fan-triangulate: tris, quads, ngons all go through here.
-				forall k in range(1, face_idx.len - 1) {
+				for (exists int k = 1; k < face_idx.len - 1; k++) {
 					md.mesh.add_tri(face_idx[0], face_idx[k], face_idx[k + 1], cur_r, cur_g, cur_b);
 				}
 				free(face_idx);
@@ -1771,12 +1771,12 @@ overt load_stl(string path, int r, int g, int b) : Model {
 		// STL repeats shared corners, so weld identical vertices on the way in.
 		exists int[] weld = [];
 		exists int welded = 0;
-		forall i in range(0, vcount) {
+		for (exists int i = 0; i < vcount; i++) {
 			exists float x = pending[i * 3];
 			exists float y = pending[i * 3 + 1];
 			exists float z = pending[i * 3 + 2];
 			exists int found = -1;
-			forall j in range(0, welded) {
+			for (exists int j = 0; j < welded; j++) {
 				if (abs(md.mesh.verts[j * 3] - x) < 0.00001
 					&& abs(md.mesh.verts[j * 3 + 1] - y) < 0.00001
 					&& abs(md.mesh.verts[j * 3 + 2] - z) < 0.00001) {
@@ -1789,7 +1789,7 @@ overt load_stl(string path, int r, int g, int b) : Model {
 			}
 			weld.push(found);
 		}
-		forall i in range(0, vcount / 3) {
+		for (exists int i = 0; i < vcount / 3; i++) {
 			md.mesh.add_tri(weld[i * 3], weld[i * 3 + 1], weld[i * 3 + 2], r, g, b);
 		}
 		free(weld);
