@@ -1,0 +1,22 @@
+// trigonometry, logarithms and friends: float in, float out, radians
+println(round_at(sin(pi() / 2.0), 6));
+println(round_at(cos(0.0), 6));
+println(round_at(tan(pi() / 4.0), 6));
+println(round_at(asin(1.0), 6));
+println(round_at(acos(0.0), 6));
+println(round_at(atan(1.0), 6));
+println(round_at(atan2(1.0, 1.0), 6));
+println(round_at(sinh(0.0), 6));
+println(round_at(cosh(0.0), 6));
+println(round_at(tanh(0.0), 6));
+println(round_at(hypot(3.0, 4.0), 6));
+println(round_at(exp(0.0), 6));
+println(round_at(log(1.0), 6));
+println(round_at(log2(8.0), 6));
+println(round_at(log10(1000.0), 6));
+println(round_at(deg(pi()), 6));
+println(round_at(rad(180.0), 6));
+// an int widens to float, so sin(0) is legal and gives a float
+println(sin(0));
+// Pythagoras: sin^2 + cos^2 is 1
+println(round_at(sqrt(pow(sin(0.7), 2.0) + pow(cos(0.7), 2.0)), 9));

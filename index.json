@@ -1,5 +1,5 @@
 {
- "version": "6.10.0",
+ "version": "6.13.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1372,6 +1372,17 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "fullscreen",
+   "owner": "gfx",
+   "sig": "void fullscreen(bool on)",
+   "meaning": "with, so the frame scales and the mouse stays in canvas coordinates.",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "h",
    "owner": "gfx",
@@ -1395,6 +1406,17 @@
   },
   {
    "kind": "procedure",
+   "name": "is_fullscreen",
+   "owner": "gfx",
+   "sig": "bool is_fullscreen()",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "key",
    "owner": "gfx",
    "sig": "int key()",
@@ -1402,6 +1424,17 @@
    "section": "gfx",
    "file": "lib/gfx.fz",
    "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "key_down",
+   "owner": "gfx",
+   "sig": "bool key_down(int code)",
+   "meaning": "lowercase ASCII (119 = w, 32 = space), arrows are 1073741903..6.",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "bool",
    "args": []
   },
   {
@@ -1628,6 +1661,19 @@
   },
   {
    "kind": "procedure",
+   "name": "acos",
+   "owner": "global",
+   "sig": "float acos(float)",
+   "meaning": "arccosine, x in [-1, 1], result in [0, pi]",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "args",
    "owner": "global",
    "sig": "string[] args()",
@@ -1636,6 +1682,46 @@
    "file": "fz.1",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "asin",
+   "owner": "global",
+   "sig": "float asin(float)",
+   "meaning": "arcsine, x in [-1, 1], result in [-pi/2, pi/2]",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "atan",
+   "owner": "global",
+   "sig": "float atan(float)",
+   "meaning": "arctangent, result in (-pi/2, pi/2)",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "atan2",
+   "owner": "global",
+   "sig": "float atan2(float, float)",
+   "meaning": "angle of the point (x, y), all four quadrants",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float",
+    "float"
+   ]
   },
   {
    "kind": "procedure",
@@ -1885,6 +1971,45 @@
   },
   {
    "kind": "procedure",
+   "name": "cos",
+   "owner": "global",
+   "sig": "float cos(float)",
+   "meaning": "cosine of an angle in radians",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "cosh",
+   "owner": "global",
+   "sig": "float cosh(float)",
+   "meaning": "hyperbolic cosine",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "deg",
+   "owner": "global",
+   "sig": "float deg(float)",
+   "meaning": "radians to degrees",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "env",
    "owner": "global",
    "sig": "string env(string)",
@@ -1920,6 +2045,19 @@
    "returns": "void",
    "args": [
     "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "exp",
+   "owner": "global",
+   "sig": "float exp(float)",
+   "meaning": "e raised to x",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
    ]
   },
   {
@@ -2028,10 +2166,34 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_fullscreen",
+   "owner": "global",
+   "sig": "void gfx_fullscreen(int)",
+   "meaning": "desktop fullscreen on/off",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_height",
    "owner": "global",
    "sig": "int gfx_height()",
    "meaning": "live window height",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_is_fullscreen",
+   "owner": "global",
+   "sig": "int gfx_is_fullscreen()",
+   "meaning": "1 if fullscreen",
    "section": "",
    "file": "fz.1",
    "returns": "int",
@@ -2047,6 +2209,19 @@
    "file": "fz.1",
    "returns": "int",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_key_down",
+   "owner": "global",
+   "sig": "int gfx_key_down(int)",
+   "meaning": "1 while that key is held (SDL keycode)",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "int"
+   ]
   },
   {
    "kind": "procedure",
@@ -2185,6 +2360,20 @@
   },
   {
    "kind": "procedure",
+   "name": "hypot",
+   "owner": "global",
+   "sig": "float hypot(float, float)",
+   "meaning": "sqrt(x*x + y*y) without the overflow",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float",
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "is_done",
    "owner": "global",
    "sig": "bool is_done(task)",
@@ -2218,6 +2407,45 @@
    "file": "fz.1",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "log",
+   "owner": "global",
+   "sig": "float log(float)",
+   "meaning": "natural logarithm, x > 0",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "log10",
+   "owner": "global",
+   "sig": "float log10(float)",
+   "meaning": "base-10 logarithm, x > 0",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "log2",
+   "owner": "global",
+   "sig": "float log2(float)",
+   "meaning": "base-2 logarithm, x > 0",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
   },
   {
    "kind": "procedure",
@@ -2458,6 +2686,17 @@
   },
   {
    "kind": "procedure",
+   "name": "pi",
+   "owner": "global",
+   "sig": "float pi()",
+   "meaning": "3.14159..., the ratio of circumference to diameter",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "pool_threads",
    "owner": "global",
    "sig": "int pool_threads()",
@@ -2479,6 +2718,19 @@
    "args": [
     "int",
     "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "rad",
+   "owner": "global",
+   "sig": "float rad(float)",
+   "meaning": "degrees to radians",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
    ]
   },
   {
@@ -2636,6 +2888,32 @@
   },
   {
    "kind": "procedure",
+   "name": "sin",
+   "owner": "global",
+   "sig": "float sin(float)",
+   "meaning": "sine of an angle in radians",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "sinh",
+   "owner": "global",
+   "sig": "float sinh(float)",
+   "meaning": "hyperbolic sine",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "sleep",
    "owner": "global",
    "sig": "void sleep(int)",
@@ -2707,6 +2985,32 @@
    "returns": "int",
    "args": [
     "int[]"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "tan",
+   "owner": "global",
+   "sig": "float tan(float)",
+   "meaning": "tangent of an angle in radians",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "tanh",
+   "owner": "global",
+   "sig": "float tanh(float)",
+   "meaning": "hyperbolic tangent",
+   "section": "Mathematics",
+   "file": "fz.1",
+   "returns": "float",
+   "args": [
+    "float"
    ]
   },
   {
@@ -8664,6 +8968,9 @@
     "gfx_mouse_x",
     "gfx_mouse_y",
     "gfx_mouse_btn",
+    "gfx_key_down",
+    "gfx_fullscreen",
+    "gfx_is_fullscreen",
     "net_listen",
     "net_connect",
     "net_accept",
@@ -8706,7 +9013,25 @@
     "ceil",
     "trunc",
     "round_to",
-    "round_at"
+    "round_at",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "sinh",
+    "cosh",
+    "tanh",
+    "hypot",
+    "exp",
+    "log",
+    "log2",
+    "log10",
+    "pi",
+    "deg",
+    "rad"
    ]
   },
   "bool": {
@@ -8850,6 +9175,9 @@
     "gfx_mouse_x",
     "gfx_mouse_y",
     "gfx_mouse_btn",
+    "gfx_key_down",
+    "gfx_fullscreen",
+    "gfx_is_fullscreen",
     "gfx_end",
     "net_listen",
     "net_connect",
@@ -8890,6 +9218,24 @@
     "trunc",
     "round_to",
     "round_at",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "sinh",
+    "cosh",
+    "tanh",
+    "hypot",
+    "exp",
+    "log",
+    "log2",
+    "log10",
+    "pi",
+    "deg",
+    "rad",
     "metal_of",
     "forge",
     "thaw",
@@ -9069,6 +9415,9 @@
     "now",
     "key",
     "quit",
+    "key_down",
+    "fullscreen",
+    "is_fullscreen",
     "end",
     "to_string"
    ]

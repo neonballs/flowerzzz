@@ -1070,6 +1070,63 @@ static double fz_fclamp(double v, double lo, double hi) {
     if (v > hi) return hi;
     return v;
 }
+/* ---- trigonometry, logarithms and the rest of <math.h> ---- */
+/* Angles are in radians throughout; deg()/rad() convert.  sin/cos/tan/exp/
+   hypot/atan/atan2 are total.  The inverses and the logs have domains, and
+   like sqrt they abort on a value outside one instead of returning a silent
+   NaN that only shows up three operations later. */
+static double fz_sin(double v) { return sin(v); }
+static double fz_cos(double v) { return cos(v); }
+static double fz_tan(double v) { return tan(v); }
+static double fz_asin(double v, const char *f, int ln) {
+    if (v < -1.0 || v > 1.0) {
+        fprintf(stderr, "fz: %s:%d: error: asin needs -1 <= x <= 1, got %g\n", f, ln, v);
+        exit(1);
+    }
+    return asin(v);
+}
+static double fz_acos(double v, const char *f, int ln) {
+    if (v < -1.0 || v > 1.0) {
+        fprintf(stderr, "fz: %s:%d: error: acos needs -1 <= x <= 1, got %g\n", f, ln, v);
+        exit(1);
+    }
+    return acos(v);
+}
+static double fz_atan(double v) { return atan(v); }
+static double fz_atan2(double y, double x) { return atan2(y, x); }
+static double fz_sinh(double v) { return sinh(v); }
+static double fz_cosh(double v) { return cosh(v); }
+static double fz_tanh(double v) { return tanh(v); }
+static double fz_hypot(double a, double b) { return hypot(a, b); }
+static double fz_exp(double v) { return exp(v); }
+static double fz_log(double v, const char *f, int ln) {
+    if (v <= 0.0) {
+        fprintf(stderr, "fz: %s:%d: error: log needs a positive number, got %g\n", f, ln, v);
+        exit(1);
+    }
+    return log(v);
+}
+static double fz_log2(double v, const char *f, int ln) {
+    if (v <= 0.0) {
+        fprintf(stderr, "fz: %s:%d: error: log2 needs a positive number, got %g\n", f, ln, v);
+        exit(1);
+    }
+    return log2(v);
+}
+static double fz_log10(double v, const char *f, int ln) {
+    if (v <= 0.0) {
+        fprintf(stderr, "fz: %s:%d: error: log10 needs a positive number, got %g\n", f, ln, v);
+        exit(1);
+    }
+    return log10(v);
+}
+/* pi is a procedure, not a constant: the language has no float literals in
+   expressions that are not written out, and pi() reads better than a magic
+   number anyway. */
+static double fz_pi(void) { return 3.14159265358979323846; }
+static double fz_deg(double r) { return r * (180.0 / 3.14159265358979323846); }
+static double fz_rad(double d) { return d * (3.14159265358979323846 / 180.0); }
+
 
 /* ---- rounding ---- */
 /* to_int truncates toward zero; these pick the integer the other ways. */

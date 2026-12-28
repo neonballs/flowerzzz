@@ -887,6 +887,9 @@ args() -> string[]             // CLI arguments (excluding argv[0]), owned
 // Mathematics (int versions; abs, min, max, clamp, sqrt, pow also have float overloads)
 abs(x)  min(a,b)  max(a,b)  clamp(v,lo,hi)  sign(x)
 sqrt(x)  pow(b,e)  random(lo,hi)  seed(n)
+sin(x)  cos(x)  tan(x)  asin(x)  acos(x)  atan(x)  atan2(y,x)   // radians, float in/out
+sinh(x) cosh(x) tanh(x) hypot(a,b)  exp(x)  log(x)  log2(x)  log10(x)
+pi() -> float   deg(r) -> float   rad(d) -> float              // asin/acos abort outside [-1,1]; logs abort on x <= 0
 
 // Conversions & rounding
 to_int(float|string) -> int    to_float(int) -> float       fmod(float, float) -> float

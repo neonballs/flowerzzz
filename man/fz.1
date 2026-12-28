@@ -331,6 +331,24 @@ ceil	int ceil(float)	nearest int at or above
 trunc	int trunc(float)	toward zero; to_int under another name
 round_to	int round_to(float, int)	nearest multiple of a step
 round_at	float round_at(float, int)	round to n decimal places
+sin	float sin(float)	sine of an angle in radians
+cos	float cos(float)	cosine of an angle in radians
+tan	float tan(float)	tangent of an angle in radians
+asin	float asin(float)	arcsine, x in [\-1, 1], result in [\-pi/2, pi/2]
+acos	float acos(float)	arccosine, x in [\-1, 1], result in [0, pi]
+atan	float atan(float)	arctangent, result in (\-pi/2, pi/2)
+atan2	float atan2(float y, float x)	angle of the point (x, y), all four quadrants
+sinh	float sinh(float)	hyperbolic sine
+cosh	float cosh(float)	hyperbolic cosine
+tanh	float tanh(float)	hyperbolic tangent
+hypot	float hypot(float, float)	sqrt(x*x + y*y) without the overflow
+exp	float exp(float)	e raised to x
+log	float log(float)	natural logarithm, x > 0
+log2	float log2(float)	base-2 logarithm, x > 0
+log10	float log10(float)	base-10 logarithm, x > 0
+pi	float pi()	3.14159..., the ratio of circumference to diameter
+deg	float deg(float)	radians to degrees
+rad	float rad(float)	degrees to radians
 exit	void exit(int)	stop now with a status
 .TE
 .PP
@@ -355,6 +373,32 @@ for the remainder of two floats;
 .B %
 is refused on them because it means two different things in the two
 languages people are coming from.
+.PP
+.B sin
+through
+.B tanh
+and the three logarithms are float routines throughout; an
+.B int
+argument widens to a float for free, so
+.B sin(0)
+is legal and returns a float.  Angles are radians:
+.B pi()
+gives the constant and
+.B deg
+and
+.B rad
+convert between the two.  The domain is checked where one exists, so
+.B asin
+and
+.B acos
+abort outside [\-1, 1] and
+.BR log ,
+.B log2
+and
+.B log10
+abort on zero or a negative number, the way
+.B sqrt
+does on a negative.  A silent NaN is a worse answer than a stopped program.
 .PP
 There is no
 .B round

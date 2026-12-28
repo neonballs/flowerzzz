@@ -265,6 +265,9 @@ checkerr e_powneg   "negative exponent"
 checkerr e_powtype  "needs two numbers"
 checkerr e_emptyarr   "cannot tell what type an empty"
 checkerr e_narrow     "exists as int, but you gave it float"
+checkclean t_trig $'1\n1\n1\n1.570796\n1.570796\n0.785398\n0.785398\n0\n1\n0\n5\n1\n0\n3\n3\n180\n3.141593\n0\n1'
+checkerr e_asindom   "asin needs -1 <= x <= 1"
+checkerr e_logdom    "log needs a positive number"
 
 checkclean t_defer $'body\nB\nA\nreturning\ncleanup\nfell through\ncleanup\n0\niter\niter\n2\niter'
 checkclean t_defer_brace $'body 4\nsecond\ninner\nclosed 4\n8'

@@ -1,3 +1,24 @@
+## 6.13.0
+
+* `STDLIB`: native trigonometry and logarithms.  Angles are radians, floats in
+  and floats out, and an `int` argument widens to a float for free.
+  - `sin(x)`, `cos(x)`, `tan(x)` - the three basics.
+  - `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)` - the inverses; `asin` and
+    `acos` abort outside [-1, 1] rather than handing back a NaN.
+  - `sinh(x)`, `cosh(x)`, `tanh(x)` - hyperbolic.
+  - `exp(x)`, `log(x)`, `log2(x)`, `log10(x)` - the logs abort on x <= 0, the
+    way `sqrt` aborts on a negative.
+  - `hypot(a, b)` - sqrt(a*a + b*b) without the intermediate overflow.
+  - `pi()` returns the constant (a procedure, not a literal, so it needs no
+    magic number in source); `deg(r)` and `rad(d)` convert between units.
+* Runtime: `fz_sin`, `fz_cos`, `fz_tan`, `fz_asin`, `fz_acos`, `fz_atan`,
+  `fz_atan2`, `fz_sinh`, `fz_cosh`, `fz_tanh`, `fz_hypot`, `fz_exp`, `fz_log`,
+  `fz_log2`, `fz_log10`, `fz_pi`, `fz_deg`, `fz_rad` in `runtime/fz_runtime.h`.
+* Tests: `t_trig` (values + the sin^2 + cos^2 identity + int widening),
+  `e_asindom`, `e_logdom`.
+* Docs: the Mathematics table and a prose paragraph in `man/fz.1`, the
+  builtin list in `README.md`.
+
 ## 6.12.0
 
 * `gfx`: `gfx_fullscreen(on)` / `gfx_is_fullscreen()` - desktop fullscreen.

@@ -2075,6 +2075,35 @@ STDLIB = {
                  'tmpl': 'fz_round_to(%s, %s, __FILE__, __LINE__)'},
     'round_at': {'args': [('float',), ('int',)], 'ret': ('float',),
                  'tmpl': 'fz_round_at(%s, %s, __FILE__, __LINE__)'},
+
+    # ---- trigonometry and logarithms (angles in radians) ----
+    # Float in, float out: an int argument widens to float for free, so
+    # sin(0) and sin(0.0) are both legal and both give a float.
+    'sin':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_sin(%s)'},
+    'cos':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_cos(%s)'},
+    'tan':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_tan(%s)'},
+    'asin':     {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_asin(%s, __FILE__, __LINE__)'},
+    'acos':     {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_acos(%s, __FILE__, __LINE__)'},
+    'atan':     {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_atan(%s)'},
+    'atan2':    {'args': [('float',), ('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_atan2(%s, %s)'},
+    'sinh':     {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_sinh(%s)'},
+    'cosh':     {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_cosh(%s)'},
+    'tanh':     {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_tanh(%s)'},
+    'hypot':    {'args': [('float',), ('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_hypot(%s, %s)'},
+    'exp':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_exp(%s)'},
+    'log':      {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_log(%s, __FILE__, __LINE__)'},
+    'log2':     {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_log2(%s, __FILE__, __LINE__)'},
+    'log10':    {'args': [('float',)], 'ret': ('float',),
+                 'tmpl': 'fz_log10(%s, __FILE__, __LINE__)'},
+    'pi':       {'args': [], 'ret': ('float',), 'tmpl': 'fz_pi()'},
+    'deg':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_deg(%s)'},
+    'rad':      {'args': [('float',)], 'ret': ('float',), 'tmpl': 'fz_rad(%s)'},
 }
 
 # float variants of the numeric builtins. Chosen automatically when any
@@ -7156,7 +7185,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.12.0'
+VERSION = '6.13.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
