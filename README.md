@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.9.1**.
+Current version: **6.13.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -31,6 +31,44 @@ If `man fz` says nothing, the page is not installed:
 ```bash
 cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ && mandb -q
 ```
+
+## Contents
+
+- [Formatting: `fz fmt`](#formatting-fz-fmt)
+- [Looking things up: `fz search`](#looking-things-up-fz-search)
+- [Interactive: `fz repl`](#interactive-fz-repl)
+- [Editor](#editor)
+- [Vocabulary as JSON: `fz --vocab`](#vocabulary-as-json-fz---vocab)
+- [Keywords & Syntax](#keywords--syntax)
+- [A whole program](#a-whole-program)
+- [Procedures](#procedures)
+- [Types](#types)
+- [Printing a skeleton: `to_string`](#printing-a-skeleton-to_string)
+- [Maps (`map[K, V]`)](#maps-mapk-v)
+- [Floats](#floats)
+- [Conditional value: `cond ? a : b` (6.4.0)](#conditional-value-cond--a--b-640)
+- [Bitwise operators (6.1.0)](#bitwise-operators-610)
+- [Bit intrinsics (6.3.0)](#bit-intrinsics-630)
+- [Bytes (6.2.0)](#bytes-620)
+- [Strings](#strings)
+- [Memory & Ownership](#memory--ownership)
+- [Standard Library](#standard-library)
+- [Diagnostics & Warnings](#diagnostics--warnings)
+- [Loops](#loops)
+- [Threads: `horseback`](#threads-horseback)
+- [One project, many executables — `fz build`](#one-project-many-executables--fz-build)
+- [The GPU: `blacksmith`](#the-gpu-blacksmith)
+- [Cleanup & Contracts](#cleanup--contracts)
+- [Try and catch (5.0.0)](#try-and-catch-500)
+- [Modules, Traits & Sum Types](#modules-traits--sum-types)
+- [Generics (`4.5.0`)](#generics-450)
+- [Debugging the generated C (`4.5.0`)](#debugging-the-generated-c-450)
+- [Fast builds: `--opt 3 --native` (6.9.0)](#fast-builds---opt-3---native-690)
+- [Servers (`4.5.0`)](#servers-450)
+- [Standard Libraries (`lib/`)](#standard-libraries-lib)
+- [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
+- [What's not in v6.13.0](#whats-not-in-v6130)
+- [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
 
@@ -100,12 +138,13 @@ The index is built from two sources:
   audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
             checked against fz.1, fzlib.7
 
-  56 builtins, 296 library procedures, 229 names in the man pages
+  125 builtins, 583 library procedures, 386 names in the man pages
 
   clean — every builtin is documented, typed right, and every row is real
 ```
 
 It reports builtins missing from the man pages, phantom entries in the man pages that do not exist in the compiler, and signature mismatches.
+The counts grow with every release; what matters is the last line reading `clean`.
 
 ## Interactive: `fz repl`
 
@@ -525,6 +564,20 @@ println(2.0 ^ 0.5);      // 1.4142135623731  exponent (5.6.0)
 
 **`^` is exponentiation (5.6.0).** Right-associative and tighter than `*`, so `2 ^ 3 ^ 2` is 512 and `-2 ^ 2` is -4. It works on `int`, `int64`, `int128`, `float` and `float128`; a negative exponent on an integer type is a runtime error with the source line, not a silent 0 — use a float if you want the fraction.
 
+**Trigonometry lives in the standard library, in radians.** `sin`, `cos`,
+`tan`, their inverses `asin`, `acos`, `atan`, `atan2(y, x)`, the hyperbolics
+`sinh`, `cosh`, `tanh`, plus `hypot(a, b)`, `exp`, `log`, `log2`, `log10`,
+`pi()`, `deg(r)` and `rad(d)`. An `int` argument widens for free, so `sin(0)`
+is legal and returns a float. A value outside a domain aborts with the source
+line (`asin(2.0)`, `log(0.0)`) rather than returning a NaN that only shows up
+three operations later.
+
+```java
+println(round_at(sin(pi() / 2.0), 6));   // 1
+println(round_at(deg(pi()), 6));         // 180
+println(round_at(hypot(3.0, 4.0), 6));   // 5
+```
+
 **`int` widens to `float` automatically. `float` never narrows to `int` implicitly** — use `to_int(x)`, `round(x)`, `floor(x)`, `ceil(x)`, or `trunc(x)`. `%` is disallowed on floats; use `fmod(x, y)`.
 
 **Moving between integer widths.** `to_int64(x)` takes an `int`, `int64`, `float`
@@ -923,7 +976,14 @@ signal interrupts it, so it never returns early. `sleep(0)` yields once instead
 of blocking, which keeps a `while (1) { sleep(0); ... }` loop from starving the
 pool. Negative values are treated as zero.
 
-Optional SDL2 graphics builtins (`gfx_begin`, `gfx_clear`, `gfx_rect`, `gfx_pixel`, `gfx_line`, `gfx_present`, `gfx_now`, `gfx_delay`, `gfx_key`, `gfx_quit`, `gfx_width`, `gfx_height`, `gfx_end`) are enabled when compiling with `--gfx`.
+Optional SDL2 graphics builtins, enabled when compiling with `--gfx`:
+`gfx_begin`, `gfx_clear`, `gfx_rect`, `gfx_pixel`, `gfx_line`, `gfx_present`,
+`gfx_now`, `gfx_delay`, `gfx_key`, `gfx_key_down` (a key held right now, not
+just the key-down event), `gfx_mouse_x`, `gfx_mouse_y`, `gfx_mouse_btn`,
+`gfx_width`, `gfx_height`, `gfx_fullscreen`, `gfx_is_fullscreen`,
+`gfx_should_quit`, `gfx_quit`, `gfx_end`.  The logical canvas size is fixed at
+`gfx_begin`, so a fullscreen window scales and letterboxes the frame and mouse
+coordinates stay in canvas space.
 
 ## Diagnostics & Warnings
 
@@ -1550,9 +1610,11 @@ fsx.fz        exists/is_file/is_dir/file_size/mkdir_p/remove_path/list_dir/temp_
 testx.fz      assertions and a TestSuite that counts passes and failures (5.3.0)
 urlx.fz       URL parsing, query strings, percent encode/decode (5.3.0)
 poolx.fz      parallel sum/max/min/count over horseback, no per-worker copy (5.3.0)
+cpux.fz       parallel array reductions over the horseback worker pool
 result.fz     Result (Ok/Err) for failures a caller must look at
 net.fz        HTTP server and client over the net_* builtins (needs --net)
 gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
+gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
 ```
 
@@ -1561,7 +1623,7 @@ summary, so the README is a convenience and never the source of truth:
 
 ```
 $ fz pkg list
-STANDARD LIBRARIES (26)
+STANDARD LIBRARIES (28)
   /home/you/.local/share/flowerzzz/lib
   NAME     LINES  SUMMARY
   algox    264  set and sequence operations over int[] and float[].
@@ -1764,7 +1826,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.9.1
+## What's not in v6.13.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
@@ -1789,16 +1851,29 @@ flowerzzz.py          compiler (lexer -> parser -> checker -> C emitter)
 fzfmt.py              source formatter (`fz fmt`)
 fzrepl.py             interactive session (`fz repl`)
 fzsearch.py           indexed documentation search (`fz search`)
+fzbuild.py            project builds from `flowerzzz.toml` (`fz build`)
+fzpkg.py              user-library manager (`fz pkg`)
 fz                    CLI wrapper script
+
+lib/                  the standard libraries, written in flowerzzz
 runtime/fz_runtime.h  C runtime: strings, bytes, arrays, maps, thread pool, alloc registry
 examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
                       blacksmith, threeways, etc.)
 tests/run_tests.sh    test suite (fails on any leaked allocation - the leak report is kept, not discarded)
 tests/t_repl.sh       repl checks: state, echo, hoisting, history
+
 man/fz.1              compiler manual page
 man/fzlib.7           library reference manual page
 docs/INTERNALS.md     compiler internals documentation
 docs/LIBS.md          library API reference
+README-slim.md        README for the slim single-executable distribution
+
+editor/fzide          the bundled editor (`make ide`)
 tools/mkindex.py      generates index.json for `fz search`
+tools/mkplayground.py builds the browser playground (playground.html)
 tools/release.py      packaging script
+index.json            generated; what `fz search` reads
+playground.html       generated; the browser playground
+slim_main.py          single PyInstaller entry point for the slim build
+Makefile              test, ide, install, dist, slimdist
 ```
