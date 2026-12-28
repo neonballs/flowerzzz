@@ -1,3 +1,10 @@
+## 6.12.0
+
+* `gfx`: `gfx_fullscreen(on)` / `gfx_is_fullscreen()` - desktop fullscreen.
+  The renderer's logical size is fixed at Canvas creation, so the frame is
+  scaled and letterboxed and mouse coordinates stay in canvas space.
+* `lib/gfx.fz`: `Canvas.fullscreen(on)` and `Canvas.is_fullscreen()`.
+
 ## 6.11.0
 
 * `gfx`: new builtin `gfx_key_down(code)` - 1 while that key is held. `gfx_key()`

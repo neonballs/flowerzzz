@@ -2433,6 +2433,19 @@ static int fz_gfx_mouse_btn(void) {
    letters and digits are their ASCII codes (97 'a', 119 'w', 32 space), which
    is what a game wants to test every frame - gfx_key() only reports the
    key-down *events*, one per call, so it cannot see a held key. */
+/* fullscreen on/off (desktop fullscreen, keeps the logical canvas size).
+   The renderer's logical size is fixed at Canvas creation, so the frame is
+   scaled and letterboxed and mouse coordinates stay in canvas space. */
+static void fz_gfx_fullscreen(int on) {
+    if (!fz_gfx_win) return;
+    SDL_SetWindowFullscreen(fz_gfx_win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
+
+static int fz_gfx_is_fullscreen(void) {
+    if (!fz_gfx_win) return 0;
+    return (SDL_GetWindowFlags(fz_gfx_win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 1 : 0;
+}
+
 static int fz_gfx_key_down(int code) {
     SDL_Scancode sc;
     const Uint8 *ks;

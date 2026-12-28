@@ -130,6 +130,11 @@ overt skeleton Canvas {
 	// lowercase ASCII (119 = w, 32 = space), arrows are 1073741903..6.
 	overt key_down(int code) : bool { return gfx_key_down(code) == 1; }
 
+	// desktop fullscreen. The logical canvas keeps the size it was created
+	// with, so the frame scales and the mouse stays in canvas coordinates.
+	overt fullscreen(bool on) : void { gfx_fullscreen(on ? 1 : 0); }
+	overt is_fullscreen() : bool { return gfx_is_fullscreen() == 1; }
+
 	overt end() : void {
 		if (my.live == 1) { gfx_end(); my.live = 0; }
 	}
