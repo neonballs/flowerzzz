@@ -675,8 +675,10 @@ and
 are its workhorses.
 .B Camera3D
 carries position and yaw/pitch:
+.B update_view
+rebuilds its view matrix in place (allocates nothing - use this per frame),
 .B view
-rebuilds its view matrix in place and returns it,
+rebuilds it and returns a copy the caller must free,
 .B look_at
 ,
 .B forward

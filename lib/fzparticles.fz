@@ -132,7 +132,10 @@ overt skeleton ParticleSystem {
 	// in world units, so particles shrink with distance like everything else.
 	overt draw(Renderer ren, Camera3D cam) : void {
 		if (my.count == 0) { return; }
-		exists Mat4 v = cam.view();
+		// update_view() rebuilds the camera's scratch in place; reading the
+		// field directly keeps this zero-allocation (cam.view() returns a
+		// copy the compiler then frees, one Mat4 per frame).
+		cam.update_view();
 		exists float fov = ren.fov;
 		exists float hw = to_float(ren.width) * 0.5;
 		exists float hh = to_float(ren.height) * 0.5;
@@ -140,11 +143,24 @@ overt skeleton ParticleSystem {
 
 		if (my.additive == 1) { gfx_blend(1); } else { gfx_blend(0); }
 
+		exists float m0 = cam.view_mat.m[0];
+		exists float m1 = cam.view_mat.m[1];
+		exists float m2 = cam.view_mat.m[2];
+		exists float m3 = cam.view_mat.m[3];
+		exists float m4 = cam.view_mat.m[4];
+		exists float m5 = cam.view_mat.m[5];
+		exists float m6 = cam.view_mat.m[6];
+		exists float m7 = cam.view_mat.m[7];
+		exists float m8 = cam.view_mat.m[8];
+		exists float m9 = cam.view_mat.m[9];
+		exists float m10 = cam.view_mat.m[10];
+		exists float m11 = cam.view_mat.m[11];
+
 		for (exists int i = 0; i < my.count; i++) {
 			exists float wx = my.px[i]; exists float wy = my.py[i]; exists float wz = my.pz[i];
-			exists float vx_ = v.m[0] * wx + v.m[1] * wy + v.m[2] * wz + v.m[3];
-			exists float vy_ = v.m[4] * wx + v.m[5] * wy + v.m[6] * wz + v.m[7];
-			exists float vz_ = v.m[8] * wx + v.m[9] * wy + v.m[10] * wz + v.m[11];
+			exists float vx_ = m0 * wx + m1 * wy + m2 * wz + m3;
+			exists float vy_ = m4 * wx + m5 * wy + m6 * wz + m7;
+			exists float vz_ = m8 * wx + m9 * wy + m10 * wz + m11;
 			if (vz_ <= 0.08) { continue; }
 			exists float sx = (vx_ * fov * aspect / vz_ + 1.0) * hw;
 			exists float sy = (1.0 - vy_ * fov / vz_) * hh;

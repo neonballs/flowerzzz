@@ -681,7 +681,7 @@ overt skeleton Camera3D {
 	overt float yaw;
 	overt float pitch;
 
-	overt Mat4 view_mat;   // scratch, rebuilt by view()
+	overt Mat4 view_mat;   // scratch, rebuilt by update_view()
 
 	overt Camera3D(float cx, float cy, float cz) {
 		my.x = cx;
@@ -692,11 +692,11 @@ overt skeleton Camera3D {
 		my.view_mat = new Mat4();
 	}
 
-	// Rebuilds my.view_mat in place and hands it back.  Same matrix as
-	// view_matrix(), written straight from the five numbers instead of
-	// multiplying three fresh Mat4s, so calling it every frame costs
-	// nothing.  The result belongs to the camera - do not free it.
-	overt view() : Mat4 {
+	// Rebuilds my.view_mat in place.  Same matrix as view_matrix(),
+	// written straight from the five numbers instead of multiplying
+	// three fresh Mat4s, so calling it every frame costs nothing.
+	// Writes into the camera's own scratch - allocates nothing.
+	overt update_view() : void {
 		exists float ca = cos(my.pitch);
 		exists float sa = -sin(my.pitch);
 		exists float cb = cos(my.yaw);
@@ -718,7 +718,19 @@ overt skeleton Camera3D {
 		my.view_mat.m[13] = 0.0;
 		my.view_mat.m[14] = 0.0;
 		my.view_mat.m[15] = 1.0;
-		return my.view_mat;
+	}
+
+	// Rebuilds the view matrix and hands back a COPY YOU OWN: free() it.
+	// (The compiler treats any `: Mat4` return as owned, so returning the
+	// scratch itself would make the caller free the camera's own matrix.)
+	// For a per-frame path use update_view() + my.view_mat, or draw().
+	overt view() : Mat4 {
+		my.update_view();
+		exists Mat4 out = new Mat4();
+		for (exists int i = 0; i < 16; i++) {
+			out.m[i] = my.view_mat.m[i];
+		}
+		return out;
 	}
 
 	// Moves forward/backward along the camera's horizontal facing direction
@@ -946,7 +958,10 @@ overt skeleton Entity3D {
 	}
 
 	overt draw(Renderer ren, Mesh mesh, Camera3D cam) : void {
-		my.draw_view(ren, mesh, cam.view());
+		// update_view() + the field: cam.view() would hand out a copy
+		// that the compiler frees, one Mat4 per draw call.
+		cam.update_view();
+		my.draw_view(ren, mesh, cam.view_mat);
 	}
 }
 
