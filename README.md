@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.13.3**.  See `CHANGELOG.md` for what landed when.
+Current version: **6.14.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -72,7 +72,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v6.13.3](#whats-not-in-v6133)
+- [What's not in v6.14.0](#whats-not-in-v6140)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -1428,7 +1428,7 @@ flowerzzz can open a window, draw into it, and run a 3D scene at a frame rate
   entity layer with AABB collision, a 5x7 bitmap HUD, and `.obj`/`.stl` model
   loading.
 
-Everything below was compiled against v6.13.3.
+Everything below was compiled against v6.14.0.
 
 ### The smallest window that works
 
@@ -2268,7 +2268,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.13.3
+## What's not in v6.14.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
