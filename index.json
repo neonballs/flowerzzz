@@ -1516,6 +1516,17 @@
   },
   {
    "kind": "procedure",
+   "name": "draw_rect",
+   "owner": "fz3d",
+   "sig": "void draw_rect(int x, int y, int w, int h, int r, int g, int b)",
+   "meaning": "(opaque), so you stop passing 7 to an 8-arg call and getting FZ0003.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "draw_text",
    "owner": "fz3d",
    "sig": "void draw_text(int x, int y, string text, int scale, int r, int g, int b)",
@@ -1776,6 +1787,39 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "Vec3",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "key_either",
+   "owner": "fz3d",
+   "sig": "bool key_either(int scancode, int ascii)",
+   "meaning": "letter). Either one being down counts. This is game_demo's is_pressed().",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "key_held",
+   "owner": "fz3d",
+   "sig": "bool key_held(int code)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "key_hit",
+   "owner": "fz3d",
+   "sig": "bool key_hit(int code)",
+   "meaning": "key_held = still down (true every frame while you hold it). Not the same.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
    "args": []
   },
   {
@@ -2088,6 +2132,50 @@
   },
   {
    "kind": "procedure",
+   "name": "mouse_held",
+   "owner": "fz3d",
+   "sig": "bool mouse_held()",
+   "meaning": "mouse button bitmask is 1 left, 2 middle, 4 right",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_left",
+   "owner": "fz3d",
+   "sig": "bool mouse_left()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_middle",
+   "owner": "fz3d",
+   "sig": "bool mouse_middle()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_right",
+   "owner": "fz3d",
+   "sig": "bool mouse_right()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "move_and_slide",
    "owner": "fz3d",
    "sig": "bool move_and_slide(Entity3D mover, float vx, float vy, float vz, Entity3D[] solids)",
@@ -2396,6 +2484,17 @@
   },
   {
    "kind": "procedure",
+   "name": "should_quit",
+   "owner": "fz3d",
+   "sig": "bool should_quit()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "size_x",
    "owner": "fz3d",
    "sig": "float size_x()",
@@ -2517,6 +2616,17 @@
   },
   {
    "kind": "procedure",
+   "name": "update_view",
+   "owner": "fz3d",
+   "sig": "void update_view()",
+   "meaning": "Writes into the camera's own scratch - allocates nothing.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "vec3_add",
    "owner": "fz3d",
    "sig": "Vec3 vec3_add(Vec3 a, Vec3 b)",
@@ -2619,7 +2729,7 @@
    "name": "view",
    "owner": "fz3d",
    "sig": "Mat4 view()",
-   "meaning": "nothing.  The result belongs to the camera - do not free it.",
+   "meaning": "For a per-frame path use update_view() + my.view_mat, or draw().",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "Mat4",
@@ -2787,6 +2897,193 @@
    "meaning": "",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "additive",
+   "owner": "fzparticles",
+   "sig": "int ParticleSystem.additive",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "burst",
+   "owner": "fzparticles",
+   "sig": "void burst(float x, float y, float z, int n, float speed, float life0, float size0, int r, int g, int b)",
+   "meaning": "speed is the mean launch speed, speed_jitter 0..1 adds randomness.",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cap",
+   "owner": "fzparticles",
+   "sig": "int ParticleSystem.cap",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "clear",
+   "owner": "fzparticles",
+   "sig": "void clear()",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "cone",
+   "owner": "fzparticles",
+   "sig": "void cone(float x, float y, float z, float dx, float dy, float dz, int n, float spread, float speed, float life0, float size0, int r, int g, int b)",
+   "meaning": "---- emit a cone along a direction (muzzle flash, thrusters) ------------",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "count",
+   "owner": "fzparticles",
+   "sig": "int ParticleSystem.count",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cr",
+   "owner": "fzparticles",
+   "sig": "int[] ParticleSystem.cr",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "drag",
+   "owner": "fzparticles",
+   "sig": "float ParticleSystem.drag",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "draw",
+   "owner": "fzparticles",
+   "sig": "void draw(Renderer ren, Camera3D cam)",
+   "meaning": "in world units, so particles shrink with distance like everything else.",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "emit",
+   "owner": "fzparticles",
+   "sig": "void emit(float x, float y, float z, float vx0, float vy0, float vz0, float life0, float size0, int r, int g, int b)",
+   "meaning": "---- emit one -----------------------------------------------------------",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "fade",
+   "owner": "fzparticles",
+   "sig": "float ParticleSystem.fade",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "gravity",
+   "owner": "fzparticles",
+   "sig": "float ParticleSystem.gravity",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "life",
+   "owner": "fzparticles",
+   "sig": "float[] ParticleSystem.life",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "px",
+   "owner": "fzparticles",
+   "sig": "float[] ParticleSystem.px",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "size",
+   "owner": "fzparticles",
+   "sig": "float[] ParticleSystem.size",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "update",
+   "owner": "fzparticles",
+   "sig": "void update(float dt)",
+   "meaning": "---- integrate ----------------------------------------------------------",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "vx",
+   "owner": "fzparticles",
+   "sig": "float[] ParticleSystem.vx",
+   "meaning": "",
+   "section": "fzparticles",
+   "file": "lib/fzparticles.fz",
    "returns": "float[]",
    "args": []
   },
@@ -3633,6 +3930,19 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_blend",
+   "owner": "global",
+   "sig": "void gfx_blend(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_clear",
    "owner": "global",
    "sig": "void gfx_clear(int, int, int, int)",
@@ -3763,6 +4073,41 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_mouse_capture",
+   "owner": "global",
+   "sig": "void gfx_mouse_capture(int)",
+   "meaning": "1 = lock pointer to window (relative mode)",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_mouse_dx",
+   "owner": "global",
+   "sig": "int gfx_mouse_dx()",
+   "meaning": "mouse x motion this frame, canvas pixels",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_mouse_dy",
+   "owner": "global",
+   "sig": "int gfx_mouse_dy()",
+   "meaning": "mouse y motion this frame (negative = up)",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_mouse_x",
    "owner": "global",
    "sig": "int gfx_mouse_x()",
@@ -3814,6 +4159,213 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_post_bloom",
+   "owner": "global",
+   "sig": "void gfx_post_bloom(int, int, float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_blur",
+   "owner": "global",
+   "sig": "void gfx_post_blur(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_brightness",
+   "owner": "global",
+   "sig": "void gfx_post_brightness(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_capture",
+   "owner": "global",
+   "sig": "int gfx_post_capture()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_chroma",
+   "owner": "global",
+   "sig": "void gfx_post_chroma(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_contrast",
+   "owner": "global",
+   "sig": "void gfx_post_contrast(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_feedback",
+   "owner": "global",
+   "sig": "void gfx_post_feedback(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_grain",
+   "owner": "global",
+   "sig": "void gfx_post_grain(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_invert",
+   "owner": "global",
+   "sig": "void gfx_post_invert()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_pixelate",
+   "owner": "global",
+   "sig": "void gfx_post_pixelate(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_present",
+   "owner": "global",
+   "sig": "void gfx_post_present()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_saturate",
+   "owner": "global",
+   "sig": "void gfx_post_saturate(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_scanlines",
+   "owner": "global",
+   "sig": "void gfx_post_scanlines(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_sharpen",
+   "owner": "global",
+   "sig": "void gfx_post_sharpen(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_tint",
+   "owner": "global",
+   "sig": "void gfx_post_tint(int, int, int, float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_post_vignette",
+   "owner": "global",
+   "sig": "void gfx_post_vignette(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_present",
    "owner": "global",
    "sig": "void gfx_present()",
@@ -3844,6 +4396,55 @@
    "file": "fz.1",
    "returns": "void",
    "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_tri",
+   "owner": "global",
+   "sig": "void gfx_tri(int, int, int, int, int, int, int, int, int, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_tri3",
+   "owner": "global",
+   "sig": "void gfx_tri3(int, int, int, int, int, int, int, int, int, int, int, int, int, int, int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
+    "int",
     "int",
     "int",
     "int",
@@ -10465,6 +11066,8 @@
     "gfx_clear",
     "gfx_rect",
     "gfx_pixel",
+    "gfx_tri",
+    "gfx_tri3",
     "gfx_line",
     "gfx_now",
     "gfx_delay",
@@ -10475,9 +11078,19 @@
     "gfx_mouse_x",
     "gfx_mouse_y",
     "gfx_mouse_btn",
+    "gfx_mouse_dx",
+    "gfx_mouse_dy",
+    "gfx_mouse_capture",
     "gfx_key_down",
     "gfx_fullscreen",
     "gfx_is_fullscreen",
+    "gfx_blend",
+    "gfx_post_capture",
+    "gfx_post_bloom",
+    "gfx_post_blur",
+    "gfx_post_brightness",
+    "gfx_post_tint",
+    "gfx_post_pixelate",
     "net_listen",
     "net_connect",
     "net_accept",
@@ -10512,6 +11125,16 @@
   "float": {
    "desc": "64-bit floating point, fmod and friends",
    "members": [
+    "gfx_post_bloom",
+    "gfx_post_sharpen",
+    "gfx_post_vignette",
+    "gfx_post_chroma",
+    "gfx_post_grain",
+    "gfx_post_scanlines",
+    "gfx_post_contrast",
+    "gfx_post_saturate",
+    "gfx_post_tint",
+    "gfx_post_feedback",
     "to_int",
     "to_float",
     "fmod",
@@ -10671,6 +11294,8 @@
     "gfx_clear",
     "gfx_rect",
     "gfx_pixel",
+    "gfx_tri",
+    "gfx_tri3",
     "gfx_line",
     "gfx_present",
     "gfx_now",
@@ -10682,10 +11307,30 @@
     "gfx_mouse_x",
     "gfx_mouse_y",
     "gfx_mouse_btn",
+    "gfx_mouse_dx",
+    "gfx_mouse_dy",
+    "gfx_mouse_capture",
     "gfx_key_down",
     "gfx_fullscreen",
     "gfx_is_fullscreen",
     "gfx_end",
+    "gfx_blend",
+    "gfx_post_capture",
+    "gfx_post_present",
+    "gfx_post_bloom",
+    "gfx_post_blur",
+    "gfx_post_sharpen",
+    "gfx_post_vignette",
+    "gfx_post_chroma",
+    "gfx_post_grain",
+    "gfx_post_scanlines",
+    "gfx_post_contrast",
+    "gfx_post_saturate",
+    "gfx_post_brightness",
+    "gfx_post_tint",
+    "gfx_post_invert",
+    "gfx_post_pixelate",
+    "gfx_post_feedback",
     "net_listen",
     "net_connect",
     "net_accept",
@@ -10957,6 +11602,7 @@
     "yaw",
     "pitch",
     "view_mat",
+    "update_view",
     "view",
     "move_forward",
     "move_right",
@@ -11033,7 +11679,38 @@
     "dir_of",
     "group_palette",
     "load_model",
-    "load_stl"
+    "load_stl",
+    "should_quit",
+    "key_held",
+    "key_hit",
+    "mouse_held",
+    "mouse_left",
+    "mouse_middle",
+    "mouse_right",
+    "key_either",
+    "draw_rect"
+   ]
+  },
+  "fzparticles": {
+   "desc": "library: use \"fzparticles.fz\";",
+   "members": [
+    "cap",
+    "count",
+    "px",
+    "vx",
+    "life",
+    "size",
+    "cr",
+    "gravity",
+    "drag",
+    "additive",
+    "fade",
+    "emit",
+    "burst",
+    "cone",
+    "update",
+    "draw",
+    "clear"
    ]
   },
   "gfx": {
