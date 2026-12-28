@@ -471,9 +471,23 @@ turns them into a skeleton:
 .BR delay ,
 .BR now ,
 .BR key ,
-.BR quit
+.BR quit ,
+.BR circle ,
+.BR frame ,
+.BR text ,
+.BR text_w ,
+.BR text_h ,
+.BR mouse_x ,
+.BR mouse_y ,
+.BR mouse_btn ,
+.BR mouse_down
 and
 .BR end .
+.PP
+.B text
+draws 5x5 bitmap capitals from a font the library carries, so a program needs no font file: the scale is the size of one dot, and a glyph advances six dots. Only ASCII 32 to 126 is defined. .B circle
+fills a disc row by row, and .B frame
+draws a one-pixel outline.
 .PP
 SDL picks the video backend at run time, so the same binary runs on X11, on
 Wayland natively, on KMSDRM from a bare console, and headless:

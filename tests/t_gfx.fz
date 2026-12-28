@@ -17,6 +17,14 @@ overt run() : void {
         c.rect_a(40, 10, 20, 20, 0, 255, 0, 128);
         c.line(0, 0, 199, 119, 90, 200, 255);
         c.pixel(100, 60, 255, 255, 255);
+        c.circle(50, 50, 10, 255, 200, 0);
+        c.frame(10, 10, 30, 20, 0, 255, 0);
+        c.text("OK", 4, 4, 2, 255, 255, 255);
+        println(c.text_w("OK", 2));
+        println(c.text_h(2));
+        println(c.mouse_btn());
+        println(c.mouse_x() >= 0);
+        println(c.mouse_down(1));
         c.present();
         println(c.now() >= 0);
         println(c.key());

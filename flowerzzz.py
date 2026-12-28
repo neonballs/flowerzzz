@@ -1989,6 +1989,9 @@ STDLIB = {
     'gfx_quit':    {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_should_quit()'},
     'gfx_width':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_width()'},
     'gfx_height':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_height()'},
+    'gfx_mouse_x':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_x()'},
+    'gfx_mouse_y':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_y()'},
+    'gfx_mouse_btn': {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_mouse_btn()'},
     'gfx_end':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_end()'},
 
     # ---- network (only compiled with --net; see runtime FZ_NET block) ----
@@ -7150,7 +7153,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.9.1'
+VERSION = '6.10.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

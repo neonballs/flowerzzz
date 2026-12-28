@@ -436,7 +436,7 @@ checkerr e_metal_shape "not string"
 checkerr e_metal_i64div "divides 64-bit integers"
 
 # ---- graphics: real SDL2, offscreen driver, no display required
-checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\ntrue\n0\nfalse'
+checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\n24\n10\n0\ntrue\nfalse\ntrue\n0\nfalse'
 checkerr e_gfx_nolink "was not built with --gfx"
 check t_nested_choice $'7\n12'
 check t_nested_trait  $'42'

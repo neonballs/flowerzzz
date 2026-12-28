@@ -13,53 +13,124 @@
 // The canvas is an int handle, not a pointer: it cannot be double-freed and
 // it costs the checker nothing. end() is idempotent.
 
+// 5x5 bitmap glyphs for ASCII 32..126, one 25-bit mask per character
+// (bit (row*5+col), row 0 at the top). Canvas.text draws these.
+overt bitfont() : int[] {
+	exists int[] f = [
+		0x0000000, 0x0401084, 0x000014a, 0x0afabea, 0x04f17c4, 0x1111111, 0x1649926, 0x0000084,
+		0x0821088, 0x0221082, 0x00abaa0, 0x0023880, 0x0220000, 0x0003800, 0x0400000, 0x0111110,
+		0x0e8c62e, 0x0e210c4, 0x1f1322e, 0x0f83a0f, 0x08fa988, 0x0f83c3f, 0x0e8bc2e, 0x042221f,
+		0x0e8ba2e, 0x0e87a2e, 0x0020080, 0x0220080, 0x1041110, 0x00f83e0, 0x0111041, 0x040322e,
+		0x0e0f62e, 0x118fe2e, 0x0f8be2f, 0x1e0843e, 0x0f8c62f, 0x1f0bc3f, 0x010bc3f, 0x1e8e43e,
+		0x118fe31, 0x1f2109f, 0x064a11c, 0x1149d31, 0x1f08421, 0x118d771, 0x11cd671, 0x0e8c62e,
+		0x010be2f, 0x164d62e, 0x114be2f, 0x0f8383e, 0x042109f, 0x0e8c631, 0x0454631, 0x11dd631,
+		0x1151151, 0x0421151, 0x1f1111f, 0x0c2108c, 0x1041041, 0x0621086, 0x0004544, 0x1f00000,
+		0x0000082, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000,
+		0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000,
+		0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000, 0x0000000,
+		0x0000000, 0x0000000, 0x0000000, 0x0820888, 0x0421084, 0x0222082, 0x0003640
+		];
+	return f;
+}
+
 overt skeleton Canvas {
-        hermetic int live;
-        hermetic int w;
-        hermetic int h;
+	hermetic int live;
+	hermetic int w;
+	hermetic int h;
+	hermetic int[] font;
 
-        overt Canvas(int width, int height, string title) {
-                my.w = width;
-                my.h = height;
-                my.live = gfx_begin(width, height, title);
-        }
+	overt Canvas(int width, int height, string title) {
+		my.w = width;
+		my.h = height;
+		my.live = gfx_begin(width, height, title);
+		my.font = bitfont();
+	}
 
-        overt ok() : bool { return my.live == 1; }
+	overt ok() : bool { return my.live == 1; }
 
-        // the live window size - changes if the user resizes
-        overt width() : int { return gfx_width(); }
-        overt height() : int { return gfx_height(); }
+	// the live window size - changes if the user resizes
+	overt width() : int { return gfx_width(); }
+	overt height() : int { return gfx_height(); }
 
-        overt clear(int r, int g, int b) : void { gfx_clear(r, g, b, 255); }
-        overt clear_a(int r, int g, int b, int a) : void { gfx_clear(r, g, b, a); }
+	overt clear(int r, int g, int b) : void { gfx_clear(r, g, b, 255); }
+	overt clear_a(int r, int g, int b, int a) : void { gfx_clear(r, g, b, a); }
 
-        overt rect(int x, int y, int w, int h, int r, int g, int b) : void {
-                gfx_rect(x, y, w, h, r, g, b, 255);
-        }
-        overt rect_a(int x, int y, int w, int h, int r, int g, int b, int a) : void {
-                gfx_rect(x, y, w, h, r, g, b, a);
-        }
-        overt pixel(int x, int y, int r, int g, int b) : void { gfx_pixel(x, y, r, g, b, 255); }
-        overt line(int x1, int y1, int x2, int y2, int r, int g, int b) : void {
-                gfx_line(x1, y1, x2, y2, r, g, b, 255);
-        }
+	overt rect(int x, int y, int w, int h, int r, int g, int b) : void {
+		gfx_rect(x, y, w, h, r, g, b, 255);
+	}
+	overt rect_a(int x, int y, int w, int h, int r, int g, int b, int a) : void {
+		gfx_rect(x, y, w, h, r, g, b, a);
+	}
+	overt pixel(int x, int y, int r, int g, int b) : void { gfx_pixel(x, y, r, g, b, 255); }
+	overt line(int x1, int y1, int x2, int y2, int r, int g, int b) : void {
+		gfx_line(x1, y1, x2, y2, r, g, b, 255);
+	}
 
-        overt present() : void { gfx_present(); }
-        overt delay(int ms) : void { gfx_delay(ms); }
+	// filled disc of radius rad centred on (cx, cy)
+	overt circle(int cx, int cy, int rad, int r, int g, int b) : void {
+		for (exists int dy = - rad; dy <= rad; dy++) {
+			exists int w = to_int(sqrt(to_float(rad * rad - dy * dy)));
+			if (w > 0) { my.rect(cx - w, cy + dy, w * 2 + 1, 1, r, g, b); }
+		}
+	}
 
-        // ms since the canvas opened - drive your own fixed-step loop with it
-        overt now() : int { return gfx_now(); }
+	// one-pixel outline of a rectangle
+	overt frame(int x, int y, int w, int h, int r, int g, int b) : void {
+		my.rect(x, y, w, 1, r, g, b);
+		my.rect(x, y + h - 1, w, 1, r, g, b);
+		my.rect(x, y, 1, h, r, g, b);
+		my.rect(x + w - 1, y, 1, h, r, g, b);
+	}
 
-        // 0 = nothing, -1 = the user wants out (window closed or ESC),
-        // otherwise an SDL keycode. Letters are their ASCII value.
-        overt key() : int { return gfx_key(); }
-        overt quit() : bool { return gfx_quit() == 1; }
+	// 5x5 pixel text; sc is the pixel size of one dot, so sc=2 is 12x10
+	// per glyph. Uppercase only - the font has no lowercase forms.
+	overt text(string s, int x, int y, int sc, int r, int g, int b) : void {
+		exists int cx = x;
+		for (exists int i = 0; i < s.len; i++) {
+			exists int code = s.byte_at(i) - 32;
+			if (code >= 0 && code < my.font.len) {
+				exists int m = my.font[code];
+				if (m != 0) {
+					for (exists int ry = 0; ry < 5; ry++) {
+						for (exists int rx = 0; rx < 5; rx++) {
+							if (((m >> (ry * 5 + rx)) & 1) == 1) {
+								my.rect(cx + rx * sc, y + ry * sc, sc, sc, r, g, b);
+							}
+						}
+					}
+				}
+			}
+			cx = cx + sc * 6;
+		}
+	}
 
-        overt end() : void {
-                if (my.live == 1) { gfx_end(); my.live = 0; }
-        }
+	// how wide text() will be, for centring
+	overt text_w(string s, int sc) : int { return s.len * sc * 6; }
+	overt text_h(int sc) : int { return sc * 5; }
 
-        overt to_string() : string {
-                return "Canvas " + to_string(my.w) + "x" + to_string(my.h);
-        }
+	// mouse in canvas coordinates, 0,0 at the top-left corner
+	overt mouse_x() : int { return gfx_mouse_x(); }
+	overt mouse_y() : int { return gfx_mouse_y(); }
+	// held-button bitmask: 1 left, 2 middle, 4 right
+	overt mouse_btn() : int { return gfx_mouse_btn(); }
+	overt mouse_down(int b) : bool { return (gfx_mouse_btn() & b) != 0; }
+
+	overt present() : void { gfx_present(); }
+	overt delay(int ms) : void { gfx_delay(ms); }
+
+	// ms since the canvas opened - drive your own fixed-step loop with it
+	overt now() : int { return gfx_now(); }
+
+	// 0 = nothing, -1 = the user wants out (window closed or ESC),
+	// otherwise an SDL keycode. Letters are their ASCII value.
+	overt key() : int { return gfx_key(); }
+	overt quit() : bool { return gfx_quit() == 1; }
+
+	overt end() : void {
+		if (my.live == 1) { gfx_end(); my.live = 0; }
+	}
+
+	overt to_string() : string {
+		return "Canvas " + to_string(my.w) + "x" + to_string(my.h);
+	}
 }

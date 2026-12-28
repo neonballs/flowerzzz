@@ -1,3 +1,20 @@
+## 6.10.0
+
+* `gfx`: the window is resizable and the renderer gets a logical size of
+  `w` x `h`, so drawing coordinates mean the same thing at any HiDPI scale
+  or window size. Before, a HiDPI drawable magnified the frame (content
+  drawn at 1.5x its intended size) and a resized window cropped it.
+* `gfx`: new builtins `gfx_mouse_x`, `gfx_mouse_y`, `gfx_mouse_btn` - mouse
+  position in logical canvas coordinates and a held-button bitmask (1 left,
+  2 middle, 4 right).
+* `lib/gfx.fz`: `Canvas` gains `circle`, `frame`, `text`, `text_w`, `text_h`
+  and the mouse accessors `mouse_x`, `mouse_y`, `mouse_btn`, `mouse_down`.
+  `text` draws 5x5 bitmap capitals (ASCII 32..126) from a font carried in the
+  library, so no font file is needed; `sc` is the size of one dot and a glyph
+  advances six dots.
+* `man/fz.1`, `man/fzlib.7`: document the logical-size behaviour, the new
+  builtins and the new Canvas procedures.
+
 ## 6.9.1 — b_pext/b_pdep/b_clmul dispatch at compile time
 
 The runtime header always took the runtime path: a cached

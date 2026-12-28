@@ -2290,7 +2290,7 @@ static int fz_gfx_begin(int w, int h, FzString *title) {
     }
     fz_gfx_win = SDL_CreateWindow(title ? title->data : "flowerzzz",
                                   SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  w, h, SDL_WINDOW_SHOWN);
+                                  w, h, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
     if (!fz_gfx_win) {
         fprintf(stderr, "fz: gfx: SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
@@ -2308,6 +2308,9 @@ static int fz_gfx_begin(int w, int h, FzString *title) {
         return 0;
     }
     SDL_SetRenderDrawBlendMode(fz_gfx_ren, SDL_BLENDMODE_BLEND);
+    /* logical coordinates: a HiDPI or resized drawable scales the frame
+       instead of cropping it, so (w, h) always means the same thing. */
+    SDL_RenderSetLogicalSize(fz_gfx_ren, w, h);
     fz_gfx_t0   = SDL_GetTicks64();
     fz_gfx_live = 1;
     fz_gfx_quit = 0;
@@ -2394,6 +2397,36 @@ static int fz_gfx_height(void) {
     int w = 0, h = 0;
     if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &w, &h);
     return h;
+}
+
+/* Mouse position in logical canvas coordinates (0,0 = top-left, matching
+   gfx_rect), not raw window pixels. */
+static void fz_gfx_mouse(int *ox, int *oy) {
+    int wx = 0, wy = 0;
+    float lx = 0.0f, ly = 0.0f;
+    if (ox) *ox = 0;
+    if (oy) *oy = 0;
+    if (!fz_gfx_live) return;
+    SDL_GetMouseState(&wx, &wy);
+    lx = (float)wx; ly = (float)wy;
+    if (fz_gfx_ren) SDL_RenderWindowToLogical(fz_gfx_ren, wx, wy, &lx, &ly);
+    if (ox) *ox = (int)lx;
+    if (oy) *oy = (int)ly;
+}
+
+static int fz_gfx_mouse_x(void) { int x = 0, y = 0; fz_gfx_mouse(&x, &y); return x; }
+static int fz_gfx_mouse_y(void) { int x = 0, y = 0; fz_gfx_mouse(&x, &y); return y; }
+
+/* button bitmask: 1 left, 2 middle, 4 right, held right now */
+static int fz_gfx_mouse_btn(void) {
+    Uint32 m;
+    int b = 0;
+    if (!fz_gfx_live) return 0;
+    m = SDL_GetMouseState(NULL, NULL);
+    if (m & SDL_BUTTON_LMASK) b |= 1;
+    if (m & SDL_BUTTON_MMASK) b |= 2;
+    if (m & SDL_BUTTON_RMASK) b |= 4;
+    return b;
 }
 
 static void fz_gfx_end(void) {

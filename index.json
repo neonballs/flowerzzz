@@ -1,5 +1,5 @@
 {
- "version": "6.9.1",
+ "version": "6.10.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -1285,6 +1285,28 @@
   },
   {
    "kind": "procedure",
+   "name": "bitfont",
+   "owner": "gfx",
+   "sig": "int[] bitfont()",
+   "meaning": "(bit (row*5+col), row 0 at the top). Canvas.text draws these.",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "circle",
+   "owner": "gfx",
+   "sig": "void circle(int cx, int cy, int rad, int r, int g, int b)",
+   "meaning": "filled disc of radius rad centred on (cx, cy)",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "clear",
    "owner": "gfx",
    "sig": "void clear(int r, int g, int b)",
@@ -1322,6 +1344,28 @@
    "owner": "gfx",
    "sig": "void end()",
    "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "font",
+   "owner": "gfx",
+   "sig": "int[] Canvas.font",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "frame",
+   "owner": "gfx",
+   "sig": "void frame(int x, int y, int w, int h, int r, int g, int b)",
+   "meaning": "one-pixel outline of a rectangle",
    "section": "gfx",
    "file": "lib/gfx.fz",
    "returns": "void",
@@ -1376,6 +1420,50 @@
    "name": "live",
    "owner": "gfx",
    "sig": "int Canvas.live",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_btn",
+   "owner": "gfx",
+   "sig": "int mouse_btn()",
+   "meaning": "held-button bitmask: 1 left, 2 middle, 4 right",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_down",
+   "owner": "gfx",
+   "sig": "bool mouse_down(int b)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_x",
+   "owner": "gfx",
+   "sig": "int mouse_x()",
+   "meaning": "mouse in canvas coordinates, 0,0 at the top-left corner",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "mouse_y",
+   "owner": "gfx",
+   "sig": "int mouse_y()",
    "meaning": "",
    "section": "gfx",
    "file": "lib/gfx.fz",
@@ -1457,6 +1545,39 @@
    "section": "gfx",
    "file": "lib/gfx.fz",
    "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "text",
+   "owner": "gfx",
+   "sig": "void text(string s, int x, int y, int sc, int r, int g, int b)",
+   "meaning": "per glyph. Uppercase only - the font has no lowercase forms.",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "text_h",
+   "owner": "gfx",
+   "sig": "int text_h(int sc)",
+   "meaning": "",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "text_w",
+   "owner": "gfx",
+   "sig": "int text_w(string s, int sc)",
+   "meaning": "how wide text() will be, for centring",
+   "section": "gfx",
+   "file": "lib/gfx.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -1946,6 +2067,39 @@
     "int",
     "int"
    ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_mouse_btn",
+   "owner": "global",
+   "sig": "int gfx_mouse_btn()",
+   "meaning": "held buttons: 1 left, 2 middle, 4 right",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_mouse_x",
+   "owner": "global",
+   "sig": "int gfx_mouse_x()",
+   "meaning": "mouse x in logical canvas coords",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_mouse_y",
+   "owner": "global",
+   "sig": "int gfx_mouse_y()",
+   "meaning": "mouse y in logical canvas coords",
+   "section": "",
+   "file": "fz.1",
+   "returns": "int",
+   "args": []
   },
   {
    "kind": "procedure",
@@ -8507,6 +8661,9 @@
     "gfx_quit",
     "gfx_width",
     "gfx_height",
+    "gfx_mouse_x",
+    "gfx_mouse_y",
+    "gfx_mouse_btn",
     "net_listen",
     "net_connect",
     "net_accept",
@@ -8690,6 +8847,9 @@
     "gfx_quit",
     "gfx_width",
     "gfx_height",
+    "gfx_mouse_x",
+    "gfx_mouse_y",
+    "gfx_mouse_btn",
     "gfx_end",
     "net_listen",
     "net_connect",
@@ -8881,9 +9041,11 @@
   "gfx": {
    "desc": "library: use \"gfx.fz\";",
    "members": [
+    "bitfont",
     "live",
     "w",
     "h",
+    "font",
     "ok",
     "width",
     "height",
@@ -8893,6 +9055,15 @@
     "rect_a",
     "pixel",
     "line",
+    "circle",
+    "frame",
+    "text",
+    "text_w",
+    "text_h",
+    "mouse_x",
+    "mouse_y",
+    "mouse_btn",
+    "mouse_down",
     "present",
     "delay",
     "now",
