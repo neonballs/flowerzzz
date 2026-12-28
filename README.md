@@ -59,6 +59,8 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [One project, many executables — `fz build`](#one-project-many-executables--fz-build)
 - [The GPU: `blacksmith`](#the-gpu-blacksmith)
 - [Games and 3D: `--gfx`, the canvas, and `fz3d`](#games-and-3d---gfx-the-canvas-and-fz3d)
+- [Post-processing: the `gfx_post_*` chain](#post-processing-the-gfx_post_-chain)
+- [`lib/fzparticles.fz` — particles](#libfzparticlesfz--particles)
 - [Cleanup & Contracts](#cleanup--contracts)
 - [Try and catch (5.0.0)](#try-and-catch-500)
 - [Modules, Traits & Sum Types](#modules-traits--sum-types)
@@ -1627,6 +1629,92 @@ no alpha), `draw_hud_panel(x, y, w, h)`, `draw_crosshair(screen_w, screen_h, r, 
 deeper — including "THE FIVE THINGS YOU WILL GET WRONG", which is the same
 list as above with the full error text for each.
 
+### Post-processing: the `gfx_post_*` chain
+
+The canvas is a plain SDL renderer, so post effects work on a readback of the
+finished frame: capture the pixels, run effects in order on the buffer, push it
+back, then keep drawing HUD on top of it.
+
+```java
+ren.clear(16, 18, 26);
+house.draw(ren, e, cam);
+ps.draw(ren, cam);
+if (gfx_post_capture() != 0) {
+    gfx_post_bloom(180, 8, 1.2);   // threshold, blur radius, intensity
+    gfx_post_chroma(1.5);          // RGB fringe at the edges, in px
+    gfx_post_vignette(0.6);        // darken the corners
+    gfx_post_grain(14.0);          // film grain
+    gfx_post_present();            // push the buffer back to the canvas
+}
+draw_hud_panel(0, 0, 200, 24);     // HUD is drawn after present, so it stays crisp
+draw_text(8, 8, "score 0", 1, 255, 255, 255);
+```
+
+`gfx_post_capture()` returns `int` — 1 on success, 0 if there is no live window —
+and there is no truthiness, so test it with `!= 0`.
+
+Every effect reads and writes the same buffer, so **call order is the pipeline**.
+Blur-then-sharpen and sharpen-then-blur are different pictures; grain after
+bloom keeps the grain sharp.
+
+| call | args | what it does |
+|---|---|---|
+| `gfx_post_capture()` | — | read the canvas into the post buffer; returns `int` |
+| `gfx_post_present()` | — | push the buffer back over the canvas |
+| `gfx_post_bloom(threshold, radius, intensity)` | int 0..255, int px, float | bright-pass, blur the brights, add back; ~180, 8, 1.2 |
+| `gfx_post_blur(radius)` | int px | three box passes, ≈ gaussian |
+| `gfx_post_sharpen(amount)` | float | unsharp mask; 0.3 subtle, 1.0 crunchy, 2.0 bad TV |
+| `gfx_post_vignette(strength)` | float 0..1.5 | darken the corners |
+| `gfx_post_chroma(amount)` | float px at the edge | R pushed out, B pulled in; 1–3 subtle, 10+ hangover |
+| `gfx_post_grain(amount)` | float 0..60 | per-pixel noise, re-seeded every call |
+| `gfx_post_scanlines(strength)` | float 0..1 | CRT lines |
+| `gfx_post_contrast(amount)` | float | 1.0 unchanged, 1.3 punchy, 0.7 flat |
+| `gfx_post_saturate(amount)` | float | 0 greyscale, 1 unchanged, 1.6 lurid |
+| `gfx_post_brightness(amount)` | int −255..255 | add to every channel |
+| `gfx_post_tint(r, g, b, amount)` | ints, float 0..1 | blend the whole frame towards a colour |
+| `gfx_post_invert()` | — | negate the frame (flashbang, hit reaction) |
+| `gfx_post_pixelate(size)` | int px | one flat colour per size×size block |
+| `gfx_post_feedback(amount)` | float 0..1 | mix in the previously presented frame (trails) |
+
+`gfx_blend(mode)` sets the SDL blend mode for everything drawn afterwards:
+**0** alpha (the default), **1** additive, **2** multiply, **3** none. Additive
+is what particles and glows want.
+
+Cost: the buffer is the renderer's output size and every effect is a full pass
+over it on the CPU, one thread. The chain above is cheap at 640×480; add bloom
+at 1280×720 and you will feel it. `gfx_now()` is the clock if you want a number.
+
+### `lib/fzparticles.fz` — particles
+
+```java
+use "fz3d.fz";
+use "fzparticles.fz";
+
+exists ParticleSystem ps = new ParticleSystem(600);   // hard cap on live particles
+ps.gravity = -9.0;    // world units / s² along y; negative falls
+ps.drag = 1.5;        // 1/s — velocity decays by this much per second
+ps.additive = 1;      // 1 = additive glow (default), 0 = alpha-blended debris
+ps.fade = 1.0;        // 1 = fade out with remaining life, 0 = hold
+
+ps.emit(x, y, z,  vx, vy, vz,  life, size, r, g, b);                 // one particle
+ps.burst(x, y, z, 24, 4.0, 0.5, 0.08, 255, 90, 40);                  // n, speed, life, size, r, g, b
+ps.cone(x, y, z, 0.0, 1.0, 0.0, 30, 0.35, 3.0, 0.4, 0.06, 255, 200, 80);
+                                                    // dir x, y, z, n, spread, speed, life, size, r, g, b
+ps.update(dt);        // gravity + drag, swap-pop on death
+ps.draw(ren, cam);    // after the meshes, before the HUD
+ps.clear();
+```
+
+Particles live in parallel `float[]`/`int[]` arrays — no per-particle object and
+nothing to free. `size` is in world units, so particles shrink with distance
+through the camera projection. They are drawn as screen-space squares and
+sorted by nothing: with `additive = 1` order does not matter.
+
+`burst` launches in a sphere (speed and life jittered ±), `cone` launches along a
+direction with `spread` — muzzle flashes, thrusters, sparks off a hit.
+`update(dt)` is where the physics is, so call it once per frame with the same
+`dt` you move the camera with.
+
 ### Speed
 
 A software rasterizer is fill-rate bound, so build it optimised:
@@ -1853,6 +1941,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
 fz3d.fz       3D engine in one file: rasterizer, camera, collision, HUD, .obj/.stl (needs --gfx)
+fzparticles.fz particle system for fz3d: emit/burst/cone, gravity+drag, additive glow (needs --gfx)
 ```
 
 `fz pkg list` prints this list with line counts and each file's one-line
