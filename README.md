@@ -58,6 +58,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Threads: `horseback`](#threads-horseback)
 - [One project, many executables — `fz build`](#one-project-many-executables--fz-build)
 - [The GPU: `blacksmith`](#the-gpu-blacksmith)
+- [Games and 3D: `--gfx`, the canvas, and `fz3d`](#games-and-3d---gfx-the-canvas-and-fz3d)
 - [Cleanup & Contracts](#cleanup--contracts)
 - [Try and catch (5.0.0)](#try-and-catch-500)
 - [Modules, Traits & Sum Types](#modules-traits--sum-types)
@@ -1408,6 +1409,236 @@ thousand, `horseback` is the better tool.
 The clock itself costs something: `now_ns()` shells out to `date`, so each stamp
 carries about 1.6 ms of overhead. That is invisible next to nine seconds on one
 core and worth remembering next to a 35 ms GPU run.
+
+## Games and 3D: `--gfx`, the canvas, and `fz3d`
+
+flowerzzz can open a window, draw into it, and run a 3D scene at a frame rate
+— no C, no bindings, no build file. Two layers do it:
+
+- **the builtins** (`gfx_*`, enabled with `--gfx`, SDL2 underneath): pixels,
+  lines, rects, keys, mouse, a clock. This is the machine level.
+- **`lib/gfx.fz`** — a `Canvas` skeleton over those builtins, with `rect`,
+  `circle`, `text`, `frame`, and bool-returning `quit()` / `key_down()`.
+- **`lib/fz3d.fz`** — a whole 3D engine in one file: vectors, matrices, a
+  software rasterizer with a z-buffer and near-plane clipping, a camera, an
+  entity layer with AABB collision, a 5x7 bitmap HUD, and `.obj`/`.stl` model
+  loading.
+
+Everything below was compiled against v6.13.3.
+
+### The smallest window that works
+
+```java
+use "lib/gfx.fz";
+
+overt main() : void {
+    exists Canvas c = new Canvas(480, 360, "demo");
+    while (!c.quit()) {                  // quit() returns a real bool
+        c.clear(16, 18, 26);
+        c.rect(10, 10, 40, 20, 60, 90, 140);
+        c.text("hi", 12, 12, 2, 255, 255, 255);
+        if (c.key_down(27)) { break; }   // 27 = Esc
+        c.present();
+        c.delay(16);
+    }
+    c.end();
+}
+```
+
+```
+fz demo.fz --gfx --run        # --gfx is required: it links SDL2
+fz demo.fz --gfx --opt 3 --native --run     # real-time speed
+```
+
+`--gfx` is the switch that links SDL2 and exposes the builtins. A program that
+calls `gfx_*` without it is refused at compile time with a list of the exact
+builtins you used and the flag you forgot.
+
+The canvas has a fixed **logical size** — the one you passed to `gfx_begin` /
+`new Canvas`. Fullscreen and resizing scale the frame; they never change the
+coordinate space, and the mouse stays in canvas coordinates. So `(0,0)` is
+always the top-left corner of your canvas, whatever the monitor is doing.
+
+### The raw builtins
+
+`gfx_begin(w, h, title)`, `gfx_end()`, `gfx_present()`, `gfx_delay(ms)`,
+`gfx_now()` (ms since start), `gfx_width()`, `gfx_height()`,
+`gfx_fullscreen(0|1)`, `gfx_is_fullscreen()`.
+
+Drawing (all `int` pixels, colour 0..255):
+
+| builtin | args | notes |
+|---|---|---|
+| `gfx_clear(r, g, b, a)` | 4 | fill the whole frame |
+| `gfx_pixel(x, y, r, g, b, a)` | 6 | |
+| `gfx_rect(x, y, w, h, r, g, b, a)` | **8** | alpha is NOT optional |
+| `gfx_line(x1, y1, x2, y2, r, g, b, a)` | **8** | alpha is NOT optional |
+
+Input:
+
+| builtin | returns | meaning |
+|---|---|---|
+| `gfx_quit()` | int `0`/`1` | `1` = window closed or Esc was pressed |
+| `gfx_key()` | int | the key event *this* frame: `-1` = quit, `0` = none, else an SDL keycode |
+| `gfx_key_down(code)` | int `0`/`1` | `1` while the key is held |
+| `gfx_mouse_btn()` | int bitmask | `1` left, `2` middle, `4` right |
+| `gfx_mouse_x()` / `gfx_mouse_y()` | int | cursor in canvas coordinates |
+
+### `gfx_quit()` is `int`. There is no `gfx_should_quit`.
+
+This is the single most-hit bug in the whole library, so it goes first.
+
+| you write | what happens |
+|---|---|
+| `while (gfx_quit() == 0) { ... }` | **right.** `0` = keep going, `1` = the user wants out |
+| `while (gfx_quit()) { ... }` | compiles, and the body never runs, because it starts at `0` |
+| `while (!gfx_quit()) { ... }` | `FZ0003: if needs a bool, got int` |
+| `while (gfx_should_quit()) { ... }` | `FZ0002: there is no procedure called 'gfx_should_quit'` |
+
+`fz_gfx_should_quit()` is the C function inside the runtime, and the name
+leaks upward in everyone's memory. In fz the builtin is `gfx_quit`, and the
+`Canvas` method is `quit()`, which returns a real `bool`:
+
+```java
+while (!c.quit()) { ... }         // Canvas — a bool
+while (gfx_quit() == 0) { ... }   // raw builtin — an int, compare it
+```
+
+### There is no truthiness. A number is not a condition.
+
+flowerzzz does not coerce anything into anything. Not int to bool, not bool to
+int, not float to int.
+
+```java
+if (gfx_key_down(27))                    // FZ0003: if needs a bool, got int
+if (gfx_key_down(27) != 0)               // right
+if (c.key_down(27))                      // right — Canvas method, already bool
+
+exists bool b = gfx_key_down(27);        // FZ0004: 'b' exists as bool, you gave it int
+exists bool b = gfx_key_down(27) != 0;   // right
+
+exists int n = to_int(some_bool);        // FZ0003: to_int is for float, not bool
+exists int n = some_bool ? 1 : 0;        // right — the ternary does the conversion
+```
+
+Every `gfx_*` predicate returns an `int` 0 or 1. If the compiler says "got
+int, needs bool", the fix is `!= 0` or the `Canvas` method — never a cast.
+
+### Argument counts are exact. No defaults, no optional arguments.
+
+| call | args | signature |
+|---|---|---|
+| `gfx_rect` | **8** | x, y, w, h, r, g, b, a |
+| `gfx_line` | **8** | x1, y1, x2, y2, r, g, b, a |
+| `gfx_pixel` | **6** | x, y, r, g, b, a |
+| `gfx_clear` | **4** | r, g, b, a |
+| `Canvas.rect` | **7** | x, y, w, h, r, g, b (fills a=255) |
+| `Canvas.text` | **7** | **string first**: text, x, y, scale, r, g, b |
+| `Canvas.circle` | **7** | cx, cy, radius, r, g, b |
+| `Canvas.frame` | **7** | x, y, w, h, r, g, b (outline) |
+
+`gfx_rect` is the 8-arg one everybody feeds 7 numbers to. There is no
+alpha-is-optional: pass `255`, or use `Canvas.rect`. And note `Canvas.text`
+puts the string *first* — `c.text("hi", 12, 12, 2, 255, 255, 255)`.
+
+The compiler counts for you, so read its number and not the one in your head:
+
+```
+FZ0003: 'gfx_rect' takes 8 argument(s), you gave 7
+  = help: `gfx_rect(int, int, int, int, int, int, int, int)`
+FZ0003: parameter 's' of 'text' is string, not int
+```
+
+### Input: held and pressed are different functions, and there are two code systems
+
+| function | when it fires | use it for |
+|---|---|---|
+| `gfx_key()` | once, on the press | menus, toggles, one-shots |
+| `gfx_key_down(code)` | every frame it is down | walking, looking, anything continuous |
+| `c.key_down(code)` | same, as a bool | |
+| `gfx_mouse_btn()` | bitmask, while held | dragging |
+
+Using `key_down` for a toggle flips it every frame you hold the key; using
+`key()` for movement moves one step per press. That is the whole bug.
+
+Key codes: letters are their **lowercase ASCII** value — `119` w, `97` a,
+`115` s, `100` d, `113` q, `101` e, `32` space, `27` Esc, `13` Enter. Arrows
+are `1073741903`..`1073741906` (right, left, down, up). `gfx_key()` also
+accepts the X11 scancode of the same physical key, so `4` (a), `26` (w), `22`
+(s), `7` (d), `44` (space), `41` (Esc) work too — that is what makes a demo
+survive a non-US layout. `fz3d`'s `key_either(scancode, ascii)` takes both.
+
+### `lib/fz3d.fz` — the engine in one file
+
+```java
+use "fz3d.fz";
+
+overt main() : void {
+    gfx_begin(640, 480, "my game");
+    exists Renderer ren = new Renderer(640, 480, 60.0);   // w, h, fov degrees
+    exists Camera3D cam = new Camera3D(0.0, 2.0, -6.0);
+    exists Model house = load_model("assets/house.obj", 200, 200, 210);  // ~/.src/3d3d/assets/
+    house.fit(2.0);
+    exists Entity3D e = new Entity3D(0.0, 0.0, 0.0);
+
+    while (!should_quit()) {          // or: gfx_quit() == 0
+        e.ry = e.ry + 0.01;
+        ren.clear(16, 18, 26);
+        house.draw(ren, e, cam);
+        gfx_present();
+        gfx_delay(1);
+        if (key_hit(27)) { break; }
+    }
+
+    free(e); free(house); free(cam); free(ren);
+    gfx_end();
+}
+```
+
+Seven sections, in order:
+
+1. **Vectors** — `Vec3`, `vec3_add`, `vec3_sub`, `vec3_dot`, `vec3_cross`, `vec3_norm`.
+2. **Matrices** — `Mat4`, `mat4_mul`, `mat4_rot_x/y/z`, `mat4_translate`, `mat4_transform`.
+3. **Meshes** — `Mesh` (`add_vert`, `add_tri`, `tri_count`, `bounds`, `recenter`,
+   `rescale`, `tint`), the shape makers `make_cube`, `make_pyramid`,
+   `make_floor_grid(tiles, tile_size)`, `make_torus_knot(steps, sides, r_major, r_minor)`.
+4. **Rendering** — `Renderer(w, h, fov)`, `clear(r, g, b)`, `draw_mesh`, z-buffer,
+   near-plane clipping, an optional OpenCL vertex path (`GpuMesh`).
+5. **Camera & entities** — `Camera3D(x, y, z)` with `pitch`/`yaw`,
+   `camera_forward_vec`, `Entity3D(x, y, z)` with `sx/sy/sz` scale and
+   `half_w/half_h/half_d` AABB, `overlaps`, `push_out_of(mover, solid)`,
+   `move_and_slide(mover, vx, vy, vz, solids)`, `ray_hits_entity(origin, dir, target, max_dist)`.
+6. **Models** — `Model`, `load_model(path, r, g, b)`, `load_obj`, `load_stl`,
+   `fit(size)`, `draw(ren, entity, cam)`.
+7. **Input helpers** — `should_quit()`, `key_held(code)`, `key_hit(code)`,
+   `key_either(scancode, ascii)`, `mouse_held()`, `mouse_left()`,
+   `mouse_middle()`, `mouse_right()`, `draw_rect(x, y, w, h, r, g, b)`.
+   Bool-returning wrappers over the raw `gfx_*` calls, so the obvious names
+   exist and the obvious types are right.
+
+The HUD is a 5x7 bitmap font: `draw_text(x, y, text, scale, r, g, b)` (7 args,
+no alpha), `draw_hud_panel(x, y, w, h)`, `draw_crosshair(screen_w, screen_h, r, g, b)`,
+`glyph_5x7(ch)`.
+
+`fz3d.fz` is also in `~/.src/3d3d/` next to three runnable demos
+(`game_demo.fz`, `model_demo.fz`, `demo3d.fz`) and a README that goes much
+deeper — including "THE FIVE THINGS YOU WILL GET WRONG", which is the same
+list as above with the full error text for each.
+
+### Speed
+
+A software rasterizer is fill-rate bound, so build it optimised:
+
+```
+fz game.fz --gfx --opt 3 --native --run
+```
+
+`--opt 3 --native` is worth a large multiple on the per-pixel loop; without it
+the engine still renders, just slowly. `gfx_delay(0)` yields without sleeping,
+which is what you want when you are measuring, and `gfx_now()` is the clock to
+measure with.
+
+---
 
 ## Cleanup & Contracts
 
