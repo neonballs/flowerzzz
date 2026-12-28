@@ -2410,8 +2410,32 @@ static void fz_gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int
     SDL_RenderDrawLine(fz_gfx_ren, x1, y1, x2, y2);
 }
 
+/* relative mouse motion, sampled at most once per frame.  dx() and dy() must
+   both read the same sample, and SDL_GetRelativeMouseState consumes the
+   accumulator on every call, so the pair is cached and gfx_present() clears it. */
+static int fz_gfx_mdx = 0, fz_gfx_mdy = 0, fz_gfx_rel_fresh = 0;
+static void fz_gfx_rel_sync(void) {
+    int dx = 0, dy = 0;
+    if (fz_gfx_rel_fresh) return;
+    SDL_GetRelativeMouseState(&dx, &dy);
+    fz_gfx_mdx = dx; fz_gfx_mdy = dy; fz_gfx_rel_fresh = 1;
+}
+
 static void fz_gfx_present(void) {
     if (fz_gfx_ren) SDL_RenderPresent(fz_gfx_ren);
+    fz_gfx_rel_fresh = 0;
+}
+
+/* mouse moved this frame, in canvas pixels. Negative dx = left, negative dy =
+   up (screen y grows downward, as everywhere else in the canvas). */
+static int fz_gfx_mouse_dx(void) { if (!fz_gfx_live) return 0; fz_gfx_rel_sync(); return fz_gfx_mdx; }
+static int fz_gfx_mouse_dy(void) { if (!fz_gfx_live) return 0; fz_gfx_rel_sync(); return fz_gfx_mdy; }
+
+/* relative mouse mode: 1 locks the pointer to the window and reports only
+   deltas (no cursor, no screen edge to hit); 0 gives the cursor back. */
+static void fz_gfx_mouse_capture(int on) {
+    if (!fz_gfx_live) return;
+    SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
 }
 
 /* ms since the first successful begin(); 0 before that */

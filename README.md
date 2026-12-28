@@ -1482,6 +1482,8 @@ Input:
 | `gfx_key()` | int | the key event *this* frame: `-1` = quit, `0` = none, else an SDL keycode |
 | `gfx_key_down(code)` | int `0`/`1` | `1` while the key is held |
 | `gfx_mouse_btn()` | int bitmask | `1` left, `2` middle, `4` right |
+| `gfx_mouse_dx()` / `gfx_mouse_dy()` | int | mouse motion this frame, canvas pixels (negative = left / up) |
+| `gfx_mouse_capture(on)` | — | `1` = relative mode: pointer locked to the window, deltas only; `0` = cursor back |
 | `gfx_mouse_x()` / `gfx_mouse_y()` | int | cursor in canvas coordinates |
 
 ### `gfx_quit()` is `int`. There is no `gfx_should_quit`.

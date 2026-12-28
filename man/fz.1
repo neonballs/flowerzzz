@@ -267,6 +267,9 @@ gfx_height	int gfx_height()	live window height
 gfx_mouse_x	int gfx_mouse_x()	mouse x in logical canvas coords
 gfx_mouse_y	int gfx_mouse_y()	mouse y in logical canvas coords
 gfx_mouse_btn	int gfx_mouse_btn()	held buttons: 1 left, 2 middle, 4 right
+gfx_mouse_dx	int gfx_mouse_dx()	mouse x motion this frame, canvas pixels
+gfx_mouse_dy	int gfx_mouse_dy()	mouse y motion this frame (negative = up)
+gfx_mouse_capture	void gfx_mouse_capture(int on)	1 = lock pointer to window (relative mode)
 gfx_key_down	int gfx_key_down(int code)	1 while that key is held (SDL keycode)
 gfx_fullscreen	void gfx_fullscreen(int on)	desktop fullscreen on/off
 gfx_is_fullscreen	int gfx_is_fullscreen()	1 if fullscreen
