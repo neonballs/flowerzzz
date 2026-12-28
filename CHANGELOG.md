@@ -19,6 +19,13 @@
   rebuilding two cross products per pixel, and divides by `iz` once rather than
   twice.
 * `examples/texdemo.fz`: a spinning textured cube on a textured floor.
+* `forge` kernels may take **scalar** arguments (a number passed as a kernel
+  argument, the same for every element) and may end with the **element index**
+  `i` - the position the kernel is running at, as an `int`. That is what lets
+  a kernel look at its neighbours instead of only its own element.
+* New builtins `clamp_idx(i, n)` and `wrap_idx(i, n)`: hold an index inside
+  `0 .. n-1` (edge stencils) or fold it round (toroidal grids). Both work in
+  a kernel and on the host.
 * Fixed a hash in `tex_bricks` that used `^` where it meant XOR. In flowerzzz
   `^` is integer exponentiation, so `(row * 73856093) ^ (x/bw * 19349663)` was
   evaluating a 19-million-iteration power loop per texel and the generator

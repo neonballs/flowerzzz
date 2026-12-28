@@ -944,6 +944,7 @@ args() -> string[]             // CLI arguments (excluding argv[0]), owned
 
 // Mathematics (int versions; abs, min, max, clamp, sqrt, pow also have float overloads)
 abs(x)  min(a,b)  max(a,b)  clamp(v,lo,hi)  sign(x)
+clamp_idx(i,n)  wrap_idx(i,n)  // hold an index in 0..n-1 (clamp) / fold it round (wrap)
 sqrt(x)  pow(b,e)  random(lo,hi)  seed(n)
 sin(x)  cos(x)  tan(x)  asin(x)  acos(x)  atan(x)  atan2(y,x)   // radians, float in/out
 sinh(x) cosh(x) tanh(x) hypot(a,b)  exp(x)  log(x)  log2(x)  log10(x)
@@ -1304,9 +1305,10 @@ println(to_string(metal_len(r)));         // 5
 
 `forge` takes the element type from the procedure, so it never has to be
 stated: `proc half(float x) -> float` means a float kernel. A kernel procedure
-must take one or more parameters of the same numeric type (`int`, `int64` or
-`float`) and return that same type — the GPU has no way to hand a value back
-in a different shape.
+takes at least one metal parameter and returns the same type it works in
+(`int`, `int64` or `float`) — the GPU has no way to hand a value back in a
+different shape. After the metals it may take **numbers**, and it may end with
+an **index**; both are described below.
 
 Two metals in, one out, works the same way:
 
@@ -1320,6 +1322,36 @@ exists metal r  = forge(pair, mx, my);   // element-wise: r[i] = pair(x[i], y[i]
 
 All the metals given to one `forge` must be the same length and the same
 element kind, checked when the launch happens.
+
+### Scalar arguments and the element index
+
+A number after the metals is a **scalar**: it is passed to the kernel as a
+kernel argument, the same value for every element, and it is not copied to the
+card per element. `forge(scale, m, 10)` runs `scale(x, 10)` over the metal, and
+`forge(mix, m, 10)` leaves the last parameter for the index.
+
+If the procedure has one more parameter than `forge` was given arguments, the
+leftover one is the **element index** `i` — the position the kernel is running
+at. It has to be `int`, and it has to be last:
+
+```java
+overt addidx(int x, int i) : int { return x + i; }   // forge(addidx, m) -> 1 3 5
+
+overt mix(int x, int k, int i) : int { return x * k + i; }
+exists metal r = forge(mix, m, 10);                  // 10, 21, 32
+```
+
+The index is what makes a kernel able to look at its neighbours instead of
+just its own element. `clamp_idx(i, n)` holds an index inside `0 .. n-1` — a
+stencil that would read off the edge repeats the edge texel —
+and `wrap_idx(i, n)` folds it round the other way, for a toroidal grid:
+
+```java
+overt edge(int x, int i) : int { return clamp_idx(i - 1, 3); }   // 0 0 1
+overt torus(int x, int i) : int { return wrap_idx(i + 1, 3); }   // 1 2 0
+```
+
+Both are plain host builtins too, so the same expression works in a loop.
 
 **Metals in arrays (4.0.0).** A `forge` expression is a value, so results
 stack up in a `metal[]` and download in a loop:
