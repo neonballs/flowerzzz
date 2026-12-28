@@ -63,7 +63,7 @@ overt skeleton ParticleSystem {
 	// speed is the mean launch speed, speed_jitter 0..1 adds randomness.
 	overt burst(float x, float y, float z, int n, float speed, float life0,
 	            float size0, int r, int g, int b) : void {
-		forall i in range(0, n) {
+		for (exists int i = 0; i < n; i++) {
 			exists float a = to_float(random(0, 6283)) * 0.001;
 			exists float u = to_float(random(-1000, 1001)) * 0.001;
 			exists float s = sqrt(1.0 - u * u);
@@ -78,7 +78,7 @@ overt skeleton ParticleSystem {
 	overt cone(float x, float y, float z, float dx, float dy, float dz,
 	           int n, float spread, float speed, float life0, float size0,
 	           int r, int g, int b) : void {
-		forall i in range(0, n) {
+		for (exists int i = 0; i < n; i++) {
 			exists float sx = dx + to_float(random(-100, 101)) * 0.01 * spread;
 			exists float sy = dy + to_float(random(-100, 101)) * 0.01 * spread;
 			exists float sz = dz + to_float(random(-100, 101)) * 0.01 * spread;
@@ -140,7 +140,7 @@ overt skeleton ParticleSystem {
 
 		if (my.additive == 1) { gfx_blend(1); } else { gfx_blend(0); }
 
-		forall i in range(0, my.count) {
+		for (exists int i = 0; i < my.count; i++) {
 			exists float wx = my.px[i]; exists float wy = my.py[i]; exists float wz = my.pz[i];
 			exists float vx_ = v.m[0] * wx + v.m[1] * wy + v.m[2] * wz + v.m[3];
 			exists float vy_ = v.m[4] * wx + v.m[5] * wy + v.m[6] * wz + v.m[7];
