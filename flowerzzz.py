@@ -2395,6 +2395,7 @@ class Compiler:
         self.debug = bool(DEBUG_LINES)   # emit #line markers
         self._lastline = None
         self.loop_depths = []   # scope-stack depth at each enclosing loop
+        self.loop_temps = []    # (depth, cname, ctype) of owned forall iterators
         self.ensures = []       # postconditions of the procedure being compiled
         self.release = False    # --release compiles contracts out
         self.result_slot = None # (type, c-name) of the value being returned
@@ -4438,6 +4439,7 @@ class Compiler:
         self.loop_kinds = []
         self.for_labels = []
         self.loop_depths = []
+        self.loop_temps = []
         self.iter_names = []
         self.moved = {}
         self.owned_arrays = set()
@@ -4685,6 +4687,14 @@ class Compiler:
             self.emit('if (!(%s)) fz_panic(%s, "%s", %d);'
                       % (c, cstr(msg), self.srcname(), node['line']))
         self.flush()
+
+    def release_loop_temps(self, min_depth):
+        """free the owned forall iterators of every loop at or inside
+        `min_depth`.  A `return` out of a forall used to leave its range()
+        array allocated: the loop only freed it after its body finished."""
+        for depth, name, t in reversed(self.loop_temps):
+            if depth >= min_depth:
+                self.emit(free_stmt(name, t))
 
     def unwind_defers(self, down_to=0):
         """emit every defer from the innermost scope out to (and including) down_to"""
@@ -5315,7 +5325,11 @@ class Compiler:
             src = node['iter']
             self.iter_names.append(src['name'] if src['t'] == 'Var' else None)
             self.loop_depths.append(len(self.scopes))
+            if tmp:
+                self.loop_temps.append((len(self.loop_depths), itv, ct))
             self.block(node['body'], inner)
+            if tmp:
+                self.loop_temps.pop()
             self.loop_depths.pop()
             self.iter_names.pop()
             self.loop_kinds.pop()
@@ -5332,6 +5346,7 @@ class Compiler:
                 self.flush()
                 self.emit_ensures()
                 self.unwind_defers()
+                self.release_loop_temps(0)
                 self.emit('return;')
             else:
                 c, ct, tmp = self.expr(node['e'], env, self.ret)
@@ -5376,15 +5391,18 @@ class Compiler:
                 self.emit_ensures()
                 self.result_slot = None
                 self.unwind_defers()
+                self.release_loop_temps(0)
                 self.emit('return __res;')
 
         elif k == 'Break':
             if self.loops == 0: raise FzError('break outside a loop', node['line'])
             self.unwind_defers(self.loop_depths[-1])
+            self.release_loop_temps(self.loop_depths[-1])
             self.emit('break;')
         elif k == 'Continue':
             if self.loops == 0: raise FzError('continue outside a loop', node['line'])
             self.unwind_defers(self.loop_depths[-1])
+            self.release_loop_temps(self.loop_depths[-1] + 1)
             if self.loop_kinds and self.loop_kinds[-1] == 'for':
                 # a plain `continue` would skip the step and spin forever
                 self.emit('goto %s;' % self.for_labels[-1])

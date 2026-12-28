@@ -1,0 +1,45 @@
+// leaving a forall early used to leak the range() array: return, break and
+// continue all jumped past the free at the end of the loop.
+overt find(int[] a, int target) : int {
+	forall i in range(0, a.len) {
+		if (a[i] == target) {
+			return i;
+		}
+	}
+	return -1;
+}
+overt first_big(int[] a, int limit) : int {
+	exists int t = 0;
+	forall x in a {
+		if (x > limit) { break; }
+		t = t + x;
+	}
+	return t;
+}
+overt skip(int[] a, int skipme) : int {
+	exists int t = 0;
+	forall x in a {
+		if (x == skipme) { continue; }
+		t = t + x;
+	}
+	return t;
+}
+overt nested(int[] a, int[] b) : int {
+	forall x in a {
+		forall y in b {
+			if (x + y == 9) { return x + y; }
+		}
+	}
+	return -1;
+}
+overt main() : void {
+	exists int[] xs = [1, 2, 3, 4, 5];
+	println(find(xs, 4));
+	println(first_big(xs, 3));
+	println(skip(xs, 2));
+	println(nested(xs, xs));
+	exists int t = 0;
+	forall x in xs { t = t + x; }
+	println(t);
+	free(xs);
+}

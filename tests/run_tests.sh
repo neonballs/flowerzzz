@@ -206,6 +206,7 @@ checkclean t_bytesbuf $'3\n104\n65\nHjA\nb"HjA"\n4\n0\n....\n6\n0\n..\nHjA!\n33\
 checkexit t_bytes_abort 70 $''
 checkin t_io   'hello\nworld\n41\n' $'hello\nworld\n42'
 checkclean t_strlib $'3\nbo\nann + bo + cy\none 2 2\n007\nab..\ntrue\n0\ntrue'
+checkclean t_forall_early $'3\n6\n13\n9\n15'
 checkclean t_mathlib2 $'1\n0\n9\n100\n0'
 check t_i64     $'1000000000000000000\n1000000000000000001\n9223372036854775807\n2147483648\n2000000000000000000\n2500000000000000000\n0\n1000000000000000007\n-2147483649\n500000000000000000\nv=1000000000000000000'
 check t_i64arr  $'3\n1000000000\n3000000000\n6000000000\n2000000000\n1000000000\n3000000000\ntrue\n1000000000\n6000000000\n3000000000\n3'

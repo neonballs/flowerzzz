@@ -1,3 +1,16 @@
+## 6.13.2
+
+* Fix: leaving a `forall` early leaked the iterator array.  `return`, `break`
+  and `continue` all jumped past the `free()` the loop emits after its body,
+  so `forall i in range(0, n) { if (...) { return i; } }` - a very ordinary
+  shape - reported one leaked `int[]` per call.  The codegen now keeps a stack
+  of owned loop iterators and releases the right ones on each of the three
+  exits (`return` frees all of them, `break` frees the loop it leaves and
+  anything inside, `continue` frees only loops strictly inside the one it
+  continues).
+* `tests/t_forall_early.fz`: return, break, continue, nested return, and a
+  plain loop that still has to free normally.
+
 ## 6.13.1
 
 * Fix: the unused-variable pass never looked inside an `else` branch.  It
