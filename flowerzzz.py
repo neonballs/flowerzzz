@@ -1782,6 +1782,8 @@ DOC = {
     ('global', 'min'): 'smaller of two',
     ('global', 'max'): 'larger of two',
     ('global', 'clamp'): 'restrict a value to a range',
+    ('global', 'clamp_idx'): 'hold an index inside 0..n-1 (stencil edges)',
+    ('global', 'wrap_idx'): 'fold an index back into 0..n-1 (toroidal grids)',
     ('global', 'sign'): '-1, 0 or 1',
     ('global', 'sqrt'): 'integer square root, truncated',
     ('global', 'pow'): 'integer power; a negative exponent gives 0',
@@ -1949,6 +1951,8 @@ STDLIB = {
     'min':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_min(%s, %s)'},
     'max':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_max(%s, %s)'},
     'clamp':    {'args': [('int',), ('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_clamp(%s, %s, %s)'},
+    'clamp_idx': {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_clamp_idx(%s, %s)'},
+    'wrap_idx': {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_wrap_idx(%s, %s)'},
     'sign':     {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_sign(%s)'},
     'sqrt':     {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_isqrt(%s)'},
     'pow':      {'args': [('int',), ('int',)], 'ret': ('int',), 'tmpl': 'fz_ipow(%s, %s)'},
@@ -1979,6 +1983,8 @@ STDLIB = {
                     'tmpl': 'fz_gfx_rect(%s, %s, %s, %s, %s, %s, %s, %s)'},
     'gfx_pixel':   {'args': [('int',), ('int',), ('int',), ('int',), ('int',), ('int',)],
                     'ret': ('void',), 'tmpl': 'fz_gfx_pixel(%s, %s, %s, %s, %s, %s)'},
+    'gfx_blit':    {'args': [('array', ('int',)), ('int',), ('int',)], 'ret': ('void',),
+                    'tmpl': 'fz_gfx_blit(%s, %s, %s)'},
     'gfx_tri':     {'args': [('int',)] * 10, 'ret': ('void',),
                     'tmpl': 'fz_gfx_tri(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
     'gfx_tri3':    {'args': [('int',)] * 15, 'ret': ('void',),
@@ -2188,6 +2194,17 @@ FZ_DEVICE_SHIMS = {
                  '    if (v < lo) return lo;\n'
                  '    if (v > hi) return hi;\n'
                  '    return v;\n}',
+    # stencil guards: a neighbour index that ran off the edge of the array
+    'fz_clamp_idx': 'int fz_clamp_idx(int i, int n) {\n'
+                    '    if (n <= 0) return 0;\n'
+                    '    if (i < 0) return 0;\n'
+                    '    if (i >= n) return n - 1;\n'
+                    '    return i;\n}',
+    # toroidal guard: flow fields, wrap-around grids
+    'fz_wrap_idx': 'int fz_wrap_idx(int i, int n) {\n'
+                   '    if (n <= 0) return 0;\n'
+                   '    int r = i %% n;\n'
+                   '    return r < 0 ? r + n : r;\n}',
 }
 
 # a float literal in OpenCL C is a double unless it says so
@@ -2801,7 +2818,7 @@ class Compiler:
     # ---- blacksmith: the GPU ------------------------------------------------
     def ksrc_names(self):
         out, seen = [], set()
-        for kn, pn, pt, na in self.ksrcs:
+        for kn, pn, pt, kinds in self.ksrcs:
             if kn not in seen:
                 seen.add(kn); out.append(kn)
         return out
@@ -2813,18 +2830,24 @@ class Compiler:
         another procedure declared further down the file, so the bodies are not
         all in hand until the queue is empty."""
         out, done = [], set()
-        for kn, pn, pt, na in self.ksrcs:
+        for kn, pn, pt, kinds in self.ksrcs:
             if kn in done:
                 continue
             done.add(kn)
             out.append('static const char *fz_ksrc_%s = %s;'
                        % (kn, cstr(self.kernel_source(
-                           kn, self.fn[pn]['cname'][3:], pt, na))))
+                           kn, self.fn[pn]['cname'][3:], pt, kinds))))
         return out
 
-    def kernel_source(self, kn, pn, pt, na):
+    def kernel_source(self, kn, pn, pt, kinds):
         """The OpenCL C for one kernel: the procedure you wrote, verbatim, plus
-        a __kernel that runs it once per element."""
+        a __kernel that runs it once per element.
+
+        kinds is one entry per parameter of the procedure:
+          ('m',)          a metal - the kernel hands over one element of it
+          ('s', 'float')  a scalar argument, passed as a kernel argument
+          ('i',)          the element index fz_i - the procedure's own position
+        """
         if pn not in self.proc_src:
             raise FzError("'%s' cannot be sent to the GPU - it is generic, so "
                           "there is no single C body to compile" % pn,
@@ -2881,8 +2904,21 @@ class Compiler:
                          for ln2 in lines]
             o.extend(lines)
             o.append('')
-        sig = ', '.join('__global const %s *fz_a%d' % (elemc, i) for i in range(na))
-        call = ', '.join('fz_a%d[fz_i]' % i for i in range(na))
+        sigs, calls, mi, si = [], [], 0, 0
+        for k in kinds:
+            if k[0] == 'm':
+                sigs.append('__global const %s *fz_a%d' % (elemc, mi))
+                calls.append('fz_a%d[fz_i]' % mi)
+                mi += 1
+            elif k[0] == 's':
+                sc = {'int': 'int', 'int64': 'long long', 'float': 'float'}[k[1]]
+                sigs.append('%s fz_s%d' % (sc, si))
+                calls.append('fz_s%d' % si)
+                si += 1
+            else:
+                calls.append('fz_i')
+        sig = ', '.join(sigs)
+        call = ', '.join(calls)
         o.append('__kernel void %s(%s, __global %s *fz_o, int fz_n) {'
                  % (kn, sig, elemc))
         o.append('    int fz_i = (int)get_global_id(0);')
@@ -2972,42 +3008,71 @@ class Compiler:
         self.vis_ok(f, 'procedure', ln)
         if self.is_generic(f):
             raise FzError("'%s' is generic - forge needs a concrete procedure" % pn, ln)
-        na = len(args) - 1
-        if len(f['params']) != na:
-            raise FzError("'%s' takes %d argument(s), so forge needs %d metal(s), "
-                          "you gave %d" % (pn, len(f['params']),
-                                           len(f['params']), na), ln)
-        pt = f['params'][0][0]
+        na, np = len(args) - 1, len(f['params'])
+        pt = f['ret']
         if pt not in (('int',), ('int64',), ('float',)):
-            raise FzError("a kernel works one number at a time, so '%s' must take "
+            raise FzError("a kernel works one number at a time, so '%s' must return "
                           "int, int64 or float - not %s" % (pn, tname(pt)), ln,
                           help='`proc square(int x) -> int`')
-        for t2, n2, _ in f['params']:
-            if t2 != pt:
-                raise FzError("every parameter of '%s' must be %s, because the GPU "
-                              "runs it over one array at a time - '%s' is %s"
-                              % (pn, tname(pt), n2, tname(t2)), ln)
-        if f['ret'] != pt:
-            raise FzError("'%s' must return %s, the type it takes - it returns %s"
-                          % (pn, tname(pt), tname(f['ret'])), ln,
-                          help='`proc square(int x) -> int`')
-        ms = []
-        for a in args[1:]:
+        if na not in (np, np - 1):
+            raise FzError("'%s' takes %d parameter(s), so forge needs %d argument(s) "
+                          "- or %d, leaving the last one to be the element index"
+                          % (pn, np, np, np - 1), ln,
+                          help='`forge(square, m)` for `proc square(int x) -> int`')
+        ms, ss, kinds = [], [], []
+        for i in range(na):
+            a = args[1 + i]
             c, t, tmp = self.expr(a, env)
             self.need(c, a)
-            if t != ('metal',):
-                raise FzError('forge works on metal, not %s' % tname(t), ln,
+            pty = f['params'][i][0]
+            if t == ('metal',):
+                if pty != pt:
+                    raise FzError("'%s' parameter %d is %s, but forge was handed a "
+                                  "metal, which only fits %s"
+                                  % (pn, i + 1, tname(pty), tname(pt)), ln,
+                                  notes=['a metal parameter is one the GPU runs over, '
+                                         'element by element'])
+                kinds.append(('m',))
+                ms.append(c)
+            elif t in (('int',), ('int64',), ('float',)):
+                if pty != t:
+                    raise FzError("'%s' parameter %d is %s, but forge was handed %s"
+                                  % (pn, i + 1, tname(pty), tname(t)), ln,
+                                  notes=['a number argument is passed to the kernel '
+                                         'as a scalar, the same for every element'])
+                kinds.append(('s', t[0]))
+                ss.append((c, t[0]))
+            else:
+                raise FzError('forge takes metals and numbers, not %s' % tname(t), ln,
                               help='put the array on the GPU first: `metal_of(xs)`')
-            ms.append(c)
-        kn = 'fz_k_%s_%s_%d' % (cname(pn), pt[0], na)
-        self.ksrcs.append((kn, pn, pt, na))
+        if not ms:
+            raise FzError("forge needs at least one metal to run over - '%s' was "
+                          "given only numbers" % pn, ln)
+        if na == np - 1:
+            if f['params'][na][0] != ('int',):
+                raise FzError("'%s' leaves parameter %d for the element index, so it "
+                              "has to be an int - it is %s"
+                              % (pn, np, tname(f['params'][na][0])), ln,
+                              help='`proc blur(int x, int i) -> int`')
+            kinds.append(('i',))
+        kn = 'fz_k_%s_%s_%s' % (cname(pn), pt[0], ''.join(
+            'm' if k[0] == 'm' else 'x' if k[0] == 'i'
+            else {'int': 'si', 'int64': 'sq', 'float': 'sf'}[k[1]] for k in kinds))
+        self.ksrcs.append((kn, pn, pt, tuple(kinds)))
         tv = self.newtmp('metal')
         self.emit('FzMetal *%s_a[%d] = { %s };' % (tv, len(ms), ', '.join(ms)))
-        self.emit('FzMetal *%s = fz_metal_forge(%s, fz_ksrc_%s, %s, %d, %s_a, %s, %d);'
+        if ss:
+            self.emit('FzScalar %s_s[%d] = { %s };' % (tv, len(ss), ', '.join(
+                '{ 2, 0, (double)(%s) }' % c if t == 'float'
+                else '{ %d, (long long)(%s), 0.0 }' % (0 if t == 'int' else 1, c)
+                for c, t in ss)))
+        self.emit('FzMetal *%s = fz_metal_forge_s(%s, fz_ksrc_%s, %s, %d, %s_a, '
+                  '%d, %s, %s, %d);'
                   % (tv, cstr(kn), kn,
                      {'int': 'FZ_MT_INT', 'int64': 'FZ_MT_I64',
                       'float': 'FZ_MT_FLOAT'}[pt[0]],
-                     len(ms), tv, cstr(self.srcname()), ln))
+                     len(ms), tv, len(ss), tv + '_s' if ss else '0',
+                     cstr(self.srcname()), ln))
         self.add_temp(tv, ('metal',))
         return (tv, ('metal',), tv)
 
@@ -7232,7 +7297,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '6.13.4'
+VERSION = '6.14.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

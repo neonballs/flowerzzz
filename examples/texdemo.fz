@@ -1,0 +1,77 @@
+// texdemo - a spinning textured cube on a textured floor.
+//
+//   fz texdemo.fz --gfx --run
+//
+// Exercises the texture half of fz3d: procedural textures, box-projected UVs,
+// and the perspective-correct textured rasterizer.
+
+use "../lib/gfx.fz";
+use "../lib/fz3d.fz";
+
+overt main() : void {
+	exists int W = 320;
+	exists int H = 200;
+	exists Canvas cv = new Canvas(W, H, "fz3d textures");
+	if (!cv.ok()) { return; }
+
+	exists Renderer ren = new Renderer(W, H, 60.0);
+	exists Mesh cube = make_cube();
+	cube.box_uv(0.5);
+	exists Mesh floor_m = make_floor_grid(8, 2.0);
+	floor_m.box_uv(0.25);
+
+	exists Texture brick = tex_bricks(64, 64, 8, 170, 82, 58, 58, 54, 50, 2);
+	exists Texture grid = tex_grid(64, 64, 4, 40, 44, 56, 0, 220, 255, 2);
+	exists Texture checker = tex_checker(64, 64, 4, 240, 240, 235, 30, 30, 40);
+
+	exists Camera3D cam = new Camera3D(0.0, 3.2, -6.0);
+	cam.look_at(0.0, 0.8, 0.0);
+	exists Mat4 view = cam.view();
+	exists Mat4 floor_model = mat4_translate(0.0, 0.0, 0.0);
+	exists Mat4 floor_mv = mat4_mul(view, floor_model);
+
+	exists float angle = 0.0;
+	exists int next = cv.now();
+	exists int frames = 0;
+	while (!cv.quit()) {
+		if (frames >= 20) { break; }   // a fixed run length so it can be tested headless
+		ren.clear(8, 10, 18);
+		ren.render_mesh_tex(floor_m, floor_mv, grid);
+
+		exists Mat4 turn = mat4_rot_y(angle);
+		exists Mat4 at = mat4_translate(0.0, 1.4, 0.0);
+		exists Mat4 cube_mv = mat4_mul(view, mat4_mul(at, turn));
+		ren.render_mesh_tex(cube, cube_mv, brick);
+		free(turn);
+		free(at);
+		free(cube_mv);
+
+		exists Mat4 at2 = mat4_translate(2.6, 1.0, 1.6);
+		exists Mat4 cube2_mv = mat4_mul(view, mat4_mul(at2, mat4_rot_y(0.6)));
+		ren.render_mesh_tex(cube, cube2_mv, checker);
+		free(at2);
+		free(cube2_mv);
+
+		cv.text("fz3d textures", 8, 8, 2, 255, 255, 255);
+		cv.present();
+
+		frames++;
+		angle = angle + 0.03;
+		next = next + 16;
+		exists int pause = next - cv.now();
+		if (pause > 0) { cv.delay(pause); }
+	}
+
+	free(floor_mv);
+	free(floor_model);
+	free(view);
+	free(cam);
+	free(brick);
+	free(grid);
+	free(checker);
+	free(floor_m);
+	free(cube);
+	free(ren);
+	cv.end();
+	free(cv);
+}

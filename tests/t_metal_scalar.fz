@@ -1,0 +1,75 @@
+overt scale(int x, int k) : int {
+        return x * k;
+}
+
+overt addidx(int x, int i) : int {
+        return x + i;
+}
+
+overt mix(int x, int k, int i) : int {
+        return x * k + i;
+}
+
+overt edge(int x, int i) : int {
+        return clamp_idx(i - 1, 3);
+}
+
+overt torus(int x, int i) : int {
+        return wrap_idx(i + 1, 3);
+}
+
+overt half(float x, float k) : float {
+        return x * k;
+}
+
+forall i in range(0, 1) {
+        exists int[] a = [1, 2, 3];
+        exists metal m = metal_of(a);
+
+        exists metal r1 = forge(scale, m, 10);
+        exists int[] o1 = thaw(r1);
+        print("scale ");
+        forall v in o1 { print(to_string(v) + " "); }
+        println("");
+
+        exists metal r2 = forge(addidx, m);
+        exists int[] o2 = thaw(r2);
+        print("addidx ");
+        forall v in o2 { print(to_string(v) + " "); }
+        println("");
+
+        exists metal r3 = forge(mix, m, 10);
+        exists int[] o3 = thaw(r3);
+        print("mix ");
+        forall v in o3 { print(to_string(v) + " "); }
+        println("");
+
+        exists metal r4 = forge(edge, m);
+        exists int[] o4 = thaw(r4);
+        print("edge ");
+        forall v in o4 { print(to_string(v) + " "); }
+        println("");
+
+        exists metal r5 = forge(torus, m);
+        exists int[] o5 = thaw(r5);
+        print("torus ");
+        forall v in o5 { print(to_string(v) + " "); }
+        println("");
+
+        exists float[] fa = [1.0, 2.0, 3.0];
+        exists metal fm = metal_of(fa);
+        exists metal r6 = forge(half, fm, 0.5);
+        exists float[] o6 = thaw(r6);
+        print("half ");
+        forall v in o6 { print(to_string(v) + " "); }
+        println("");
+
+        free(o6); free(r6); free(fm); free(fa);
+        free(o5); free(r5);
+        free(o4); free(r4);
+        free(o3); free(r3);
+        free(o2); free(r2);
+        free(o1); free(r1);
+        free(m);
+        free(a);
+}

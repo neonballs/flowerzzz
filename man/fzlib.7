@@ -639,18 +639,29 @@ and
 .BR mat4_transform .
 A
 .B Mesh
-is three flat arrays - 
+is four flat arrays -
 .B verts
 as xyz triples,
 .B tris
-as index triples and
+as index triples,
 .B colors
-as rgb triples - so a mesh is copied like any other array.
+as rgb triples and
+.B tri_uvs
+as six floats per triangle (a u,v pair per corner) - so a mesh is copied
+like any other array.
 .B add_vert
 ,
 .B add_tri
 ,
+.B add_tri_uv
+,
 .B tri_count
+,
+.B has_uvs
+,
+.B clear_uvs
+,
+.B box_uv
 ,
 .B bounds
 ,
@@ -660,6 +671,72 @@ as rgb triples - so a mesh is copied like any other array.
 and
 .B tint
 operate on it in place.
+.PP
+A
+.B Texture
+is a
+.B pixels
+array of packed 0xRRGGBB ints plus a
+.B wrap
+mode (0 repeat, 1 clamp).
+.B set
+,
+.B get
+,
+.B sample
+,
+.B fill
+,
+.B multiply
+,
+.B invert
+and
+.B save_ppm
+work on it;
+.B tex_checker
+,
+.B tex_stripes
+,
+.B tex_bricks
+,
+.B tex_noise
+,
+.B tex_gradient
+and
+.B tex_grid
+build one procedurally and
+.B load_ppm
+reads a binary P6 or ASCII P3 file.
+.B pack_rgb
+,
+.B tex_red
+,
+.B tex_green
+and
+.B tex_blue
+unpack a texel.
+Textures need no window: only the textured rasterizer does.
+.PP
+Textured drawing is
+.B render_mesh_tex
+,
+.B render_transformed_tex
+,
+.B clip_and_draw_tri_tex
+and
+.B draw_tex_2d
+,
+all on
+.BR Renderer .
+UVs interpolate perspective-correctly (1/z, u/z and v/z are linear in screen
+space) and the texel is modulated by the triangle colour and the light.
+It costs one
+.B gfx_blit
+per frame instead of one
+.B gfx_pixel
+per covered pixel: the rasterizer writes into an int[] framebuffer and hands
+the finished image over in one call.
+A mesh with no UVs falls back to the flat path.
 .PP
 .B Renderer
 owns the z-buffer:
@@ -779,6 +856,65 @@ and
 supplies the inference axioms - K, S, double negation and the two quantifier
 schemas - without which nothing can be derived, because set theory alone is
 not a logic.
+.SS audiox
+.BR lib/audiox.fz
+is audio without a sound card: a sample is a plain
+.B int[]
+of signed 16-bit mono values, and every call is a pure operation on it.
+.B ax_sine
+,
+.B ax_square
+,
+.B ax_saw
+,
+.B ax_tri
+,
+.B ax_noise
+and
+.B ax_osc
+synthesize;
+.B ax_hz
+converts a MIDI note number to hertz (69 is 440).
+.B ax_apply_env
+is a linear ADSR in place,
+.B ax_apply_gain
+,
+.B ax_normalize
+and
+.B ax_fade
+shape the level.
+.B ax_mix
+,
+.B ax_concat
+,
+.B ax_overlay
+,
+.B ax_chord
+and
+.B ax_melody
+combine buffers.
+.B ax_lowpass
+,
+.B ax_highpass
+and
+.B ax_echo
+are the effects.
+.B ax_save_wav
+writes 16-bit mono PCM and
+.B ax_load_wav
+reads it back, walking the chunks properly so a file with extra chunks before
+.B data
+still loads; a non-WAV comes back as an empty buffer.
+.B ax_peak
+,
+.B ax_seconds
+,
+.B ax_clamp16
+,
+.B ax_silence
+and
+.B ax_wave
+are the small helpers.
 .SH EXAMPLE
 .nf
     use "lib/jsonx.fz";

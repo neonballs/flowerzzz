@@ -1,0 +1,144 @@
+// t_audiox - the audio library, headless: synthesis, envelopes, effects and a
+// WAV that survives a round trip.
+
+use "../lib/audiox.fz";
+
+overt run() : void {
+	exists int RATE = 8000;
+
+	// --- note maths --------------------------------------------------------
+	exists float a4 = ax_hz(69.0);
+	println(to_string(to_int(a4)));
+	exists float c5 = ax_hz(72.0);
+	println(to_string(to_int(c5)));
+
+	// --- oscillators -------------------------------------------------------
+	exists int[] s = ax_sine(RATE, 440.0, 80);
+	println(to_string(s.len) + " " + to_string(ax_peak(s)));
+	// a sine peaks at +amp and dips below zero
+	exists bool neg = false;
+	for (exists int i = 0; i < s.len; i++) {
+		if (s[i] < 0) { neg = true; }
+	}
+	println(to_string(neg));
+
+	exists int[] q = ax_square(RATE, 440.0, 40);
+	exists bool only_two = true;
+	for (exists int i = 0; i < q.len; i++) {
+		if (q[i] != 18000 && q[i] != -18000) { only_two = false; }
+	}
+	println(to_string(only_two));
+
+	exists int[] sw = ax_saw(RATE, 100.0, 80);
+	exists int[] tr = ax_tri(RATE, 100.0, 80);
+	println(to_string(ax_peak(sw)) + " " + to_string(ax_peak(tr)));
+
+	exists int[] n1 = ax_noise(64, 99, 12000);
+	exists int[] n2 = ax_noise(64, 99, 12000);
+	exists bool same = true;
+	for (exists int i = 0; i < 64; i++) {
+		if (n1[i] != n2[i]) { same = false; }
+	}
+	println(to_string(same) + " " + to_string(ax_peak(n1) <= 12000));
+
+	// --- envelope ----------------------------------------------------------
+	exists int[] e = ax_sine(RATE, 440.0, 800);
+	ax_apply_env(e, 0.01, 0.02, 0.5, 0.02, RATE);
+	// the first sample is silent (attack starts at 0) and the last is nearly
+	println(to_string(e[0]) + " " + to_string(abs(e[e.len - 1]) < 600));
+	exists int pk = ax_peak(e);
+	println(to_string(pk < ax_peak(s) * 2));
+
+	// --- gain, fade, normalize --------------------------------------------
+	exists int[] g = ax_sine(RATE, 440.0, 200);
+	ax_apply_gain(g, 0.25);
+	exists int p1 = ax_peak(g);
+	ax_normalize(g, 30000);
+	println(to_string(p1) + " " + to_string(ax_peak(g)));
+
+	exists int[] f = ax_sine(RATE, 440.0, 200);
+	ax_fade(f, 0.01, RATE);
+	println(to_string(f[0]) + " " + to_string(f[199]));
+
+	// --- mixing and layering ----------------------------------------------
+	exists int[] m1 = ax_sine(RATE, 440.0, 100);
+	exists int[] m2 = ax_sine(RATE, 660.0, 150);
+	exists int[] mixed = ax_mix(m1, m2);
+	println(to_string(mixed.len));
+
+	exists int[] cat = ax_concat(m1, m2);
+	println(to_string(cat.len));
+
+	exists int[] ov = ax_overlay(m1, m2, 50);
+	println(to_string(ov.len));
+
+	exists float[] chord_hz = [];
+	chord_hz.push(ax_hz(60.0));
+	chord_hz.push(ax_hz(64.0));
+	chord_hz.push(ax_hz(67.0));
+	exists int[] ch = ax_chord(RATE, chord_hz, 400, 0, 24000);
+	println(to_string(ch.len) + " " + to_string(ax_peak(ch) > 1000));
+
+	exists int[] mel = ax_melody(RATE, [60, 62, 64, 65], 400, 40, 1, 14000);
+	println(to_string(mel.len));
+
+	// --- effects -----------------------------------------------------------
+	exists int[] lp = ax_sine(RATE, 440.0, 400);
+	ax_lowpass(lp, 0.05);
+	exists int[] hp = ax_sine(RATE, 440.0, 400);
+	ax_highpass(hp, 0.5);
+	println(to_string(ax_peak(lp) < ax_peak(s) * 2) + " " + to_string(ax_peak(hp) > 0));
+
+	exists int[] ec = ax_echo(m1, 100, 0.5, 3);
+	println(to_string(ec.len));
+
+	// --- WAV round trip ----------------------------------------------------
+	exists int[] tone = ax_sine(RATE, 440.0, 800);
+	ax_apply_env(tone, 0.01, 0.05, 0.6, 0.05, RATE);
+	exists string path = "/tmp/fz_audiox_test.wav";
+	println(to_string(ax_save_wav(path, tone, RATE)));
+
+	exists int[] back = ax_load_wav(path);
+	println(to_string(back.len));
+	exists bool okay = back.len == tone.len;
+	if (okay) {
+		for (exists int i = 0; i < tone.len; i++) {
+			if (back[i] != tone[i]) { okay = false; }
+		}
+	}
+	println(to_string(okay));
+
+	// a non-WAV comes back empty instead of exploding
+	write_file("/tmp/fz_audiox_junk.wav", "this is not a wav file at all, not even close");
+	exists int[] junk = ax_load_wav("/tmp/fz_audiox_junk.wav");
+	println(to_string(junk.len));
+
+	// --- small helpers -----------------------------------------------------
+	println(to_string(ax_clamp16(40000)) + " " + to_string(ax_clamp16(-40000)) + " " + to_string(ax_clamp16(7)));
+	println(to_string(to_int(ax_seconds(tone, RATE) * 100.0)));
+
+	free(s);
+	free(q);
+	free(sw);
+	free(tr);
+	free(n1);
+	free(n2);
+	free(e);
+	free(g);
+	free(f);
+	free(m1);
+	free(m2);
+	free(mixed);
+	free(cat);
+	free(ov);
+	free(chord_hz);
+	free(ch);
+	free(mel);
+	free(lp);
+	free(hp);
+	free(ec);
+	free(tone);
+	free(back);
+	free(junk);
+}
+run();

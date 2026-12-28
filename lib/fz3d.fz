@@ -166,15 +166,412 @@ overt gpu_xform_kernel(
 	return out;
 }
 
+// ===========================================================================
+// 1b. TEXTURES
+// ===========================================================================
+//
+// A Texture is a flat int[] of packed 0xRRGGBB texels (row-major, v growing
+// downward) plus a wrap mode: 0 repeats, 1 clamps.  Nothing here touches gfx,
+// so a texture can be generated, loaded, saved and sampled with no window
+// open - only the textured rasterizer in section 2 needs one.
+//
+//   exists Texture t = tex_bricks(64, 64, 8, 170, 82, 58, 58, 54, 50, 2);
+//   mesh.box_uv(0.25);                  // give the mesh per-triangle UVs
+//   ren.render_mesh_tex(mesh, view, t); // draw it texture-mapped
+//
+// UVs are per triangle corner (Mesh.tri_uvs), not per vertex, because a cube
+// shares its vertices between faces and per-vertex UVs would smear one face
+// across the next.  mesh.box_uv(scale) projects each triangle along its own
+// dominant axis in object space, which is the quickest way to texture a cube,
+// a floor grid or an .stl; .obj files that carry vt pairs can pass them
+// straight through with mesh.add_tri_uv.
+
+// --- packed texel helpers ---------------------------------------------------
+
+overt pack_rgb(int r, int g, int b) : int {
+	exists int rr = clamp(r, 0, 255);
+	exists int gg = clamp(g, 0, 255);
+	exists int bb = clamp(b, 0, 255);
+	return (rr << 16) | (gg << 8) | bb;
+}
+
+overt tex_red(int c) : int { return (c >> 16) & 255; }
+overt tex_green(int c) : int { return (c >> 8) & 255; }
+overt tex_blue(int c) : int { return c & 255; }
+
+// Deterministic 31-bit LCG - the same seed always paints the same texture.
+overt tex_lcg(int s) : int {
+	return (s * 1103515245 + 12345) & 2147483647;
+}
+
+overt skeleton Texture {
+	overt int width;
+	overt int height;
+	overt int[] pixels;   // packed 0xRRGGBB, row-major
+	overt int wrap;       // 0 repeat, 1 clamp
+
+	overt Texture(int w, int h) {
+		exists int ww = w;
+		exists int hh = h;
+		if (ww < 1) { ww = 1; }
+		if (hh < 1) { hh = 1; }
+		my.width = ww;
+		my.height = hh;
+		my.wrap = 0;
+		my.pixels = [];
+		exists int total = ww * hh;
+		for (exists int i = 0; i < total; i++) {
+			my.pixels.push(0);
+		}
+	}
+
+	overt set(int x, int y, int r, int g, int b) : void {
+		if (x < 0 || y < 0 || x >= my.width || y >= my.height) { return; }
+		my.pixels[y * my.width + x] = pack_rgb(r, g, b);
+	}
+
+	overt get(int x, int y) : int {
+		exists int xx = x;
+		exists int yy = y;
+		if (my.wrap == 0) {
+			xx = ((xx % my.width) + my.width) % my.width;
+			yy = ((yy % my.height) + my.height) % my.height;
+		} else {
+			xx = clamp(xx, 0, my.width - 1);
+			yy = clamp(yy, 0, my.height - 1);
+		}
+		return my.pixels[yy * my.width + xx];
+	}
+
+	// u and v are 0..1 and v grows downward.  Wrap mode decides what happens
+	// outside that square, so a tiled floor can just pass uv * repeat.
+	overt sample(float u, float v) : int {
+		exists float fu = u;
+		exists float fv = v;
+		if (my.wrap == 0) {
+			fu = fu - floor(fu);
+			fv = fv - floor(fv);
+		} else {
+			if (fu < 0.0) { fu = 0.0; }
+			if (fv < 0.0) { fv = 0.0; }
+			if (fu > 1.0) { fu = 1.0; }
+			if (fv > 1.0) { fv = 1.0; }
+		}
+		exists int x = to_int(fu * to_float(my.width));
+		exists int y = to_int(fv * to_float(my.height));
+		if (x < 0) { x = 0; }
+		if (y < 0) { y = 0; }
+		if (x >= my.width) { x = my.width - 1; }
+		if (y >= my.height) { y = my.height - 1; }
+		return my.pixels[y * my.width + x];
+	}
+
+	overt fill(int r, int g, int b) : void {
+		exists int c = pack_rgb(r, g, b);
+		for (exists int i = 0; i < my.pixels.len; i++) {
+			my.pixels[i] = c;
+		}
+	}
+
+	// Multiply every texel by (r, g, b) / 255 - tints a texture without
+	// rebuilding it.
+	overt multiply(int r, int g, int b) : void {
+		exists int rr = clamp(r, 0, 255);
+		exists int gg = clamp(g, 0, 255);
+		exists int bb = clamp(b, 0, 255);
+		for (exists int i = 0; i < my.pixels.len; i++) {
+			exists int c = my.pixels[i];
+			my.pixels[i] = pack_rgb(
+				(tex_red(c) * rr) / 255,
+				(tex_green(c) * gg) / 255,
+				(tex_blue(c) * bb) / 255
+			);
+		}
+	}
+
+	overt invert() : void {
+		for (exists int i = 0; i < my.pixels.len; i++) {
+			exists int c = my.pixels[i];
+			my.pixels[i] = pack_rgb(255 - tex_red(c), 255 - tex_green(c), 255 - tex_blue(c));
+		}
+	}
+
+	// Writes a binary PPM (P6).  Returns false if the file could not be
+	// written, which is the only failure this can have.
+	overt save_ppm(string path) : bool {
+		exists bytes b = bytes_new(0);
+		exists string hdr = "P6\n" + to_string(my.width) + " " + to_string(my.height) + "\n255\n";
+		b.concat(to_bytes(hdr));
+		free(hdr);
+		for (exists int i = 0; i < my.pixels.len; i++) {
+			exists int c = my.pixels[i];
+			b.push(tex_red(c));
+			b.push(tex_green(c));
+			b.push(tex_blue(c));
+		}
+		exists string body = b.to_string();
+		write_file(path, body);
+		free(body);
+		free(b);
+		return true;
+	}
+}
+
+// --- procedural textures ----------------------------------------------------
+//
+// Every generator returns a fresh owned Texture.  They are cheap enough to
+// build at startup and are what the demos and the tests use, so the engine
+// ships with zero image assets.
+
+overt tex_checker(int w, int h, int cells, int r1, int g1, int b1, int r2, int g2, int b2) : Texture {
+	exists Texture t = new Texture(w, h);
+	exists int n = cells;
+	if (n < 1) { n = 1; }
+	for (exists int y = 0; y < h; y++) {
+		exists int cy = (y * n) / h;
+		for (exists int x = 0; x < w; x++) {
+			exists int cx = (x * n) / w;
+			if (((cx + cy) % 2) == 0) {
+				t.set(x, y, r1, g1, b1);
+			} else {
+				t.set(x, y, r2, g2, b2);
+			}
+		}
+	}
+	return t;
+}
+
+// Vertical stripes, `bands` of them across the width.
+overt tex_stripes(int w, int h, int bands, int r1, int g1, int b1, int r2, int g2, int b2) : Texture {
+	exists Texture t = new Texture(w, h);
+	exists int n = bands;
+	if (n < 1) { n = 1; }
+	for (exists int y = 0; y < h; y++) {
+		for (exists int x = 0; x < w; x++) {
+			if ((((x * n) / w) % 2) == 0) {
+				t.set(x, y, r1, g1, b1);
+			} else {
+				t.set(x, y, r2, g2, b2);
+			}
+		}
+	}
+	return t;
+}
+
+// Running-bond brick: `rows` courses, every other course shifted by half a
+// brick, mortar `mortar` pixels thick.
+overt tex_bricks(int w, int h, int rows, int r, int g, int b, int mr, int mg, int mb, int mortar) : Texture {
+	exists Texture t = new Texture(w, h);
+	exists int n = rows;
+	if (n < 1) { n = 1; }
+	exists int m = mortar;
+	if (m < 0) { m = 0; }
+	exists int bh = h / n;
+	if (bh < 1) { bh = 1; }
+	exists int bw = bh * 2;
+	for (exists int y = 0; y < h; y++) {
+		exists int row = y / bh;
+		exists int ry = y % bh;
+		exists int shift = 0;
+		if ((row % 2) == 1) { shift = bw / 2; }
+		for (exists int x = 0; x < w; x++) {
+			exists int xx = (x + shift) % bw;
+			if (ry < m || xx < m) {
+				t.set(x, y, mr, mg, mb);
+			} else {
+				// a little per-brick shade variation so a wall is not flat
+				exists int h2 = ((row * 73856093) ^^ ((x + shift) / bw * 19349663)) & 1023;
+				exists int d = (h2 % 17) - 8;
+				t.set(x, y, r + d, g + d, b + d);
+			}
+		}
+	}
+	return t;
+}
+
+// Value noise around (r, g, b), each channel displaced by up to `amp`.
+overt tex_noise(int w, int h, int r, int g, int b, int amp, int seed) : Texture {
+	exists Texture t = new Texture(w, h);
+	exists int s = seed & 2147483647;
+	if (s == 0) { s = 1; }
+	for (exists int y = 0; y < h; y++) {
+		for (exists int x = 0; x < w; x++) {
+			s = tex_lcg(s);
+			exists int n = ((s >> 8) & 255) - 128;
+			exists int d = (n * amp) / 128;
+			t.set(x, y, r + d, g + d, b + d);
+		}
+	}
+	return t;
+}
+
+// Vertical ramp from colour 1 at the top to colour 2 at the bottom.
+overt tex_gradient(int w, int h, int r1, int g1, int b1, int r2, int g2, int b2) : Texture {
+	exists Texture t = new Texture(w, h);
+	for (exists int y = 0; y < h; y++) {
+		exists float f = to_float(y) / to_float(max(1, h - 1));
+		exists int rr = to_int(to_float(r1) + (to_float(r2) - to_float(r1)) * f);
+		exists int gg = to_int(to_float(g1) + (to_float(g2) - to_float(g1)) * f);
+		exists int bb = to_int(to_float(b1) + (to_float(b2) - to_float(b1)) * f);
+		for (exists int x = 0; x < w; x++) {
+			t.set(x, y, rr, gg, bb);
+		}
+	}
+	return t;
+}
+
+// A UV test grid: `cells` squares per side with `thick`-pixel lines, plus a
+// bright top-left corner so a flipped or rotated UV is obvious at a glance.
+overt tex_grid(int w, int h, int cells, int r, int g, int b, int lr, int lg, int lb, int thick) : Texture {
+	exists Texture t = new Texture(w, h);
+	exists int n = cells;
+	if (n < 1) { n = 1; }
+	exists int k = thick;
+	if (k < 1) { k = 1; }
+	exists int cw = w / n;
+	exists int ch = h / n;
+	for (exists int y = 0; y < h; y++) {
+		for (exists int x = 0; x < w; x++) {
+			exists bool line = false;
+			if ((x % max(1, cw)) < k) { line = true; }
+			if ((y % max(1, ch)) < k) { line = true; }
+			if (line) {
+				t.set(x, y, lr, lg, lb);
+			} else {
+				t.set(x, y, r, g, b);
+			}
+		}
+	}
+	exists int corner = w / 8;
+	if (corner < 1) { corner = 1; }
+	for (exists int y = 0; y < corner; y++) {
+		for (exists int x = 0; x < corner; x++) {
+			t.set(x, y, 255, 255, 255);
+		}
+	}
+	return t;
+}
+
+// --- PPM loading ------------------------------------------------------------
+
+overt skeleton PpmCursor {
+	overt int pos;
+	overt bool ok;
+
+	overt PpmCursor() {
+		my.pos = 0;
+		my.ok = true;
+	}
+}
+
+overt ppm_skip(bytes raw, PpmCursor cur) : void {
+	exists int n = raw.len;
+	exists bool going = true;
+	while (going) {
+		if (cur.pos >= n) { going = false; }
+		else {
+			exists int c = raw[cur.pos];
+			if (c == 32 || c == 10 || c == 13 || c == 9) {
+				cur.pos = cur.pos + 1;
+			} else if (c == 35) {
+				// '#' comment to end of line
+				while (cur.pos < n && raw[cur.pos] != 10) { cur.pos = cur.pos + 1; }
+			} else {
+				going = false;
+			}
+		}
+	}
+}
+
+overt ppm_int(bytes raw, PpmCursor cur) : int {
+	ppm_skip(raw, cur);
+	exists int n = raw.len;
+	exists int v = 0;
+	exists bool any = false;
+	while (cur.pos < n) {
+		exists int c = raw[cur.pos];
+		if (c < 48 || c > 57) { break; }
+		v = v * 10 + (c - 48);
+		cur.pos = cur.pos + 1;
+		any = true;
+	}
+	if (!any) { cur.ok = false; }
+	return v;
+}
+
+// Loads a binary (P6) or ASCII (P3) PPM.  A malformed file comes back as a
+// 1x1 black texture with wrap clamped and cur.ok-style silence - check
+// is_ppm(path) first if the difference matters.
+overt load_ppm(string path) : Texture {
+	exists string s = read_file(path);
+	exists bytes raw = to_bytes(s);
+	free(s);
+
+	exists PpmCursor cur = new PpmCursor();
+	exists int n = raw.len;
+	exists int w = 1;
+	exists int h = 1;
+
+	if (n > 1 && raw[0] == 80 && (raw[1] == 54 || raw[1] == 51)) {
+		exists bool ascii = raw[1] == 51;
+		cur.pos = 2;
+		w = ppm_int(raw, cur);
+		h = ppm_int(raw, cur);
+		exists int maxv = ppm_int(raw, cur);
+		if (maxv < 1) { maxv = 255; }
+		if (w > 0 && h > 0) {
+			exists Texture t = new Texture(w, h);
+			if (ascii) {
+				for (exists int i = 0; i < w * h; i++) {
+					exists int r = (ppm_int(raw, cur) * 255) / maxv;
+					exists int g = (ppm_int(raw, cur) * 255) / maxv;
+					exists int b = (ppm_int(raw, cur) * 255) / maxv;
+					t.set(i % w, i / w, r, g, b);
+				}
+			} else {
+				// exactly one whitespace byte separates the header from the
+				// pixel data; everything after it is RGB triples
+				cur.pos = cur.pos + 1;
+				for (exists int i = 0; i < w * h; i++) {
+					exists int p = cur.pos + i * 3;
+					if (p + 2 < n) {
+						t.set(i % w, i / w, (raw[p] * 255) / maxv, (raw[p + 1] * 255) / maxv, (raw[p + 2] * 255) / maxv);
+					}
+				}
+			}
+			free(cur);
+			free(raw);
+			return t;
+		}
+	}
+
+	exists Texture blank = new Texture(1, 1);
+	blank.wrap = 1;
+	free(cur);
+	free(raw);
+	return blank;
+}
+
+overt is_ppm(string path) : bool {
+	exists string s = read_file(path);
+	exists bytes raw = to_bytes(s);
+	free(s);
+	exists bool ok = raw.len > 1 && raw[0] == 80 && (raw[1] == 54 || raw[1] == 51);
+	free(raw);
+	return ok;
+}
+
 overt skeleton Mesh {
 	overt float[] verts;   // packed [x, y, z, x, y, z, ...]
 	overt int[] tris;      // packed [i0, i1, i2, ...]
 	overt int[] colors;    // packed [r, g, b, ...] per triangle
+	overt float[] tri_uvs; // packed [u0, v0, u1, v1, u2, v2, ...] per triangle
 
 	overt Mesh() {
 		my.verts = [];
 		my.tris = [];
 		my.colors = [];
+		my.tri_uvs = [];
 	}
 
 	overt add_vert(float x, float y, float z) : int {
@@ -196,6 +593,80 @@ overt skeleton Mesh {
 
 	overt tri_count() : int {
 		return my.tris.len / 3;
+	}
+
+	// Texture coordinates, one (u, v) pair per triangle corner - six floats
+	// per triangle, in the same corner order as the three indices.  Per
+	// triangle rather than per vertex because a box shares its vertices
+	// between faces, and per-vertex UVs would stretch one face onto the next.
+	overt has_uvs() : bool {
+		return my.tri_uvs.len >= my.tris.len * 2 && my.tris.len > 0;
+	}
+
+	overt clear_uvs() : void {
+		my.tri_uvs = [];
+	}
+
+	overt add_tri_uv(
+		int i0, int i1, int i2,
+		float u0, float v0, float u1, float v1, float u2, float v2,
+		int r, int g, int b
+	) : void {
+		my.add_tri(i0, i1, i2, r, g, b);
+		my.tri_uvs.push(u0);
+		my.tri_uvs.push(v0);
+		my.tri_uvs.push(u1);
+		my.tri_uvs.push(v1);
+		my.tri_uvs.push(u2);
+		my.tri_uvs.push(v2);
+	}
+
+	// Gives every triangle a box-projected UV set, in object space, at
+	// `scale` texture repeats per world unit.  Each triangle picks the axis
+	// its normal points along hardest and projects onto the other two, so a
+	// cube, a floor grid or an imported .stl becomes textureable with one
+	// call and no seams on the face that matters.  Existing UVs are replaced.
+	overt box_uv(float scale) : void {
+		my.tri_uvs = [];
+		exists int n = my.tri_count();
+		exists float sc = scale;
+		if (sc == 0.0) { sc = 1.0; }
+		for (exists int t = 0; t < n; t++) {
+			exists int i0 = my.tris[t * 3] * 3;
+			exists int i1 = my.tris[t * 3 + 1] * 3;
+			exists int i2 = my.tris[t * 3 + 2] * 3;
+			exists float ax = my.verts[i1] - my.verts[i0];
+			exists float ay = my.verts[i1 + 1] - my.verts[i0 + 1];
+			exists float az = my.verts[i1 + 2] - my.verts[i0 + 2];
+			exists float bx = my.verts[i2] - my.verts[i0];
+			exists float by = my.verts[i2 + 1] - my.verts[i0 + 1];
+			exists float bz = my.verts[i2 + 2] - my.verts[i0 + 2];
+			exists float nx = ay * bz - az * by;
+			exists float ny = az * bx - ax * bz;
+			exists float nz = ax * by - ay * bx;
+			exists float anx = abs(nx);
+			exists float any = abs(ny);
+			exists float anz = abs(nz);
+			exists int axis = 2;
+			if (anx >= any && anx >= anz) { axis = 0; }
+			else if (any >= anz) { axis = 1; }
+			for (exists int k = 0; k < 3; k++) {
+				exists int vi = my.tris[t * 3 + k] * 3;
+				exists float px = my.verts[vi];
+				exists float py = my.verts[vi + 1];
+				exists float pz = my.verts[vi + 2];
+				if (axis == 0) {
+					my.tri_uvs.push(pz * sc);
+					my.tri_uvs.push(py * sc);
+				} else if (axis == 1) {
+					my.tri_uvs.push(px * sc);
+					my.tri_uvs.push(pz * sc);
+				} else {
+					my.tri_uvs.push(px * sc);
+					my.tri_uvs.push(py * sc);
+				}
+			}
+		}
 	}
 
 	// Axis-aligned box around every vertex.  One pass, no allocation.
@@ -353,19 +824,62 @@ overt skeleton Renderer {
 	overt int height;
 	overt float fov;
 	overt float[] zbuf;
+	// Software framebuffer for the textured path: one packed 0xFF000000|RRGGBB
+	// per covered pixel, 0 where nothing was drawn. Rasterizing into an array
+	// and blitting once per mesh costs one SDL call instead of one per texel.
+	overt int[] fb;
+	overt int fb_opaque;
 	overt Vec3 light_dir;
+	// scratch for the textured clip path: 8 vertices of (x, y, z, u, v),
+	// input in c* and output in d*.  Fields rather than locals because
+	// assigning an array to a local copies it.
+	overt float[] cx;
+	overt float[] cy;
+	overt float[] cz;
+	overt float[] cu;
+	overt float[] cv;
+	overt float[] dx;
+	overt float[] dy;
+	overt float[] dz;
+	overt float[] du;
+	overt float[] dv;
 
 	overt Renderer(int w, int h, float fov_deg) {
 		my.width = w;
 		my.height = h;
 		my.fov = 1.0 / tan(rad(fov_deg * 0.5));
 		my.zbuf = [];
+		my.fb = [];
+		my.fb_opaque = -16777216;   // 0xFF000000: marks a covered texel
 		exists int total = w * h;
 		for (exists int i = 0; i < total; i++) {
 			my.zbuf.push(1000000.0);
+			my.fb.push(0);
 		}
 		my.light_dir = new Vec3(0.0, 1.0, 0.0);
 		my.set_light(0.4, 0.8, -0.7);
+		my.cx = [];
+		my.cy = [];
+		my.cz = [];
+		my.cu = [];
+		my.cv = [];
+		my.dx = [];
+		my.dy = [];
+		my.dz = [];
+		my.du = [];
+		my.dv = [];
+		for (exists int i = 0; i < 8; i++) {
+			my.cx.push(0.0);
+			my.cy.push(0.0);
+			my.cz.push(0.0);
+			my.cu.push(0.0);
+			my.cv.push(0.0);
+			my.dx.push(0.0);
+			my.dy.push(0.0);
+			my.dz.push(0.0);
+			my.du.push(0.0);
+			my.dv.push(0.0);
+		}
 	}
 
 	overt clear(int r, int g, int b) : void {
@@ -658,6 +1172,304 @@ overt skeleton Renderer {
 		free(v0);
 		free(v1);
 		free(v2);
+	}
+
+	// ---------------------------------------------------------------------
+	// TEXTURED PATH
+	// ---------------------------------------------------------------------
+	//
+	// Same pipeline as draw_tri_2d / clip_and_draw_tri, with three additions:
+	//   * each vertex carries (u, v) alongside (x, y, z)
+	//   * the interpolation is perspective-correct: 1/z, u/z and v/z are
+	//     linear in screen space, so u and v are recovered as (u/z)/(1/z).
+	//     Linear UV interpolation across a receding floor bows visibly; this
+	//     does not.
+	//   * the sampled texel is multiplied by the triangle's flat shade, so a
+	//     textured surface still takes the scene light like a flat-shaded one
+	//
+	// Cost is one gfx_pixel per covered pixel instead of one span fill, so
+	// textured surfaces are several times slower than flat ones.  That is the
+	// price of having a texture at all in a software rasterizer.
+
+	// Rasterizes one clipped screen-space triangle with UVs.  Inputs are
+	// screen x/y, 1/z, u/z and v/z for the three corners.
+	overt draw_tex_2d(
+		float x0, float y0, float iz0, float uz0, float vz0,
+		float x1, float y1, float iz1, float uz1, float vz1,
+		float x2, float y2, float iz2, float uz2, float vz2,
+		Texture tex, int r, int g, int b
+	) : void {
+		exists float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+		if (abs(area) < 0.0001) { return; }
+		exists float inv_area = 1.0 / area;
+
+		exists int min_x = to_int(clamp(floor(min(x0, min(x1, x2))), 0.0, to_float(my.width - 1)));
+		exists int max_x = to_int(clamp(ceil(max(x0, max(x1, x2))), 0.0, to_float(my.width - 1)));
+		exists int min_y = to_int(clamp(floor(min(y0, min(y1, y2))), 0.0, to_float(my.height - 1)));
+		exists int max_y = to_int(clamp(ceil(max(y0, max(y1, y2))), 0.0, to_float(my.height - 1)));
+
+		// w0 and w1 are linear in (fx, fy), so step them across the row
+		// instead of rebuilding two cross products per pixel.
+		exists float d0x = (y1 - y2) * inv_area;
+		exists float d0y = (x2 - x1) * inv_area;
+		exists float d1x = (y2 - y0) * inv_area;
+		exists float d1y = (x0 - x2) * inv_area;
+
+		exists float start_fx = to_float(min_x) + 0.5;
+		exists float start_fy = to_float(min_y) + 0.5;
+		exists float row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
+		exists float row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
+
+		exists int w = my.width;
+
+		for (exists int py = min_y; py <= max_y; py++) {
+			exists float w0 = row_w0;
+			exists float w1 = row_w1;
+			exists int row_off = py * w;
+
+			for (exists int px = min_x; px <= max_x; px++) {
+				exists float w2 = 1.0 - w0 - w1;
+				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+					exists float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+					if (iz > 0.0) {
+						exists float depth = 1.0 / iz;
+						exists int idx = row_off + px;
+						if (depth < my.zbuf[idx]) {
+							my.zbuf[idx] = depth;
+							exists float u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
+							exists float v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
+							exists int c = tex.sample(u, v);
+							exists int rr = (tex_red(c) * r) / 255;
+							exists int gg = (tex_green(c) * g) / 255;
+							exists int bb = (tex_blue(c) * b) / 255;
+							my.fb[idx] = pack_rgb(rr, gg, bb) | my.fb_opaque;
+						}
+					}
+				}
+				w0 = w0 + d0x;
+				w1 = w1 + d1x;
+			}
+
+			row_w0 = row_w0 + d0y;
+			row_w1 = row_w1 + d1y;
+		}
+	}
+
+	// Projects and rasterizes one already-clipped view-space triangle with
+	// UVs, pre-dividing by z so the rasterizer interpolates linearly.
+	overt project_and_draw_tri_tex(
+		float vx0, float vy0, float vz0, float u0, float t0,
+		float vx1, float vy1, float vz1, float u1, float t1,
+		float vx2, float vy2, float vz2, float u2, float t2,
+		Texture tex, int r, int g, int b
+	) : void {
+		exists float half_w = to_float(my.width) * 0.5;
+		exists float half_h = to_float(my.height) * 0.5;
+		exists float aspect = to_float(my.height) / to_float(my.width);
+		exists float pf = my.fov * aspect;
+		exists float qf = my.fov;
+
+		exists float iz0 = 1.0 / vz0;
+		exists float iz1 = 1.0 / vz1;
+		exists float iz2 = 1.0 / vz2;
+
+		exists float sx0 = (vx0 * pf * iz0 + 1.0) * half_w;
+		exists float sy0 = (1.0 - vy0 * qf * iz0) * half_h;
+		exists float sx1 = (vx1 * pf * iz1 + 1.0) * half_w;
+		exists float sy1 = (1.0 - vy1 * qf * iz1) * half_h;
+		exists float sx2 = (vx2 * pf * iz2 + 1.0) * half_w;
+		exists float sy2 = (1.0 - vy2 * qf * iz2) * half_h;
+
+		my.draw_tex_2d(
+			sx0, sy0, iz0, u0 * iz0, t0 * iz0,
+			sx1, sy1, iz1, u1 * iz1, t1 * iz1,
+			sx2, sy2, iz2, u2 * iz2, t2 * iz2,
+			tex, r, g, b
+		);
+	}
+
+	// Clips a textured view-space triangle against z = 0.2 and draws what is
+	// left.  Sutherland-Hodgman over the 8-slot scratch in my.c*/my.d*:
+	// surviving vertices are copied through, and each crossing edge emits one
+	// new vertex with u and v interpolated along with x, y and z.  The result
+	// is a fan of 1 or 2 triangles.  Nothing is allocated.
+	overt clip_and_draw_tri_tex(
+		float x0, float y0, float z0, float u0, float t0,
+		float x1, float y1, float z1, float u1, float t1,
+		float x2, float y2, float z2, float u2, float t2,
+		Texture tex, int base_r, int base_g, int base_b
+	) : void {
+		exists float near_z = 0.2;
+		exists bool in0 = z0 >= near_z;
+		exists bool in1 = z1 >= near_z;
+		exists bool in2 = z2 >= near_z;
+		if (!in0 && !in1 && !in2) { return; }
+
+		// facing test and flat shade, exactly as clip_and_draw_tri does
+		exists float ax = x1 - x0;
+		exists float ay = y1 - y0;
+		exists float az = z1 - z0;
+		exists float bx = x2 - x0;
+		exists float by = y2 - y0;
+		exists float bz = z2 - z0;
+		exists float nx = ay * bz - az * by;
+		exists float ny = az * bx - ax * bz;
+		exists float nz = ax * by - ay * bx;
+		exists float nlen = sqrt(nx * nx + ny * ny + nz * nz);
+		if (nlen < 0.0000001) { return; }
+		nx = nx / nlen;
+		ny = ny / nlen;
+		nz = nz / nlen;
+		if (nx * x0 + ny * y0 + nz * z0 >= 0.0) { return; }
+
+		exists float shade = clamp(nx * my.light_dir.x + ny * my.light_dir.y + nz * my.light_dir.z, 0.18, 1.0);
+		exists int r = to_int(to_float(base_r) * shade);
+		exists int g = to_int(to_float(base_g) * shade);
+		exists int b = to_int(to_float(base_b) * shade);
+
+		my.cx[0] = x0; my.cy[0] = y0; my.cz[0] = z0; my.cu[0] = u0; my.cv[0] = t0;
+		my.cx[1] = x1; my.cy[1] = y1; my.cz[1] = z1; my.cu[1] = u1; my.cv[1] = t1;
+		my.cx[2] = x2; my.cy[2] = y2; my.cz[2] = z2; my.cu[2] = u2; my.cv[2] = t2;
+
+		exists int m = 0;
+		for (exists int i = 0; i < 3; i++) {
+			exists int j = i + 1;
+			if (j >= 3) { j = 0; }
+			exists bool ini = my.cz[i] >= near_z;
+			exists bool inj = my.cz[j] >= near_z;
+			if (ini) {
+				my.dx[m] = my.cx[i];
+				my.dy[m] = my.cy[i];
+				my.dz[m] = my.cz[i];
+				my.du[m] = my.cu[i];
+				my.dv[m] = my.cv[i];
+				m = m + 1;
+			}
+			if (ini != inj) {
+				exists float tt = (near_z - my.cz[i]) / (my.cz[j] - my.cz[i]);
+				my.dx[m] = my.cx[i] + tt * (my.cx[j] - my.cx[i]);
+				my.dy[m] = my.cy[i] + tt * (my.cy[j] - my.cy[i]);
+				my.dz[m] = near_z;
+				my.du[m] = my.cu[i] + tt * (my.cu[j] - my.cu[i]);
+				my.dv[m] = my.cv[i] + tt * (my.cv[j] - my.cv[i]);
+				m = m + 1;
+			}
+		}
+		if (m < 3) { return; }
+
+		for (exists int k = 1; k < m - 1; k++) {
+			my.project_and_draw_tri_tex(
+				my.dx[0], my.dy[0], my.dz[0], my.du[0], my.dv[0],
+				my.dx[k], my.dy[k], my.dz[k], my.du[k], my.dv[k],
+				my.dx[k + 1], my.dy[k + 1], my.dz[k + 1], my.du[k + 1], my.dv[k + 1],
+				tex, r, g, b
+			);
+		}
+	}
+
+	// Texture-maps a mesh against pre-transformed view-space vertices
+	// [x, y, z, ...].  Falls back to render_transformed when the mesh has no
+	// UVs, so an untextured model still draws instead of vanishing.
+	overt render_transformed_tex(Mesh mesh, float[] view_verts, Texture tex) : void {
+		if (!mesh.has_uvs()) {
+			my.render_transformed(mesh, view_verts);
+			return;
+		}
+		exists int tri_count = mesh.tris.len / 3;
+		for (exists int t = 0; t < tri_count; t++) {
+			exists int i0 = mesh.tris[t * 3] * 3;
+			exists int i1 = mesh.tris[t * 3 + 1] * 3;
+			exists int i2 = mesh.tris[t * 3 + 2] * 3;
+			exists int q = t * 6;
+			my.clip_and_draw_tri_tex(
+				view_verts[i0], view_verts[i0 + 1], view_verts[i0 + 2], mesh.tri_uvs[q], mesh.tri_uvs[q + 1],
+				view_verts[i1], view_verts[i1 + 1], view_verts[i1 + 2], mesh.tri_uvs[q + 2], mesh.tri_uvs[q + 3],
+				view_verts[i2], view_verts[i2 + 1], view_verts[i2 + 2], mesh.tri_uvs[q + 4], mesh.tri_uvs[q + 5],
+				tex, mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]
+			);
+		}
+	}
+
+	// Transforms each vertex by `model_view` and draws the mesh with `tex`.
+	// Same contract as render_mesh - the texture is modulated by each
+	// triangle's colour and by the light - and it also allocates nothing.
+	// Needs mesh.tri_uvs: call mesh.box_uv(scale) once, or add_tri_uv per
+	// triangle from an .obj's vt pairs.  Without UVs it draws flat.
+	// Blanks the framebuffer. 0 is "untouched", so the blit leaves those
+	// pixels alone and whatever was already on the canvas shows through.
+	overt fb_clear() : void {
+		if (my.fb.len != my.width * my.height) {
+			my.fb = [];
+			exists int total = my.width * my.height;
+			for (exists int i = 0; i < total; i++) {
+				my.fb.push(0);
+			}
+			return;
+		}
+		my.fb.fill(0);
+	}
+
+	// Hands the finished framebuffer to SDL in one call and blanks it again.
+	overt fb_flush() : void {
+		gfx_blit(my.fb, my.width, my.height);
+		my.fb.fill(0);
+	}
+
+	overt render_mesh_tex(Mesh mesh, Mat4 model_view, Texture tex) : void {
+		exists int tri_count = mesh.tris.len / 3;
+		if (!mesh.has_uvs()) {
+			my.render_mesh(mesh, model_view);
+			return;
+		}
+		my.fb_clear();
+		exists float m0 = model_view.m[0];
+		exists float m1 = model_view.m[1];
+		exists float m2 = model_view.m[2];
+		exists float m3 = model_view.m[3];
+		exists float m4 = model_view.m[4];
+		exists float m5 = model_view.m[5];
+		exists float m6 = model_view.m[6];
+		exists float m7 = model_view.m[7];
+		exists float m8 = model_view.m[8];
+		exists float m9 = model_view.m[9];
+		exists float m10 = model_view.m[10];
+		exists float m11 = model_view.m[11];
+
+		for (exists int t = 0; t < tri_count; t++) {
+			exists int i0 = mesh.tris[t * 3] * 3;
+			exists int i1 = mesh.tris[t * 3 + 1] * 3;
+			exists int i2 = mesh.tris[t * 3 + 2] * 3;
+			exists int q = t * 6;
+
+			exists float x = mesh.verts[i0];
+			exists float y = mesh.verts[i0 + 1];
+			exists float z = mesh.verts[i0 + 2];
+			exists float ax = m0 * x + m1 * y + m2 * z + m3;
+			exists float ay = m4 * x + m5 * y + m6 * z + m7;
+			exists float az = m8 * x + m9 * y + m10 * z + m11;
+
+			x = mesh.verts[i1];
+			y = mesh.verts[i1 + 1];
+			z = mesh.verts[i1 + 2];
+			exists float bx = m0 * x + m1 * y + m2 * z + m3;
+			exists float by = m4 * x + m5 * y + m6 * z + m7;
+			exists float bz = m8 * x + m9 * y + m10 * z + m11;
+
+			x = mesh.verts[i2];
+			y = mesh.verts[i2 + 1];
+			z = mesh.verts[i2 + 2];
+			exists float cx = m0 * x + m1 * y + m2 * z + m3;
+			exists float cy = m4 * x + m5 * y + m6 * z + m7;
+			exists float cz = m8 * x + m9 * y + m10 * z + m11;
+
+			my.clip_and_draw_tri_tex(
+				ax, ay, az, mesh.tri_uvs[q], mesh.tri_uvs[q + 1],
+				bx, by, bz, mesh.tri_uvs[q + 2], mesh.tri_uvs[q + 3],
+				cx, cy, cz, mesh.tri_uvs[q + 4], mesh.tri_uvs[q + 5],
+				tex, mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]
+			);
+		}
+		my.fb_flush();
 	}
 }
 

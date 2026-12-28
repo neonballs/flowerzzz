@@ -1,0 +1,160 @@
+// t_fz3d_tex - texture support in fz3d, exercised headless.
+
+use "../lib/gfx.fz";
+use "../lib/fz3d.fz";
+
+overt run() : void {
+	// --- texel packing and the Texture container -------------------------
+	exists Texture t = new Texture(4, 4);
+	t.fill(10, 20, 30);
+	exists int c = t.get(0, 0);
+	println(to_string(tex_red(c)) + " " + to_string(tex_green(c)) + " " + to_string(tex_blue(c)));
+	t.set(1, 2, 255, 0, 128);
+	exists int c2 = t.get(1, 2);
+	println(to_string(tex_red(c2)) + " " + to_string(tex_green(c2)) + " " + to_string(tex_blue(c2)));
+	println(to_string(t.width) + "x" + to_string(t.height) + " " + to_string(t.pixels.len));
+
+	// out-of-range writes are dropped, not crashes
+	t.set(-1, 0, 1, 2, 3);
+	t.set(99, 99, 1, 2, 3);
+	println(to_string(tex_red(t.get(0, 0))));
+
+	// --- sampling: repeat vs clamp ----------------------------------------
+	exists Texture q = tex_checker(8, 8, 2, 255, 0, 0, 0, 0, 255);
+	exists int s0 = q.sample(0.1, 0.1);     // red quadrant
+	exists int s1 = q.sample(0.9, 0.1);     // blue quadrant
+	println(to_string(tex_red(s0)) + "," + to_string(tex_blue(s0)) + " " + to_string(tex_red(s1)) + "," + to_string(tex_blue(s1)));
+	// wrap 0 repeats: u = 1.1 lands back in the first quadrant
+	exists int s2 = q.sample(1.1, 0.1);
+	// wrap 1 clamps: u = 1.1 lands in the last quadrant
+	q.wrap = 1;
+	exists int s3 = q.sample(1.1, 0.1);
+	println(to_string(tex_red(s2)) + " " + to_string(tex_blue(s3)));
+	q.wrap = 0;
+
+	// --- generators --------------------------------------------------------
+	exists Texture ch = tex_checker(16, 16, 4, 255, 255, 255, 0, 0, 0);
+	exists Texture st = tex_stripes(16, 16, 4, 200, 100, 50, 10, 10, 10);
+	exists Texture br = tex_bricks(32, 32, 4, 170, 82, 58, 40, 40, 40, 2);
+	exists Texture nz = tex_noise(16, 16, 128, 128, 128, 60, 7);
+	exists Texture gr = tex_gradient(8, 8, 0, 0, 0, 255, 255, 255);
+	exists Texture gd = tex_grid(16, 16, 4, 20, 20, 40, 0, 255, 255, 1);
+	println(to_string(tex_red(ch.get(0, 0))) + " " + to_string(tex_red(st.get(0, 0))) + " " + to_string(tex_red(br.get(0, 0))));
+	println(to_string(tex_red(nz.get(3, 3))) + " " + to_string(tex_red(gr.get(0, 7))) + " " + to_string(tex_red(gd.get(0, 0))));
+	// noise is deterministic for a seed
+	exists Texture nz2 = tex_noise(16, 16, 128, 128, 128, 60, 7);
+	println(to_string(tex_red(nz.get(5, 9)) == tex_red(nz2.get(5, 9))));
+
+	// --- tint and invert ---------------------------------------------------
+	exists Texture mt = new Texture(2, 2);
+	mt.fill(200, 100, 50);
+	mt.multiply(128, 255, 0);
+	exists int m0 = mt.get(0, 0);
+	println(to_string(tex_red(m0)) + " " + to_string(tex_green(m0)) + " " + to_string(tex_blue(m0)));
+	mt.invert();
+	exists int m1 = mt.get(0, 0);
+	println(to_string(tex_red(m1)));
+
+	// --- PPM round trip ----------------------------------------------------
+	exists string path = "/tmp/fz3d_tex_test.ppm";
+	println(to_string(ch.save_ppm(path)));
+	println(to_string(is_ppm(path)));
+	exists Texture back = load_ppm(path);
+	println(to_string(back.width) + "x" + to_string(back.height) + " " + to_string(tex_red(back.get(0, 0))) + " " + to_string(tex_red(back.get(9, 9))));
+	// ASCII P3
+	write_file("/tmp/fz3d_tex_p3.ppm", "P3\n2 2\n255\n255 0 0  0 255 0\n0 0 255  255 255 255\n");
+	exists Texture p3 = load_ppm("/tmp/fz3d_tex_p3.ppm");
+	println(to_string(tex_red(p3.get(1, 0))) + " " + to_string(tex_blue(p3.get(0, 1))) + " " + to_string(tex_red(p3.get(1, 1))));
+	// garbage comes back as a 1x1 black texture
+	write_file("/tmp/fz3d_tex_bad.ppm", "not a ppm at all");
+	exists Texture bad = load_ppm("/tmp/fz3d_tex_bad.ppm");
+	println(to_string(bad.width) + " " + to_string(tex_red(bad.get(0, 0))) + " " + to_string(is_ppm("/tmp/fz3d_tex_bad.ppm")));
+
+	// --- mesh UVs ----------------------------------------------------------
+	exists Mesh cube = make_cube();
+	println(to_string(cube.has_uvs()));
+	cube.box_uv(0.5);
+	println(to_string(cube.has_uvs()) + " " + to_string(cube.tri_uvs.len));
+	println(to_string(cube.tri_count() * 6 == cube.tri_uvs.len));
+	// an explicit uv triangle
+	exists Mesh one = new Mesh();
+	exists int a = one.add_vert(0.0, 0.0, 0.0);
+	exists int b = one.add_vert(1.0, 0.0, 0.0);
+	exists int cc = one.add_vert(0.0, 1.0, 0.0);
+	one.add_tri_uv(a, b, cc, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 255, 255, 255);
+	println(to_string(one.has_uvs()) + " " + to_string(one.tri_uvs.len));
+	one.clear_uvs();
+	println(to_string(one.has_uvs()));
+
+	// --- textured render, headless ----------------------------------------
+	exists Canvas cv = new Canvas(96, 64, "t_fz3d_tex");
+	println(to_string(cv.ok()));
+	exists Renderer ren = new Renderer(96, 64, 60.0);
+	exists Mesh wall = make_cube();
+	wall.box_uv(1.0);
+	exists Camera3D cam = new Camera3D(0.0, 0.0, -3.0);
+	cam.look_at(0.0, 0.0, 0.0);
+	exists Mat4 view = cam.view();
+	exists Mat4 model = mat4_translate(0.0, 0.0, 0.0);
+	ren.clear(0, 0, 0);
+	ren.render_mesh_tex(wall, mat4_mul(view, model), ch);
+	// the cube is in front of the camera, so the z-buffer must have moved
+	exists int touched = 0;
+	for (exists int i = 0; i < ren.zbuf.len; i++) {
+		if (ren.zbuf[i] < 100000.0) { touched = touched + 1; }
+	}
+	println(to_string(touched > 0));
+	// a mesh with no UVs falls back to flat instead of disappearing
+	exists Mesh flat = make_cube();
+	ren.clear(0, 0, 0);
+	ren.render_mesh_tex(flat, mat4_mul(view, model), ch);
+	exists int touched2 = 0;
+	for (exists int i = 0; i < ren.zbuf.len; i++) {
+		if (ren.zbuf[i] < 100000.0) { touched2 = touched2 + 1; }
+	}
+	println(to_string(touched2 == touched));
+	// render_transformed_tex through the same view-space buffer
+	exists float[] vv = [];
+	for (exists int i = 0; i < wall.verts.len; i += 3) {
+		exists float vx = wall.verts[i];
+		exists float vy = wall.verts[i + 1];
+		exists float vz = wall.verts[i + 2];
+		vv.push(view.m[0] * vx + view.m[1] * vy + view.m[2] * vz + view.m[3]);
+		vv.push(view.m[4] * vx + view.m[5] * vy + view.m[6] * vz + view.m[7]);
+		vv.push(view.m[8] * vx + view.m[9] * vy + view.m[10] * vz + view.m[11]);
+	}
+	ren.clear(0, 0, 0);
+	ren.render_transformed_tex(wall, vv, ch);
+	exists int touched3 = 0;
+	for (exists int i = 0; i < ren.zbuf.len; i++) {
+		if (ren.zbuf[i] < 100000.0) { touched3 = touched3 + 1; }
+	}
+	println(to_string(touched3 == touched));
+	cv.present();
+
+	free(back);
+	free(p3);
+	free(bad);
+	free(ch);
+	free(st);
+	free(br);
+	free(nz);
+	free(nz2);
+	free(gr);
+	free(gd);
+	free(q);
+	free(t);
+	free(mt);
+	free(cube);
+	free(one);
+	free(wall);
+	free(flat);
+	free(vv);
+	free(view);
+	free(model);
+	free(cam);
+	free(ren);
+	free(cv);
+}
+
+run();

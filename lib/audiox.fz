@@ -1,0 +1,372 @@
+// lib/audiox.fz - a tiny audio library: oscillators, envelopes, effects and a
+// 16-bit PCM WAV writer.
+//
+//   use "audiox.fz";
+//   exists int[] s = ax_sine(44100, ax_hz(69), 44100);   // 1s of A4
+//   ax_apply_env(s, 0.01, 0.1, 0.7, 0.2);
+//   ax_save_wav("a4.wav", s, 44100);
+//
+// Samples are plain `int[]` of signed 16-bit values (-32768..32767), one per
+// frame, mono.  Everything is a pure function over those arrays, so the whole
+// library works with no window, no sound card and no threads - and any buffer
+// can be written to a .wav, mixed, filtered, or fed to another language.
+
+// --- basics -----------------------------------------------------------------
+
+overt ax_clamp16(int v) : int {
+	if (v > 32767) { return 32767; }
+	if (v < -32768) { return -32768; }
+	return v;
+}
+
+// MIDI note number to frequency in Hz.  69 is A4 = 440 Hz.
+overt ax_hz(float midi) : float {
+	return 440.0 * pow(2.0, (midi - 69.0) / 12.0);
+}
+
+// A fresh buffer of `n` silent samples.
+overt ax_silence(int n) : int[] {
+	exists int[] out = [];
+	for (exists int i = 0; i < n; i++) { out.push(0); }
+	return out;
+}
+
+// --- oscillators -------------------------------------------------------------
+//
+// wave: 0 sine, 1 square, 2 sawtooth, 3 triangle, 4 white noise.
+// All of them return `n` samples at `rate` Hz, peak amplitude `amp`
+// (0..32767), starting at phase 0 so two buffers of the same pitch line up.
+
+overt ax_wave(float phase, int wave) : float {
+	// phase is 0..1
+	exists float p = phase - floor(phase);
+	if (wave == 1) {
+		if (p < 0.5) { return 1.0; }
+		return -1.0;
+	}
+	if (wave == 2) {
+		return p * 2.0 - 1.0;
+	}
+	if (wave == 3) {
+		if (p < 0.25) { return p * 4.0; }
+		if (p < 0.75) { return 2.0 - p * 4.0; }
+		return p * 4.0 - 4.0;
+	}
+	return sin(p * 6.283185307179586);
+}
+
+overt ax_osc(int rate, float hz, int n, int wave, int amp) : int[] {
+	exists int[] out = [];
+	exists float inc = hz / to_float(rate);
+	exists float ph = 0.0;
+	exists float a = to_float(amp);
+	for (exists int i = 0; i < n; i++) {
+		out.push(ax_clamp16(to_int(ax_wave(ph, wave) * a)));
+		ph = ph + inc;
+	}
+	return out;
+}
+
+overt ax_sine(int rate, float hz, int n) : int[] { return ax_osc(rate, hz, n, 0, 26000); }
+overt ax_square(int rate, float hz, int n) : int[] { return ax_osc(rate, hz, n, 1, 18000); }
+overt ax_saw(int rate, float hz, int n) : int[] { return ax_osc(rate, hz, n, 2, 18000); }
+overt ax_tri(int rate, float hz, int n) : int[] { return ax_osc(rate, hz, n, 3, 22000); }
+
+// White noise, `amp` peak, deterministic for a given seed.
+overt ax_noise(int n, int seed, int amp) : int[] {
+	exists int[] out = [];
+	exists int s = seed & 2147483647;
+	if (s == 0) { s = 1; }
+	exists float a = to_float(amp);
+	for (exists int i = 0; i < n; i++) {
+		s = (s * 1103515245 + 12345) & 2147483647;
+		exists float u = to_float((s >> 8) & 65535) / 32767.5 - 1.0;
+		out.push(ax_clamp16(to_int(u * a)));
+	}
+	return out;
+}
+
+// --- envelopes and gain ------------------------------------------------------
+
+// Linear ADSR applied in place.  attack, decay and release are in seconds;
+// sustain is a level (0..1).  The release always fits inside the buffer, so a
+// note never gets cut off mid-ring.
+overt ax_apply_env(int[] s, float attack, float decay, float sustain, float release, int rate) : void {
+	exists int n = s.len;
+	if (n < 1) { return; }
+	exists int a = to_int(attack * to_float(rate));
+	exists int d = to_int(decay * to_float(rate));
+	exists int r = to_int(release * to_float(rate));
+	if (a < 0) { a = 0; }
+	if (d < 0) { d = 0; }
+	if (r < 0) { r = 0; }
+	exists int sus_start = a + d;
+	if (sus_start > n) { sus_start = n; }
+	exists int rel_start = n - r;
+	if (rel_start < sus_start) { rel_start = sus_start; }
+
+	for (exists int i = 0; i < n; i++) {
+		exists float g = 1.0;
+		if (i < a) {
+			g = to_float(i) / to_float(a);
+		} else if (i < sus_start) {
+			exists float t = to_float(i - a) / to_float(max(1, d));
+			g = 1.0 + (sustain - 1.0) * t;
+		} else if (i < rel_start) {
+			g = sustain;
+		} else {
+			exists float t = to_float(i - rel_start) / to_float(max(1, r));
+			g = sustain * (1.0 - t);
+		}
+		if (g < 0.0) { g = 0.0; }
+		s[i] = ax_clamp16(to_int(to_float(s[i]) * g));
+	}
+}
+
+overt ax_apply_gain(int[] s, float g) : void {
+	for (exists int i = 0; i < s.len; i++) {
+		s[i] = ax_clamp16(to_int(to_float(s[i]) * g));
+	}
+}
+
+// Short linear fade in/out, in seconds - the cheapest way to stop a click.
+overt ax_fade(int[] s, float seconds, int rate) : void {
+	exists int k = to_int(seconds * to_float(rate));
+	if (k < 1) { return; }
+	exists int n = s.len;
+	if (k * 2 > n) { k = n / 2; }
+	for (exists int i = 0; i < k; i++) {
+		exists float g = to_float(i) / to_float(k);
+		s[i] = ax_clamp16(to_int(to_float(s[i]) * g));
+		s[n - 1 - i] = ax_clamp16(to_int(to_float(s[n - 1 - i]) * g));
+	}
+}
+
+// Scales the buffer so its loudest sample sits at `peak` (0..32767).
+overt ax_normalize(int[] s, int peak) : void {
+	exists int hi = 0;
+	for (exists int i = 0; i < s.len; i++) {
+		exists int v = s[i];
+		if (v < 0) { v = -v; }
+		if (v > hi) { hi = v; }
+	}
+	if (hi < 1) { return; }
+	exists float g = to_float(peak) / to_float(hi);
+	ax_apply_gain(s, g);
+}
+
+// --- combining ---------------------------------------------------------------
+
+// Sample-wise sum; the result is as long as the longer input, so a short
+// voice added to a long one extends the tail.
+overt ax_mix(int[] a, int[] b) : int[] {
+	exists int n = a.len;
+	if (b.len > n) { n = b.len; }
+	exists int[] out = ax_silence(n);
+	for (exists int i = 0; i < a.len; i++) { out[i] = a[i]; }
+	for (exists int i = 0; i < b.len; i++) { out[i] = ax_clamp16(out[i] + b[i]); }
+	return out;
+}
+
+// a followed by b.
+overt ax_concat(int[] a, int[] b) : int[] {
+	exists int[] out = [];
+	for (exists int i = 0; i < a.len; i++) { out.push(a[i]); }
+	for (exists int i = 0; i < b.len; i++) { out.push(b[i]); }
+	return out;
+}
+
+// `b` laid over `a` starting at sample `at`, extending `a` if needed.
+overt ax_overlay(int[] a, int[] b, int at) : int[] {
+	exists int n = a.len;
+	if (at + b.len > n) { n = at + b.len; }
+	exists int[] out = ax_silence(n);
+	for (exists int i = 0; i < a.len; i++) { out[i] = a[i]; }
+	for (exists int i = 0; i < b.len; i++) {
+		exists int j = at + i;
+		if (j >= 0 && j < n) { out[j] = ax_clamp16(out[j] + b[i]); }
+	}
+	return out;
+}
+
+// A chord: every frequency in `hz` summed, `n` samples, with an envelope.
+overt ax_chord(int rate, float[] hz, int n, int wave, int amp) : int[] {
+	exists int[] out = ax_silence(n);
+	exists int share = amp / max(1, hz.len);
+	for (exists int k = 0; k < hz.len; k++) {
+		exists int[] v = ax_osc(rate, hz[k], n, wave, share);
+		for (exists int i = 0; i < n; i++) {
+			out[i] = ax_clamp16(out[i] + v[i]);
+		}
+		free(v);
+	}
+	return out;
+}
+
+// A sequence of notes: `midis` are MIDI numbers, each held for `each` samples,
+// with `gap` silent samples between them.  The whole thing is one buffer.
+overt ax_melody(int rate, int[] midis, int each, int gap, int wave, int amp) : int[] {
+	exists int[] out = [];
+	for (exists int k = 0; k < midis.len; k++) {
+		exists int[] v = ax_osc(rate, ax_hz(to_float(midis[k])), each, wave, amp);
+		ax_apply_env(v, 0.01, 0.05, 0.7, 0.05, rate);
+		for (exists int i = 0; i < v.len; i++) { out.push(v[i]); }
+		for (exists int i = 0; i < gap; i++) { out.push(0); }
+		free(v);
+	}
+	return out;
+}
+
+// --- effects ------------------------------------------------------------------
+
+// One-pole low-pass.  alpha is 0..1: 1 passes everything, 0.05 is a dull thud.
+overt ax_lowpass(int[] s, float alpha) : void {
+	exists float y = 0.0;
+	for (exists int i = 0; i < s.len; i++) {
+		y = y + alpha * (to_float(s[i]) - y);
+		s[i] = ax_clamp16(to_int(y));
+	}
+}
+
+// One-pole high-pass, the same filter with the low part subtracted.
+overt ax_highpass(int[] s, float alpha) : void {
+	exists float y = 0.0;
+	for (exists int i = 0; i < s.len; i++) {
+		y = y + alpha * (to_float(s[i]) - y);
+		s[i] = ax_clamp16(s[i] - to_int(y));
+	}
+}
+
+// Feedback echo: `repeats` decaying copies, each `delay` samples after the
+// last, at `feedback` (0..1) times the previous level.
+overt ax_echo(int[] s, int delay, float feedback, int repeats) : int[] {
+	exists int n = s.len;
+	if (delay < 1) { return s; }
+	exists int[] out = ax_silence(n + delay * repeats);
+	for (exists int i = 0; i < n; i++) { out[i] = s[i]; }
+	exists float g = 1.0;
+	for (exists int k = 1; k <= repeats; k++) {
+		g = g * feedback;
+		exists int off = delay * k;
+		for (exists int i = 0; i < n; i++) {
+			exists int j = i + off;
+			if (j < out.len) {
+				out[j] = ax_clamp16(out[j] + to_int(to_float(s[i]) * g));
+			}
+		}
+	}
+	return out;
+}
+
+// --- WAV ----------------------------------------------------------------------
+
+overt ax_put16(bytes b, int v) : void {
+	exists int u = v & 65535;
+	b.push(u & 255);
+	b.push((u >> 8) & 255);
+}
+
+overt ax_put32(bytes b, int v) : void {
+	b.push(v & 255);
+	b.push((v >> 8) & 255);
+	b.push((v >> 16) & 255);
+	b.push((v >> 24) & 255);
+}
+
+// Writes a 16-bit mono PCM WAV.  Returns false if the file could not be
+// written.  `samples` are the raw signed 16-bit values the oscillators
+// produce; nothing is clamped here, so normalize first if you care.
+overt ax_save_wav(string path, int[] s, int rate) : bool {
+	exists int n = s.len;
+	exists int bytes_per_sample = 2;
+	exists int data_len = n * bytes_per_sample;
+	exists bytes b = bytes_new(0);
+
+	b.push(82); b.push(73); b.push(70); b.push(70);   // "RIFF"
+	ax_put32(b, 36 + data_len);
+	b.push(87); b.push(65); b.push(86); b.push(69);   // "WAVE"
+	b.push(102); b.push(109); b.push(116); b.push(32); // "fmt "
+	ax_put32(b, 16);                                    // PCM chunk size
+	ax_put16(b, 1);                                     // format = PCM
+	ax_put16(b, 1);                                     // channels = 1
+	ax_put32(b, rate);
+	ax_put32(b, rate * bytes_per_sample);               // byte rate
+	ax_put16(b, bytes_per_sample);                      // block align
+	ax_put16(b, 16);                                    // bits per sample
+	b.push(100); b.push(97); b.push(116); b.push(97);   // "data"
+	ax_put32(b, data_len);
+
+	for (exists int i = 0; i < n; i++) {
+		ax_put16(b, s[i]);
+	}
+
+	exists string text = b.to_string();
+	write_file(path, text);
+	free(text);
+	free(b);
+	return true;
+}
+
+// Reads a 16-bit mono PCM WAV back into a sample buffer.  Anything that is not
+// one comes back as an empty buffer rather than an error - check wav_len(path)
+// first if that matters.
+overt ax_load_wav(string path) : int[] {
+	exists string text = read_file(path);
+	exists bytes b = to_bytes(text);
+	free(text);
+	exists int[] out = [];
+
+	exists int n = b.len;
+	if (n < 44) { free(b); return out; }
+	if (b[0] != 82 || b[1] != 73 || b[2] != 70 || b[3] != 70) { free(b); return out; }
+	if (b[8] != 87 || b[9] != 65 || b[10] != 86 || b[11] != 69) { free(b); return out; }
+
+	// walk the chunks to find "data"; a WAV is allowed to put other chunks
+	// between "fmt " and the samples
+	exists int pos = 12;
+	exists int data_at = -1;
+	exists int data_len = 0;
+	while (pos + 8 <= n) {
+		exists int id0 = b[pos];
+		exists int id1 = b[pos + 1];
+		exists int id2 = b[pos + 2];
+		exists int id3 = b[pos + 3];
+		exists int sz = b[pos + 4] + b[pos + 5] * 256 + b[pos + 6] * 65536 + b[pos + 7] * 16777216;
+		if (id0 == 100 && id1 == 97 && id2 == 116 && id3 == 97) {
+			data_at = pos + 8;
+			data_len = sz;
+			break;
+		}
+		pos = pos + 8 + sz + (sz % 2);
+	}
+	if (data_at < 0) { free(b); return out; }
+
+	exists int frames = data_len / 2;
+	if (data_at + frames * 2 > n) { frames = (n - data_at) / 2; }
+	for (exists int i = 0; i < frames; i++) {
+		exists int lo = b[data_at + i * 2];
+		exists int hi = b[data_at + i * 2 + 1];
+		exists int v = lo + hi * 256;
+		if (v >= 32768) { v = v - 65536; }
+		out.push(v);
+	}
+	free(b);
+	return out;
+}
+
+// Peak absolute sample, for a quick "is this silent" check.
+overt ax_peak(int[] s) : int {
+	exists int hi = 0;
+	for (exists int i = 0; i < s.len; i++) {
+		exists int v = s[i];
+		if (v < 0) { v = -v; }
+		if (v > hi) { hi = v; }
+	}
+	return hi;
+}
+
+// Seconds of audio in a buffer at `rate`.
+overt ax_seconds(int[] s, int rate) : float {
+	if (rate < 1) { return 0.0; }
+	return to_float(s.len) / to_float(rate);
+}

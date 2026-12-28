@@ -432,6 +432,7 @@ checkgpuclean t_metal_float '0.5 1 1.75 '
 checkgpuclean t_metal_i64 $'7000000\n9000000'
 checkgpuclean t_metal_two '110 220 330 '
 checkgpuclean t_metal_anvil $'pieces 2\n[0] 4 9 16 \n[1] 8 27 64 '
+checkgpuclean t_metal_scalar $'scale 10 20 30 \naddidx 1 3 5 \nmix 10 21 32 \nedge 0 0 1 \ntorus 1 2 0 \nhalf 0.5 1 1.5 '
 # the kernel source is checked at compile time, so these fail without a GPU too
 checkerr e_metal_str "the GPU has no strings"
 checkerr e_metal_args "forge needs 2 metal(s)"
@@ -441,6 +442,8 @@ checkerr e_metal_i64div "divides 64-bit integers"
 
 # ---- graphics: real SDL2, offscreen driver, no display required
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\n24\n10\n0\ntrue\nfalse\ntrue\n0\nfalse'
+checkgfx t_fz3d_tex $'10 20 30\n255 0 128\n4x4 16\n10\n255,0 0,255\n255 255\n255 200 40\n180 255 255\ntrue\n100 100 0\n155\ntrue\ntrue\n16x16 255 255\n0 255 255\n1 0 false\nfalse\ntrue 72\ntrue\ntrue 6\nfalse\ntrue\ntrue\ntrue\ntrue'
+check t_audiox $'440\n523\n80 26000\ntrue\ntrue\n18000 21999\ntrue true\n0 true\ntrue\n6500 29999\n0 0\n150\n250\n200\n400 true\n1760\ntrue true\n400\ntrue\n800\ntrue\n0\n32767 -32768 7\n10'
 checkerr e_gfx_nolink "was not built with --gfx"
 check t_nested_choice $'7\n12'
 check t_nested_trait  $'42'

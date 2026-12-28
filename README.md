@@ -59,7 +59,9 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [One project, many executables — `fz build`](#one-project-many-executables--fz-build)
 - [The GPU: `blacksmith`](#the-gpu-blacksmith)
 - [Games and 3D: `--gfx`, the canvas, and `fz3d`](#games-and-3d---gfx-the-canvas-and-fz3d)
+- [Textures in `fz3d`: `Texture`, `box_uv`, `render_mesh_tex`](#textures-in-fz3d-texture-box_uv-render_mesh_tex)
 - [Post-processing: the `gfx_post_*` chain](#post-processing-the-gfx_post_-chain)
+- [`lib/audiox.fz` — audio: oscillators, envelopes, WAV](#libaudioxfz--audio-oscillators-envelopes-wav)
 - [`lib/fzparticles.fz` — particles](#libfzparticlesfz--particles)
 - [Cleanup & Contracts](#cleanup--contracts)
 - [Try and catch (5.0.0)](#try-and-catch-500)
@@ -1473,6 +1475,7 @@ Drawing (all `int` pixels, colour 0..255):
 |---|---|---|
 | `gfx_clear(r, g, b, a)` | 4 | fill the whole frame |
 | `gfx_pixel(x, y, r, g, b, a)` | 6 | |
+| `gfx_blit(px, w, h)` | 3 | an `int[]` of `0xFFRRGGBB` straight to the screen, one call |
 | `gfx_rect(x, y, w, h, r, g, b, a)` | **8** | alpha is NOT optional |
 | `gfx_line(x1, y1, x2, y2, r, g, b, a)` | **8** | alpha is NOT optional |
 
@@ -1535,6 +1538,7 @@ int, needs bool", the fix is `!= 0` or the `Canvas` method — never a cast.
 | `gfx_rect` | **8** | x, y, w, h, r, g, b, a |
 | `gfx_line` | **8** | x1, y1, x2, y2, r, g, b, a |
 | `gfx_pixel` | **6** | x, y, r, g, b, a |
+| `gfx_blit` | **3** | int[] pixels, w, h |
 | `gfx_clear` | **4** | r, g, b, a |
 | `Canvas.rect` | **7** | x, y, w, h, r, g, b (fills a=255) |
 | `Canvas.text` | **7** | **string first**: text, x, y, scale, r, g, b |
@@ -1628,6 +1632,115 @@ no alpha), `draw_hud_panel(x, y, w, h)`, `draw_crosshair(screen_w, screen_h, r, 
 (`game_demo.fz`, `model_demo.fz`, `demo3d.fz`) and a README that goes much
 deeper — including "THE FIVE THINGS YOU WILL GET WRONG", which is the same
 list as above with the full error text for each.
+
+### Textures in `fz3d`: `Texture`, `box_uv`, `render_mesh_tex`
+
+A `Texture` is a flat `int[]` of packed `0xRRGGBB` texels plus a wrap mode
+(`0` repeat, `1` clamp). Nothing about building, sampling or saving one touches
+`gfx`, so textures can be generated and tested with no window open — only the
+textured rasterizer needs `--gfx`.
+
+```java
+use "fz3d.fz";
+
+exists Texture brick = tex_bricks(64, 64, 8, 170, 82, 58, 58, 54, 50, 2);
+exists Mesh cube = make_cube();
+cube.box_uv(0.5);                          // box-projected UVs, 0.5 repeats per unit
+
+exists Renderer ren = new Renderer(640, 480, 60.0);
+exists Camera3D cam = new Camera3D(0.0, 3.0, -6.0);
+cam.look_at(0.0, 0.0, 0.0);
+ren.clear(8, 10, 18);
+ren.render_mesh_tex(cube, mat4_mul(cam.view(), mat4_translate(0.0, 1.0, 0.0)), brick);
+gfx_present();
+```
+
+UVs live on the mesh as `tri_uvs`, six floats per triangle (one `(u, v)` pair
+per corner, in the same corner order as the three indices). **Per triangle, not
+per vertex** — a cube shares its vertices between faces, so per-vertex UVs would
+smear one face across the next. `mesh.has_uvs()` tells you whether a mesh can be
+textured; `mesh.clear_uvs()` drops the set; `mesh.add_tri_uv(i0, i1, i2, u0, v0,
+u1, v1, u2, v2, r, g, b)` adds one triangle with explicit coordinates (what you
+want for an `.obj` that carries `vt` pairs).
+
+`mesh.box_uv(scale)` projects every triangle along its own dominant normal axis
+in object space, which is the one-call way to texture a cube, a floor grid or an
+imported `.stl`. It replaces any existing UVs.
+
+| call | what it does |
+|---|---|
+| `new Texture(w, h)` | blank, `wrap = 0` (repeat) |
+| `tex.set(x, y, r, g, b)` / `tex.get(x, y)` | write / read one texel; out-of-range writes are dropped |
+| `tex.sample(u, v)` | bilinear-free nearest sample, `0..1`, v downward; honours `wrap` |
+| `tex.fill(r, g, b)` | paint the whole thing |
+| `tex.multiply(r, g, b)` | tint in place (per-channel, `0..255`) |
+| `tex.invert()` | in place |
+| `tex.save_ppm(path)` | binary PPM, P6 |
+| `load_ppm(path)` / `is_ppm(path)` | read P6 or ASCII P3; a bad file is a 1x1 black texture |
+| `tex_checker`, `tex_stripes`, `tex_bricks`, `tex_noise`, `tex_gradient`, `tex_grid` | procedural generators, all returning an owned `Texture` |
+
+Packing helpers are `pack_rgb(r, g, b)`, `tex_red(c)`, `tex_green(c)`,
+`tex_blue(c)` — so `tex_red(tex.get(x, y))` gets you the red channel back out.
+
+The renderer side:
+
+| call | what it does |
+|---|---|
+| `ren.render_mesh_tex(mesh, model_view, tex)` | the textured `render_mesh` |
+| `ren.render_transformed_tex(mesh, view_verts, tex)` | textured, against pre-transformed view-space vertices |
+| `ren.clip_and_draw_tri_tex(...)` | one textured triangle, near-plane clipped |
+| `ren.draw_tex_2d(...)` | the screen-space rasterizer, if you already have projected vertices |
+
+Two things worth knowing:
+
+- **It is perspective-correct.** `1/z`, `u/z` and `v/z` are linear in screen
+  space, so `u` and `v` are recovered as `(u/z) / (1/z)`. Linear UV
+  interpolation across a receding floor bows visibly; this does not.
+- **It rasterizes into a software framebuffer.** `draw_tex_2d` writes packed
+  `0xFFRRGGBB` values into an `int[]` and the finished image goes to the screen
+  in a single `gfx_blit`, so a frame costs one SDL call instead of one per
+  texel. A 320x200 textured floor is about as cheap as a flat one. Textures are
+  modulated by the triangle's colour and by the light, so a textured surface
+  still shades like a flat one.
+
+A mesh with no UVs falls back to the flat path instead of vanishing.
+`examples/texdemo.fz` is a spinning textured cube on a textured floor.
+
+### `lib/audiox.fz` — audio: oscillators, envelopes, WAV
+
+A sample is just an `int[]` of signed 16-bit values (-32768..32767), mono, one
+per frame. Every function here is a pure operation on those arrays, so the whole
+library works headless — no sound card, no window, no threads — and any buffer
+can be saved to a `.wav`, mixed, filtered, or handed to something else.
+
+```java
+use "audiox.fz";
+
+exists int RATE = 44100;
+exists int[] note = ax_osc(RATE, ax_hz(69.0), RATE, 0, 26000);   // 1s of A4, sine
+ax_apply_env(note, 0.01, 0.1, 0.6, 0.25, RATE);                  // A D S R
+ax_echo(note, 4000, 0.4, 3);                                      // ... returns a new buffer
+ax_normalize(note, 30000);
+ax_save_wav("a4.wav", note, RATE);
+```
+
+`ax_hz(midi)` is MIDI-number-to-Hz (69 → 440.0), so `ax_hz(69.0)` reads better
+than a magic number.
+
+| group | calls |
+|---|---|
+| oscillators | `ax_sine(rate, hz, n)`, `ax_square(...)`, `ax_saw(...)`, `ax_tri(...)`, `ax_noise(n, seed, amp)`, and the general `ax_osc(rate, hz, n, wave, amp)` where `wave` is `0` sine, `1` square, `2` sawtooth, `3` triangle |
+| envelopes | `ax_apply_env(s, attack, decay, sustain, release, rate)` — linear ADSR in place, seconds; the release always fits inside the buffer |
+| gain | `ax_apply_gain(s, g)`, `ax_normalize(s, peak)`, `ax_fade(s, seconds, rate)` |
+| combining | `ax_mix(a, b)` (sample-wise sum, length of the longer), `ax_concat(a, b)`, `ax_overlay(a, b, at)`, `ax_chord(rate, hz[], n, wave, amp)`, `ax_melody(rate, midis[], each, gap, wave, amp)` |
+| effects | `ax_lowpass(s, alpha)`, `ax_highpass(s, alpha)` — one-pole, `alpha` 0..1, in place; `ax_echo(s, delay, feedback, repeats)` — returns a new buffer |
+| I/O | `ax_save_wav(path, s, rate)`, `ax_load_wav(path)`, `ax_peak(s)`, `ax_seconds(s, rate)`, `ax_clamp16(v)`, `ax_silence(n)`, `ax_wave(phase, wave)` |
+
+WAV support is 16-bit mono PCM both ways. `ax_load_wav` walks the chunks
+properly, so a file that puts something between `fmt ` and `data` still loads;
+anything that is not a WAV comes back as an empty buffer rather than an error.
+`ax_noise` is a seeded LCG, so the same seed always produces the same noise —
+handy for tests and for reproducible textures.
 
 ### Post-processing: the `gfx_post_*` chain
 
@@ -1942,7 +2055,8 @@ net.fz        HTTP server and client over the net_* builtins (needs --net)
 gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
-fz3d.fz       3D engine in one file: rasterizer, camera, collision, HUD, .obj/.stl (needs --gfx)
+fz3d.fz       3D engine in one file: rasterizer, textures, camera, collision, HUD, .obj/.stl (needs --gfx)
+audiox.fz     audio: oscillators, ADSR, low/high-pass, echo, mixing, 16-bit WAV read/write
 fzparticles.fz particle system for fz3d: emit/burst/cone, gravity+drag, additive glow (needs --gfx)
 ```
 

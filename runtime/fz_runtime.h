@@ -746,6 +746,17 @@ static int fz_abs(int v) { return v < 0 ? -v : v; }
 static int fz_min(int a, int b) { return a < b ? a : b; }
 static int fz_max(int a, int b) { return a > b ? a : b; }
 static int fz_clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static int fz_clamp_idx(int i, int n) {
+    if (n <= 0) return 0;
+    if (i < 0) return 0;
+    if (i >= n) return n - 1;
+    return i;
+}
+static int fz_wrap_idx(int i, int n) {
+    if (n <= 0) return 0;
+    int r = i % n;
+    return r < 0 ? r + n : r;
+}
 static int fz_sign(int v) { return (v > 0) - (v < 0); }
 
 static int fz_isqrt(int v) {
@@ -2491,6 +2502,42 @@ static void fz_gfx_pixel(int x, int y, int r, int g, int b, int a) {
     SDL_RenderDrawPoint(fz_gfx_ren, x, y);
 }
 
+/* ---- software framebuffer blit ------------------------------------------
+   A rasterizer that calls SDL_RenderDrawPoint per texel is one SDL call per
+   pixel: 64000 of them for a 320x200 fullscreen quad, and that is the whole
+   frame. Instead the caller rasterizes into an int[] and hands the finished
+   image over once. Each entry is 0xFF000000 | 0xRRGGBB for a covered pixel
+   and 0 for an untouched one, so untouched texels stay transparent and the
+   blit composites over whatever was already drawn. */
+static SDL_Texture *fz_fb_tex = NULL;
+static Uint32      *fz_fb_tmp = NULL;
+static int          fz_fb_w = 0, fz_fb_h = 0;
+
+static void fz_gfx_blit(FzIntArr *px, int w, int h) {
+    SDL_Rect dst;
+    size_t n, i;
+    if (!fz_gfx_ren || !px || w <= 0 || h <= 0) return;
+    if (px->len < w * h) return;
+    if (!fz_fb_tex || fz_fb_w != w || fz_fb_h != h) {
+        if (fz_fb_tex) { SDL_DestroyTexture(fz_fb_tex); fz_fb_tex = NULL; }
+        free(fz_fb_tmp); fz_fb_tmp = NULL;
+        fz_fb_tex = SDL_CreateTexture(fz_gfx_ren, SDL_PIXELFORMAT_ARGB8888,
+                                      SDL_TEXTUREACCESS_STREAMING, w, h);
+        fz_fb_tmp = (Uint32 *)malloc((size_t)w * (size_t)h * 4);
+        fz_fb_w = w; fz_fb_h = h;
+        if (!fz_fb_tex || !fz_fb_tmp) return;
+        SDL_SetTextureBlendMode(fz_fb_tex, SDL_BLENDMODE_BLEND);
+    }
+    n = (size_t)w * (size_t)h;
+    for (i = 0; i < n; i++) {
+        int c = px->d[i];
+        fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+    }
+    SDL_UpdateTexture(fz_fb_tex, NULL, fz_fb_tmp, w * 4);
+    dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
+    SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
+}
+
 static void fz_gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int a) {
     if (!fz_gfx_ren) return;
     fz_gfx_set(r, g, b, a);
@@ -3532,9 +3579,16 @@ static fz_cl_program fz_cl_program_for(const char *name, const char *src,
     return prog;
 }
 
-/* forge: launch kname over n elements with the given metal arguments */
-static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int nargs,
-                               FzMetal **args, const char *file, int line) {
+/* a scalar kernel argument: one number, the same for every element.
+   kind 0 = int, 1 = int64, 2 = float - i holds the integer ones, d the float */
+typedef struct { int kind; long long i; double d; } FzScalar;
+
+/* forge: launch kname over n elements with the given metal arguments and
+   scalars. Kernel arguments are laid out metals, scalars, out, n. */
+static FzMetal *fz_metal_forge_s(const char *kname, const char *src, int elem,
+                                 int nargs, FzMetal **args,
+                                 int nscal, FzScalar *scal,
+                                 const char *file, int line) {
     fz_cl_boot();
     if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
     if (nargs < 1) fz_panic("forge() needs at least one metal to work on", file, line);
@@ -3557,10 +3611,23 @@ static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int
     FzMetal *out = fz_metal_new(n, elem);
     for (int i = 0; i < nargs; i++)
         fz_cl_SetKernelArg(k, (fz_cl_uint)i, sizeof(fz_cl_mem), &args[i]->mem);
+    for (int i = 0; i < nscal; i++) {
+        fz_cl_uint ai = (fz_cl_uint)(nargs + i);
+        if (scal[i].kind == 0) {
+            int v = (int)scal[i].i;
+            fz_cl_SetKernelArg(k, ai, sizeof(int), &v);
+        } else if (scal[i].kind == 1) {
+            long long v = (long long)scal[i].i;
+            fz_cl_SetKernelArg(k, ai, sizeof(long long), &v);
+        } else {
+            float v = (float)scal[i].d;
+            fz_cl_SetKernelArg(k, ai, sizeof(float), &v);
+        }
+    }
     fz_cl_mem om = (fz_cl_mem)out->mem;
-    fz_cl_SetKernelArg(k, (fz_cl_uint)nargs, sizeof(fz_cl_mem), &om);
+    fz_cl_SetKernelArg(k, (fz_cl_uint)(nargs + nscal), sizeof(fz_cl_mem), &om);
     int ni = (int)n;
-    fz_cl_SetKernelArg(k, (fz_cl_uint)(nargs + 1), sizeof(int), &ni);
+    fz_cl_SetKernelArg(k, (fz_cl_uint)(nargs + nscal + 1), sizeof(int), &ni);
     /* let the driver choose the work-group size: a fixed 64 makes a launch of
        16 elements invalid, and the kernel guards the tail anyway */
     size_t gsz = n ? n : 1;
@@ -3569,6 +3636,11 @@ static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int
     fz_cl_Finish(fz_cl_q);
     fz_cl_ReleaseKernel(k);
     return out;
+}
+
+static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int nargs,
+                               FzMetal **args, const char *file, int line) {
+    return fz_metal_forge_s(kname, src, elem, nargs, args, 0, NULL, file, line);
 }
 
 

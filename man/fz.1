@@ -256,6 +256,7 @@ gfx_begin	int gfx_begin(int w, int h, string title)	open a window; 1 ok, 0 faile
 gfx_clear	void gfx_clear(int r, int g, int b, int a)	fill the frame, alpha included
 gfx_rect	void gfx_rect(int x, int y, int w, int h, int r, int g, int b, int a)	fill a rectangle
 gfx_pixel	void gfx_pixel(int x, int y, int r, int g, int b, int a)	set one pixel
+gfx_blit	void gfx_blit(int[] px, int w, int h)	blit an int[] of 0xFFRRGGBB to the screen
 gfx_line	void gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int a)	one-pixel line
 gfx_present	void gfx_present()	show the frame; nothing appears before this
 gfx_now	int gfx_now()	ms since gfx_begin, monotonic
@@ -274,6 +275,34 @@ gfx_key_down	int gfx_key_down(int code)	1 while that key is held (SDL keycode)
 gfx_fullscreen	void gfx_fullscreen(int on)	desktop fullscreen on/off
 gfx_is_fullscreen	int gfx_is_fullscreen()	1 if fullscreen
 gfx_end	void gfx_end()	destroy everything; safe twice
+gfx_blend	void gfx_blend(int mode)	blend mode for later draws
+gfx_tri	void gfx_tri(int x1, int y1, int x2, int y2, int x3, int y3, int r, int g, int b, int a)	filled triangle, one colour
+gfx_tri3	void gfx_tri3(int x1, int y1, int x2, int y2, int x3, int y3, int r1, int g1, int b1, int r2, int g2, int b2, int r3, int g3, int b3)	filled triangle, colour per corner
+.TE
+.SS Post-processing
+The post pass works on the last presented frame: capture it, run any number
+of the passes below, then present the result.
+.TS
+lb lb lb
+l l l.
+Name	Signature	Meaning
+_
+gfx_post_capture	int gfx_post_capture()	copy the frame into the post buffer; 1 ok
+gfx_post_present	void gfx_post_present()	show the post-processed frame
+gfx_post_bloom	void gfx_post_bloom(int threshold, int radius, float intensity)	glow the bright areas
+gfx_post_blur	void gfx_post_blur(int radius)	box blur, three passes
+gfx_post_sharpen	void gfx_post_sharpen(float amount)	unsharp mask
+gfx_post_vignette	void gfx_post_vignette(float strength)	darken the corners
+gfx_post_chroma	void gfx_post_chroma(float amount)	split the colour channels
+gfx_post_grain	void gfx_post_grain(float amount)	add film grain
+gfx_post_scanlines	void gfx_post_scanlines(float strength)	CRT scanline darkening
+gfx_post_contrast	void gfx_post_contrast(float amount)	stretch contrast
+gfx_post_saturate	void gfx_post_saturate(float amount)	adjust saturation
+gfx_post_brightness	void gfx_post_brightness(int amount)	shift brightness
+gfx_post_tint	void gfx_post_tint(int r, int g, int b, float amount)	tint toward a colour
+gfx_post_invert	void gfx_post_invert()	invert the frame
+gfx_post_pixelate	void gfx_post_pixelate(int size)	mosaic blocks of size pixels
+gfx_post_feedback	void gfx_post_feedback(float amount)	blend in the previous frame (trails)
 .TE
 .PP
 Colours are 0-255 per component and alpha is honoured, so
@@ -2415,6 +2444,8 @@ thaw_i64	int64[] thaw_i64(metal)	download as int64[]
 thaw_float	float[] thaw_float(metal)	download as float[]
 metal_len	int metal_len(metal)	element count
 metal_device	string metal_device()	the card's name, or why there is not one
+clamp_idx	int clamp_idx(int i, int n)	hold an index inside 0..n-1 (stencil edges)
+wrap_idx	int wrap_idx(int i, int n)	fold an index back into 0..n-1 (toroidal grids)
 .TE
 .PP
 A
@@ -2431,8 +2462,16 @@ The element kind travels with it, so the download knows what to expect.
 takes the element type from the procedure, so it never has to be stated: a
 procedure taking
 .B float
-makes a float kernel. Every parameter of the procedure must be the same numeric
-type, and the return type must match it. All metals passed to one
+makes a float kernel. A parameter the kernel is handed as a metal is one the GPU runs over; a
+parameter given a number is a scalar argument, the same for every element.
+Leave the last parameter off and the kernel is handed its own element index
+instead, so a procedure can see where in the array it is:
+.B "proc blur(int x, int i) -> int"
+is forged as
+.BR "forge(blur, m)" .
+Scalars are kernel arguments, not baked into the source, so a value that
+changes every frame - a dt, a time - does not recompile anything.
+All metals passed to one
 .B forge
 must have the same length and element kind, checked at launch.
 .PP

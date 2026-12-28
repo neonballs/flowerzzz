@@ -713,6 +713,63 @@ while (!c.quit()) {
 }
 ```
 
+## audiox — audio without a sound card
+
+A sample is a plain `int[]` of signed 16-bit mono values, one per frame. Every
+call is a pure operation on those arrays, so the whole library runs headless —
+no device, no threads, no window — and any buffer can be written to a `.wav`
+or handed to something else.
+
+```fz
+use "../lib/audiox.fz";
+
+exists int RATE = 44100;
+exists int[] note = ax_osc(RATE, ax_hz(69.0), RATE, 0, 26000);   // 1s of A4
+ax_apply_env(note, 0.01, 0.1, 0.6, 0.25, RATE);
+ax_normalize(note, 30000);
+ax_save_wav("/tmp/a4.wav", note, RATE);
+```
+
+| group | calls |
+|---|---|
+| oscillators | `ax_sine(rate, hz, n)`, `ax_square`, `ax_saw`, `ax_tri`, `ax_noise(n, seed, amp)`, `ax_osc(rate, hz, n, wave, amp)` |
+| envelopes | `ax_apply_env(s, attack, decay, sustain, release, rate)` — linear ADSR in place, seconds |
+| gain | `ax_apply_gain(s, g)`, `ax_normalize(s, peak)`, `ax_fade(s, seconds, rate)` |
+| combining | `ax_mix(a, b)`, `ax_concat(a, b)`, `ax_overlay(a, b, at)`, `ax_chord(rate, hz[], n, wave, amp)`, `ax_melody(rate, midis[], each, gap, wave, amp)` |
+| effects | `ax_lowpass(s, alpha)`, `ax_highpass(s, alpha)`, `ax_echo(s, delay, feedback, repeats)` |
+| I/O | `ax_save_wav(path, s, rate)`, `ax_load_wav(path)`, `ax_peak(s)`, `ax_seconds(s, rate)` |
+| helpers | `ax_hz(midi)`, `ax_silence(n)`, `ax_clamp16(v)`, `ax_wave(phase, wave)` |
+
+`wave` is `0` sine, `1` square, `2` sawtooth, `3` triangle. `ax_hz(69.0)` is
+440.0. `ax_noise` is a seeded LCG, so a seed always paints the same noise.
+`ax_apply_env` never lets the release run past the end of the buffer.
+
+WAV support is 16-bit mono PCM both ways. `ax_load_wav` walks the chunks
+properly, so a file with something between `fmt ` and `data` still loads; a
+non-WAV comes back as an empty buffer rather than an error.
+
+## fz3d — textures
+
+`fz3d.fz` has a `Texture` (a `pixels` array of packed 0xRRGGBB ints plus a
+`wrap` mode) and a perspective-correct textured rasterizer. Textures need no
+window — only the rasterizer does.
+
+```fz
+use "../lib/fz3d.fz";
+
+exists Texture brick = tex_bricks(64, 64, 8, 170, 82, 58, 58, 54, 50, 2);
+exists Mesh cube = make_cube();
+cube.box_uv(0.5);                                  // one-call UVs, box-projected
+ren.render_mesh_tex(cube, mat4_mul(cam.view(), model), brick);
+```
+
+UVs are per triangle corner (`mesh.tri_uvs`, six floats per triangle) rather
+than per vertex, because a cube shares vertices between faces. `mesh.box_uv(scale)`
+projects each triangle along its dominant axis; `mesh.add_tri_uv(...)` adds one
+triangle with explicit coordinates for an `.obj` that carries `vt` pairs.
+Generators: `tex_checker`, `tex_stripes`, `tex_bricks`, `tex_noise`,
+`tex_gradient`, `tex_grid`. I/O: `save_ppm` / `load_ppm` / `is_ppm`.
+
 ## flagx — command-line flags
 
 ```java

@@ -1,3 +1,29 @@
+## 6.14.0
+
+* `lib/fz3d.fz`: textures. A `Texture` is a flat `int[]` of packed `0xRRGGBB`
+  texels with a wrap mode (repeat or clamp), so one can be built, sampled and
+  tested with no window open. `mesh.box_uv(scale)` writes per-triangle UVs in
+  object space, and `ren.render_mesh_tex(mesh, model_view, tex)` rasterizes
+  perspective-correctly - `1/z`, `u/z` and `v/z` are linear in screen space,
+  so `u` and `v` come back as `(u/z) / (1/z)`. Linear interpolation bows
+  visibly across a receding floor; this does not.
+* Procedural generators (`tex_checker`, `tex_stripes`, `tex_bricks`,
+  `tex_noise`, `tex_gradient`, `tex_grid`) plus `load_ppm`/`save_ppm`, all
+  deterministic from a seed.
+* New builtin `gfx_blit(int[] px, int w, int h)` and the `Renderer` framebuffer
+  behind it. The textured rasterizer used to call `gfx_pixel` once per covered
+  pixel - one `SDL_RenderDrawPoint` per texel, 64000 of them for a 320x200
+  floor. It now rasterizes into an `int[]` and blits the finished image once,
+  which is where most of the speedup came from.
+* `draw_tex_2d` steps the barycentric weights across the scanline instead of
+  rebuilding two cross products per pixel, and divides by `iz` once rather than
+  twice.
+* `examples/texdemo.fz`: a spinning textured cube on a textured floor.
+* Fixed a hash in `tex_bricks` that used `^` where it meant XOR. In flowerzzz
+  `^` is integer exponentiation, so `(row * 73856093) ^ (x/bw * 19349663)` was
+  evaluating a 19-million-iteration power loop per texel and the generator
+  never returned. Bitwise xor is `^^`.
+
 ## 6.13.4
 
 * gfx post-processing is fast enough to actually use. `gfx_post_bloom` was 90%

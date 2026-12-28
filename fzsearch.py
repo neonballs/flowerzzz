@@ -192,8 +192,8 @@ def parse_br_lists(path):
     `fz search strx` is a real query rather than a guess.
     """
     out, section, inside = [], '', False
-    for line in _man_lines(path):
-        line = line.strip()
+    lines = [l.strip() for l in _man_lines(path)]
+    for i, line in enumerate(lines):
         if line.startswith('.SH '):
             # only the library listing is a list of procedures; `.BR` is also
             # used for emphasis in the prose, which is not a name at all
@@ -205,7 +205,13 @@ def parse_br_lists(path):
             continue
         if not inside or not line.startswith('.BR ') or not section:
             continue
-        nm = line[4:].strip().rstrip(',').strip()
+        rest = line[4:].strip()
+        nm = rest.rstrip(',').strip()
+        # prose emphasis is `.BR gfx ,` in the middle of a sentence; a list
+        # item is followed by another `.BR` item or by the word `and`
+        nxt = lines[i + 1] if i + 1 < len(lines) else ''
+        if not (nxt.startswith('.BR ') or nxt.startswith('and ')):
+            continue
         if not re.fullmatch(r'[a-z_][a-z0-9_]*', nm):
             continue
         out.append({'name': nm, 'lib': section})

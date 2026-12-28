@@ -1,5 +1,5 @@
 {
- "version": "6.13.3",
+ "version": "6.14.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -478,6 +478,314 @@
    "section": "",
    "file": "",
    "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_apply_env",
+   "owner": "audiox",
+   "sig": "void ax_apply_env(int[] s, float attack, float decay, float sustain, float release, int rate)",
+   "meaning": "note never gets cut off mid-ring.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_apply_gain",
+   "owner": "audiox",
+   "sig": "void ax_apply_gain(int[] s, float g)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_chord",
+   "owner": "audiox",
+   "sig": "int[] ax_chord(int rate, float[] hz, int n, int wave, int amp)",
+   "meaning": "A chord: every frequency in `hz` summed, `n` samples, with an envelope.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_clamp16",
+   "owner": "audiox",
+   "sig": "int ax_clamp16(int v)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_concat",
+   "owner": "audiox",
+   "sig": "int[] ax_concat(int[] a, int[] b)",
+   "meaning": "a followed by b.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_echo",
+   "owner": "audiox",
+   "sig": "int[] ax_echo(int[] s, int delay, float feedback, int repeats)",
+   "meaning": "last, at `feedback` (0..1) times the previous level.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_fade",
+   "owner": "audiox",
+   "sig": "void ax_fade(int[] s, float seconds, int rate)",
+   "meaning": "Short linear fade in/out, in seconds - the cheapest way to stop a click.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_highpass",
+   "owner": "audiox",
+   "sig": "void ax_highpass(int[] s, float alpha)",
+   "meaning": "One-pole high-pass, the same filter with the low part subtracted.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_hz",
+   "owner": "audiox",
+   "sig": "float ax_hz(float midi)",
+   "meaning": "MIDI note number to frequency in Hz.  69 is A4 = 440 Hz.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_load_wav",
+   "owner": "audiox",
+   "sig": "int[] ax_load_wav(string path)",
+   "meaning": "first if that matters.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_lowpass",
+   "owner": "audiox",
+   "sig": "void ax_lowpass(int[] s, float alpha)",
+   "meaning": "One-pole low-pass.  alpha is 0..1: 1 passes everything, 0.05 is a dull thud.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_melody",
+   "owner": "audiox",
+   "sig": "int[] ax_melody(int rate, int[] midis, int each, int gap, int wave, int amp)",
+   "meaning": "with `gap` silent samples between them.  The whole thing is one buffer.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_mix",
+   "owner": "audiox",
+   "sig": "int[] ax_mix(int[] a, int[] b)",
+   "meaning": "voice added to a long one extends the tail.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_noise",
+   "owner": "audiox",
+   "sig": "int[] ax_noise(int n, int seed, int amp)",
+   "meaning": "White noise, `amp` peak, deterministic for a given seed.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_normalize",
+   "owner": "audiox",
+   "sig": "void ax_normalize(int[] s, int peak)",
+   "meaning": "Scales the buffer so its loudest sample sits at `peak` (0..32767).",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_osc",
+   "owner": "audiox",
+   "sig": "int[] ax_osc(int rate, float hz, int n, int wave, int amp)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_overlay",
+   "owner": "audiox",
+   "sig": "int[] ax_overlay(int[] a, int[] b, int at)",
+   "meaning": "`b` laid over `a` starting at sample `at`, extending `a` if needed.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_peak",
+   "owner": "audiox",
+   "sig": "int ax_peak(int[] s)",
+   "meaning": "Peak absolute sample, for a quick \"is this silent\" check.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_put16",
+   "owner": "audiox",
+   "sig": "void ax_put16(bytes b, int v)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_put32",
+   "owner": "audiox",
+   "sig": "void ax_put32(bytes b, int v)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_save_wav",
+   "owner": "audiox",
+   "sig": "bool ax_save_wav(string path, int[] s, int rate)",
+   "meaning": "produce; nothing is clamped here, so normalize first if you care.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_saw",
+   "owner": "audiox",
+   "sig": "int[] ax_saw(int rate, float hz, int n)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_seconds",
+   "owner": "audiox",
+   "sig": "float ax_seconds(int[] s, int rate)",
+   "meaning": "Seconds of audio in a buffer at `rate`.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_silence",
+   "owner": "audiox",
+   "sig": "int[] ax_silence(int n)",
+   "meaning": "A fresh buffer of `n` silent samples.",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_sine",
+   "owner": "audiox",
+   "sig": "int[] ax_sine(int rate, float hz, int n)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_square",
+   "owner": "audiox",
+   "sig": "int[] ax_square(int rate, float hz, int n)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_tri",
+   "owner": "audiox",
+   "sig": "int[] ax_tri(int rate, float hz, int n)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ax_wave",
+   "owner": "audiox",
+   "sig": "float ax_wave(float phase, int wave)",
+   "meaning": "",
+   "section": "audiox",
+   "file": "lib/audiox.fz",
+   "returns": "float",
    "args": []
   },
   {
@@ -1296,6 +1604,17 @@
   },
   {
    "kind": "procedure",
+   "name": "add_tri_uv",
+   "owner": "fz3d",
+   "sig": "void add_tri_uv(int i0, int i1, int i2, float u0, float v0, float u1, float v1, float u2, float v2, int r, int g, int b)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "add_vert",
    "owner": "fz3d",
    "sig": "int add_vert(float x, float y, float z)",
@@ -1325,6 +1644,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "Bounds",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "box_uv",
+   "owner": "fz3d",
+   "sig": "void box_uv(float scale)",
+   "meaning": "call and no seams on the face that matters.  Existing UVs are replaced.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
    "args": []
   },
   {
@@ -1384,10 +1714,32 @@
   },
   {
    "kind": "procedure",
+   "name": "clear_uvs",
+   "owner": "fz3d",
+   "sig": "void clear_uvs()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "clip_and_draw_tri",
    "owner": "fz3d",
    "sig": "void clip_and_draw_tri(Vec3 v0, Vec3 v1, Vec3 v2, int base_r, int base_g, int base_b)",
    "meaning": "Clips a view-space triangle against z = 0.2 (producing 0, 1, or 2 triangles) and draws it",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "clip_and_draw_tri_tex",
+   "owner": "fz3d",
+   "sig": "void clip_and_draw_tri_tex(float x0, float y0, float z0, float u0, float t0, float x1, float y1, float z1, float u1, float t1, float x2, float y2, float z2, float u2, float t2, Texture tex, int base_r, int base_g, int base_b)",
+   "meaning": "is a fan of 1 or 2 triangles.  Nothing is allocated.",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
@@ -1435,6 +1787,61 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cu",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.cu",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cv",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.cv",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cx",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.cx",
+   "meaning": "assigning an array to a local copies it.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cy",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.cy",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "cz",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.cz",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
    "args": []
   },
   {
@@ -1527,6 +1934,17 @@
   },
   {
    "kind": "procedure",
+   "name": "draw_tex_2d",
+   "owner": "fz3d",
+   "sig": "void draw_tex_2d(float x0, float y0, float iz0, float uz0, float vz0, float x1, float y1, float iz1, float uz1, float vz1, float x2, float y2, float iz2, float uz2, float vz2, Texture tex, int r, int g, int b)",
+   "meaning": "screen x/y, 1/z, u/z and v/z for the three corners.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "draw_text",
    "owner": "fz3d",
    "sig": "void draw_text(int x, int y, string text, int scale, int r, int g, int b)",
@@ -1559,6 +1977,61 @@
    "args": []
   },
   {
+   "kind": "field",
+   "name": "du",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.du",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "dv",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.dv",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "dx",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.dx",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "dy",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.dy",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "dz",
+   "owner": "fz3d",
+   "sig": "float[] Renderer.dz",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
+   "args": []
+  },
+  {
    "kind": "procedure",
    "name": "eye",
    "owner": "fz3d",
@@ -1575,6 +2048,61 @@
    "owner": "fz3d",
    "sig": "void face(float tx, float tz)",
    "meaning": "about +Y, so the entity's +Z side ends up pointing at the target.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "fb",
+   "owner": "fz3d",
+   "sig": "int[] Renderer.fb",
+   "meaning": "and blitting once per mesh costs one SDL call instead of one per texel.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "fb_clear",
+   "owner": "fz3d",
+   "sig": "void fb_clear()",
+   "meaning": "pixels alone and whatever was already on the canvas shows through.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "fb_flush",
+   "owner": "fz3d",
+   "sig": "void fb_flush()",
+   "meaning": "Hands the finished framebuffer to SDL in one call and blanks it again.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "fb_opaque",
+   "owner": "fz3d",
+   "sig": "int Renderer.fb_opaque",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "fill",
+   "owner": "fz3d",
+   "sig": "void fill(int r, int g, int b)",
+   "meaning": "",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
@@ -1622,6 +2150,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "get",
+   "owner": "fz3d",
+   "sig": "int get(int x, int y)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -1768,6 +2307,28 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "has_uvs",
+   "owner": "fz3d",
+   "sig": "bool has_uvs()",
+   "meaning": "between faces, and per-vertex UVs would stretch one face onto the next.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "height",
+   "owner": "fz3d",
+   "sig": "int Texture.height",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "height",
    "owner": "fz3d",
@@ -1787,6 +2348,28 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "Vec3",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "invert",
+   "owner": "fz3d",
+   "sig": "void invert()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "is_ppm",
+   "owner": "fz3d",
+   "sig": "bool is_ppm(string path)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
    "args": []
   },
   {
@@ -1853,6 +2436,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "Mesh",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "load_ppm",
+   "owner": "fz3d",
+   "sig": "Texture load_ppm(string path)",
+   "meaning": "is_ppm(path) first if the difference matters.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
    "args": []
   },
   {
@@ -2208,6 +2802,17 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "multiply",
+   "owner": "fz3d",
+   "sig": "void multiply(int r, int g, int b)",
+   "meaning": "rebuilding it.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "mv",
    "owner": "fz3d",
@@ -2274,6 +2879,17 @@
    "args": []
   },
   {
+   "kind": "field",
+   "name": "ok",
+   "owner": "fz3d",
+   "sig": "bool PpmCursor.ok",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
    "kind": "procedure",
    "name": "overlaps",
    "owner": "fz3d",
@@ -2282,6 +2898,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "pack_rgb",
+   "owner": "fz3d",
+   "sig": "int pack_rgb(int r, int g, int b)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
    "args": []
   },
   {
@@ -2296,11 +2923,66 @@
    "args": []
   },
   {
+   "kind": "field",
+   "name": "pixels",
+   "owner": "fz3d",
+   "sig": "int[] Texture.pixels",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int[]",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "pos",
+   "owner": "fz3d",
+   "sig": "int PpmCursor.pos",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ppm_int",
+   "owner": "fz3d",
+   "sig": "int ppm_int(bytes raw, PpmCursor cur)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ppm_skip",
+   "owner": "fz3d",
+   "sig": "void ppm_skip(bytes raw, PpmCursor cur)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
    "kind": "procedure",
    "name": "project_and_draw_tri",
    "owner": "fz3d",
    "sig": "void project_and_draw_tri(Vec3 v0, Vec3 v1, Vec3 v2, int r, int g, int b)",
    "meaning": "Projects and rasterizes a single already-clipped view-space triangle",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "project_and_draw_tri_tex",
+   "owner": "fz3d",
+   "sig": "void project_and_draw_tri_tex(float vx0, float vy0, float vz0, float u0, float t0, float vx1, float vy1, float vz1, float u1, float t1, float vx2, float vy2, float vz2, float u2, float t2, Texture tex, int r, int g, int b)",
+   "meaning": "UVs, pre-dividing by z so the rasterizer interpolates linearly.",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
@@ -2374,10 +3056,32 @@
   },
   {
    "kind": "procedure",
+   "name": "render_mesh_tex",
+   "owner": "fz3d",
+   "sig": "void render_mesh_tex(Mesh mesh, Mat4 model_view, Texture tex)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "render_transformed",
    "owner": "fz3d",
    "sig": "void render_transformed(Mesh mesh, float[] view_verts)",
    "meaning": "Renders using pre-transformed view-space vertex buffer [x, y, z, ...]",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "render_transformed_tex",
+   "owner": "fz3d",
+   "sig": "void render_transformed_tex(Mesh mesh, float[] view_verts, Texture tex)",
+   "meaning": "UVs, so an untextured model still draws instead of vanishing.",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
@@ -2436,6 +3140,39 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "sample",
+   "owner": "fz3d",
+   "sig": "int sample(float u, float v)",
+   "meaning": "outside that square, so a tiled floor can just pass uv * repeat.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "save_ppm",
+   "owner": "fz3d",
+   "sig": "bool save_ppm(string path)",
+   "meaning": "written, which is the only failure this can have.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "set",
+   "owner": "fz3d",
+   "sig": "void set(int x, int y, int r, int g, int b)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
    "args": []
   },
   {
@@ -2572,6 +3309,116 @@
   },
   {
    "kind": "procedure",
+   "name": "tex_blue",
+   "owner": "fz3d",
+   "sig": "int tex_blue(int c)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_bricks",
+   "owner": "fz3d",
+   "sig": "Texture tex_bricks(int w, int h, int rows, int r, int g, int b, int mr, int mg, int mb, int mortar)",
+   "meaning": "brick, mortar `mortar` pixels thick.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_checker",
+   "owner": "fz3d",
+   "sig": "Texture tex_checker(int w, int h, int cells, int r1, int g1, int b1, int r2, int g2, int b2)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_gradient",
+   "owner": "fz3d",
+   "sig": "Texture tex_gradient(int w, int h, int r1, int g1, int b1, int r2, int g2, int b2)",
+   "meaning": "Vertical ramp from colour 1 at the top to colour 2 at the bottom.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_green",
+   "owner": "fz3d",
+   "sig": "int tex_green(int c)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_grid",
+   "owner": "fz3d",
+   "sig": "Texture tex_grid(int w, int h, int cells, int r, int g, int b, int lr, int lg, int lb, int thick)",
+   "meaning": "bright top-left corner so a flipped or rotated UV is obvious at a glance.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_lcg",
+   "owner": "fz3d",
+   "sig": "int tex_lcg(int s)",
+   "meaning": "Deterministic 31-bit LCG - the same seed always paints the same texture.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_noise",
+   "owner": "fz3d",
+   "sig": "Texture tex_noise(int w, int h, int r, int g, int b, int amp, int seed)",
+   "meaning": "Value noise around (r, g, b), each channel displaced by up to `amp`.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_red",
+   "owner": "fz3d",
+   "sig": "int tex_red(int c)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tex_stripes",
+   "owner": "fz3d",
+   "sig": "Texture tex_stripes(int w, int h, int bands, int r1, int g1, int b1, int r2, int g2, int b2)",
+   "meaning": "Vertical stripes, `bands` of them across the width.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "Texture",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "tint",
    "owner": "fz3d",
    "sig": "void tint(int r, int g, int b)",
@@ -2590,6 +3437,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "tri_uvs",
+   "owner": "fz3d",
+   "sig": "float[] Mesh.tri_uvs",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "float[]",
    "args": []
   },
   {
@@ -2761,7 +3619,29 @@
    "kind": "field",
    "name": "width",
    "owner": "fz3d",
+   "sig": "int Texture.width",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "width",
+   "owner": "fz3d",
    "sig": "int Renderer.width",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "wrap",
+   "owner": "fz3d",
+   "sig": "int Texture.wrap",
    "meaning": "",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
@@ -3761,6 +4641,20 @@
   },
   {
    "kind": "procedure",
+   "name": "clamp_idx",
+   "owner": "global",
+   "sig": "int clamp_idx(int, int)",
+   "meaning": "hold an index inside 0..n-1 (stencil edges)",
+   "section": "Naming the result type",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "int",
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "compare",
    "owner": "global",
    "sig": "int compare(string, string)",
@@ -3933,11 +4827,26 @@
    "name": "gfx_blend",
    "owner": "global",
    "sig": "void gfx_blend(int)",
-   "meaning": "",
+   "meaning": "blend mode for later draws",
    "section": "",
-   "file": "",
+   "file": "fz.1",
    "returns": "void",
    "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_blit",
+   "owner": "global",
+   "sig": "void gfx_blit(int[], int, int)",
+   "meaning": "blit an int[] of 0xFFRRGGBB to the screen",
+   "section": "",
+   "file": "fz.1",
+   "returns": "void",
+   "args": [
+    "int[]",
+    "int",
     "int"
    ]
   },
@@ -4162,9 +5071,9 @@
    "name": "gfx_post_bloom",
    "owner": "global",
    "sig": "void gfx_post_bloom(int, int, float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "glow the bright areas",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int",
@@ -4177,9 +5086,9 @@
    "name": "gfx_post_blur",
    "owner": "global",
    "sig": "void gfx_post_blur(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "box blur, three passes",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int"
@@ -4190,9 +5099,9 @@
    "name": "gfx_post_brightness",
    "owner": "global",
    "sig": "void gfx_post_brightness(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "shift brightness",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int"
@@ -4203,9 +5112,9 @@
    "name": "gfx_post_capture",
    "owner": "global",
    "sig": "int gfx_post_capture()",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "copy the frame into the post buffer; 1 ok",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "int",
    "args": []
   },
@@ -4214,9 +5123,9 @@
    "name": "gfx_post_chroma",
    "owner": "global",
    "sig": "void gfx_post_chroma(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "split the colour channels",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4227,9 +5136,9 @@
    "name": "gfx_post_contrast",
    "owner": "global",
    "sig": "void gfx_post_contrast(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "stretch contrast",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4240,9 +5149,9 @@
    "name": "gfx_post_feedback",
    "owner": "global",
    "sig": "void gfx_post_feedback(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "blend in the previous frame (trails)",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4253,9 +5162,9 @@
    "name": "gfx_post_grain",
    "owner": "global",
    "sig": "void gfx_post_grain(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "add film grain",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4266,9 +5175,9 @@
    "name": "gfx_post_invert",
    "owner": "global",
    "sig": "void gfx_post_invert()",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "invert the frame",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": []
   },
@@ -4277,9 +5186,9 @@
    "name": "gfx_post_pixelate",
    "owner": "global",
    "sig": "void gfx_post_pixelate(int)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "mosaic blocks of size pixels",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int"
@@ -4290,9 +5199,9 @@
    "name": "gfx_post_present",
    "owner": "global",
    "sig": "void gfx_post_present()",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "show the post-processed frame",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": []
   },
@@ -4301,9 +5210,9 @@
    "name": "gfx_post_saturate",
    "owner": "global",
    "sig": "void gfx_post_saturate(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "adjust saturation",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4314,9 +5223,9 @@
    "name": "gfx_post_scanlines",
    "owner": "global",
    "sig": "void gfx_post_scanlines(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "CRT scanline darkening",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4327,9 +5236,9 @@
    "name": "gfx_post_sharpen",
    "owner": "global",
    "sig": "void gfx_post_sharpen(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "unsharp mask",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4340,9 +5249,9 @@
    "name": "gfx_post_tint",
    "owner": "global",
    "sig": "void gfx_post_tint(int, int, int, float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "tint toward a colour",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int",
@@ -4356,9 +5265,9 @@
    "name": "gfx_post_vignette",
    "owner": "global",
    "sig": "void gfx_post_vignette(float)",
-   "meaning": "",
-   "section": "",
-   "file": "",
+   "meaning": "darken the corners",
+   "section": "Post-processing",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "float"
@@ -4411,9 +5320,9 @@
    "name": "gfx_tri",
    "owner": "global",
    "sig": "void gfx_tri(int, int, int, int, int, int, int, int, int, int)",
-   "meaning": "",
+   "meaning": "filled triangle, one colour",
    "section": "",
-   "file": "",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int",
@@ -4433,9 +5342,9 @@
    "name": "gfx_tri3",
    "owner": "global",
    "sig": "void gfx_tri3(int, int, int, int, int, int, int, int, int, int, int, int, int, int, int)",
-   "meaning": "",
+   "meaning": "filled triangle, colour per corner",
    "section": "",
-   "file": "",
+   "file": "fz.1",
    "returns": "void",
    "args": [
     "int",
@@ -5316,6 +6225,20 @@
    "file": "fz.1",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "wrap_idx",
+   "owner": "global",
+   "sig": "int wrap_idx(int, int)",
+   "meaning": "fold an index back into 0..n-1 (toroidal grids)",
+   "section": "Naming the result type",
+   "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "int",
+    "int"
+   ]
   },
   {
    "kind": "procedure",
@@ -11050,6 +11973,8 @@
     "min",
     "max",
     "clamp",
+    "clamp_idx",
+    "wrap_idx",
     "sign",
     "sqrt",
     "pow",
@@ -11066,6 +11991,7 @@
     "gfx_clear",
     "gfx_rect",
     "gfx_pixel",
+    "gfx_blit",
     "gfx_tri",
     "gfx_tri3",
     "gfx_line",
@@ -11278,6 +12204,8 @@
     "min",
     "max",
     "clamp",
+    "clamp_idx",
+    "wrap_idx",
     "sign",
     "sqrt",
     "pow",
@@ -11294,6 +12222,7 @@
     "gfx_clear",
     "gfx_rect",
     "gfx_pixel",
+    "gfx_blit",
     "gfx_tri",
     "gfx_tri3",
     "gfx_line",
@@ -11446,6 +12375,39 @@
     "flatten"
    ]
   },
+  "audiox": {
+   "desc": "library: use \"audiox.fz\";",
+   "members": [
+    "ax_clamp16",
+    "ax_hz",
+    "ax_silence",
+    "ax_wave",
+    "ax_osc",
+    "ax_sine",
+    "ax_square",
+    "ax_saw",
+    "ax_tri",
+    "ax_noise",
+    "ax_apply_env",
+    "ax_apply_gain",
+    "ax_fade",
+    "ax_normalize",
+    "ax_mix",
+    "ax_concat",
+    "ax_overlay",
+    "ax_chord",
+    "ax_melody",
+    "ax_lowpass",
+    "ax_highpass",
+    "ax_echo",
+    "ax_put16",
+    "ax_put32",
+    "ax_save_wav",
+    "ax_load_wav",
+    "ax_peak",
+    "ax_seconds"
+   ]
+  },
   "b64x": {
    "desc": "library: use \"b64x.fz\";",
    "members": [
@@ -11556,12 +12518,45 @@
     "mat4_translate",
     "mat4_transform",
     "gpu_xform_kernel",
+    "pack_rgb",
+    "tex_red",
+    "tex_green",
+    "tex_blue",
+    "tex_lcg",
+    "width",
+    "height",
+    "pixels",
+    "wrap",
+    "set",
+    "get",
+    "sample",
+    "fill",
+    "multiply",
+    "invert",
+    "save_ppm",
+    "tex_checker",
+    "tex_stripes",
+    "tex_bricks",
+    "tex_noise",
+    "tex_gradient",
+    "tex_grid",
+    "pos",
+    "ok",
+    "ppm_skip",
+    "ppm_int",
+    "load_ppm",
+    "is_ppm",
     "verts",
     "tris",
     "colors",
+    "tri_uvs",
     "add_vert",
     "add_tri",
     "tri_count",
+    "has_uvs",
+    "clear_uvs",
+    "add_tri_uv",
+    "box_uv",
     "bounds",
     "recenter",
     "rescale",
@@ -11587,7 +12582,19 @@
     "height",
     "fov",
     "zbuf",
+    "fb",
+    "fb_opaque",
     "light_dir",
+    "cx",
+    "cy",
+    "cz",
+    "cu",
+    "cv",
+    "dx",
+    "dy",
+    "dz",
+    "du",
+    "dv",
     "clear",
     "set_light",
     "draw_tri_2d",
@@ -11595,6 +12602,13 @@
     "clip_and_draw_tri",
     "render_transformed",
     "render_mesh",
+    "draw_tex_2d",
+    "project_and_draw_tri_tex",
+    "clip_and_draw_tri_tex",
+    "render_transformed_tex",
+    "fb_clear",
+    "fb_flush",
+    "render_mesh_tex",
     "mat4_scale",
     "x",
     "y",
