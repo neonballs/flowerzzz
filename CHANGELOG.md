@@ -14,6 +14,8 @@
   advances six dots.
 * `man/fz.1`, `man/fzlib.7`: document the logical-size behaviour, the new
   builtins and the new Canvas procedures.
+* `lib/gfx.fz`: the bitmap `Q` was malformed (a bent bowl that read as `@`
+  next to a real `@`); it now has a proper diagonal and a detached tail.
 
 ## 6.9.1 — b_pext/b_pdep/b_clmul dispatch at compile time
 
