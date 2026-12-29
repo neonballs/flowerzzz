@@ -115,6 +115,17 @@ overt skeleton Canvas {
 	overt mouse_btn() : int { return gfx_mouse_btn(); }
 	overt mouse_down(int b) : bool { return (gfx_mouse_btn() & b) != 0; }
 
+	// mouse travel this frame in canvas pixels: dx negative = left, dy
+	// negative = up (screen y grows downward). Reads the same delta for
+	// both calls, so mouse_dx() + mouse_dy() in one frame is correct.
+	overt mouse_dx() : int { return gfx_mouse_dx(); }
+	overt mouse_dy() : int { return gfx_mouse_dy(); }
+	// 1 = capture: the pointer is locked to the window and only deltas are
+	// reported (no cursor, no screen edge to bump into). 0 = give it back.
+	// Pair it with mouse_dx()/mouse_dy(); mouse_x()/mouse_y() freeze while
+	// captured because the cursor never leaves the centre.
+	overt mouse_capture(int on) : void { gfx_mouse_capture(on); }
+
 	overt present() : void { gfx_present(); }
 	overt delay(int ms) : void { gfx_delay(ms); }
 

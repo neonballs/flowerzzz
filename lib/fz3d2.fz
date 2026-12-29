@@ -175,6 +175,7 @@ overt skeleton World {
 	// --- controls ---------------------------------------------------------
 	overt bool controls;      // WASD + arrows, default true
 	overt bool mouse_look;    // default true, active while a button is held
+	overt bool mouse_locked;  // true = pointer captured, look with plain movement
 	overt float turn_speed;   // arrow-key turn rate, radians per second
 	overt float mouse_sens;   // radians per pixel of mouse travel
 	overt float pitch_limit;  // how far up/down you may look, radians
@@ -229,6 +230,7 @@ overt skeleton World {
 
 		my.controls = true;
 		my.mouse_look = true;
+		my.mouse_locked = false;
 		my.turn_speed = 1.8;
 		my.mouse_sens = 0.0025;
 		my.pitch_limit = 1.5;
@@ -280,6 +282,18 @@ overt skeleton World {
 	overt mouse_down() : bool { return gfx_mouse_btn() != 0; }
 	overt mouse_left() : bool { return (gfx_mouse_btn() & 1) != 0; }
 	overt mouse_right() : bool { return (gfx_mouse_btn() & 4) != 0; }
+
+	// Turns on proper FPS mouse look: captures the pointer so the cursor
+	// vanishes and never hits a screen edge, and tick() turns the camera
+	// from raw mouse travel instead of from a held button.
+	//   w.capture_mouse(true);    // start
+	//   w.capture_mouse(false);   // give the cursor back
+	// close() releases it for you.  Needs mouse_look = true.
+	overt capture_mouse(bool on) : void {
+		my.mouse_locked = on;
+		my.cv.mouse_capture(on ? 1 : 0);
+	}
+	overt mouse_is_captured() : bool { return my.mouse_locked; }
 
 	// =======================================================================
 	// camera <-> body
@@ -777,15 +791,24 @@ overt skeleton World {
 			if (my.held("down")) { my.cam.pitch = my.cam.pitch + ts; }
 		}
 
-		// --- look: mouse, while a button is held so the cursor stays free
-		exists int mx = my.cv.mouse_x();
-		exists int myy = my.cv.mouse_y();
-		if (my.mouse_look && my.mouse_down()) {
-			my.cam.yaw = my.cam.yaw - to_float(mx - my.last_mx) * my.mouse_sens;
-			my.cam.pitch = my.cam.pitch + to_float(myy - my.last_my) * my.mouse_sens;
+		// --- look: mouse.  With mouse_locked on the pointer is captured and
+		// plain movement turns the camera - no button, no screen edge.  With
+		// it off, the old behaviour: drag while a button is held.
+		if (my.mouse_look) {
+			if (my.mouse_locked) {
+				my.cam.yaw = my.cam.yaw - to_float(my.cv.mouse_dx()) * my.mouse_sens;
+				my.cam.pitch = my.cam.pitch + to_float(my.cv.mouse_dy()) * my.mouse_sens;
+			} else {
+				exists int mx = my.cv.mouse_x();
+				exists int myy = my.cv.mouse_y();
+				if (my.mouse_down()) {
+					my.cam.yaw = my.cam.yaw - to_float(mx - my.last_mx) * my.mouse_sens;
+					my.cam.pitch = my.cam.pitch + to_float(myy - my.last_my) * my.mouse_sens;
+				}
+				my.last_mx = mx;
+				my.last_my = myy;
+			}
 		}
-		my.last_mx = mx;
-		my.last_my = myy;
 		my.clamp_pitch();
 
 		// --- move
@@ -814,6 +837,7 @@ overt skeleton World {
 	// Everything the World allocated is a field, so free(w) frees it all -
 	// boxes, colliders, the mesh cache, the renderer, the camera.
 	overt close() : void {
+		if (my.mouse_locked) { my.cv.mouse_capture(0); my.mouse_locked = false; }
 		my.cv.end();
 		my.alive = false;
 	}
