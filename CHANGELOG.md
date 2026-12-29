@@ -1,3 +1,41 @@
+## 7.0.0
+
+* `lib/fz3d2.fz`: a friendly layer over `fz3d`. One `World` owns the window, the
+  renderer, the camera, the player, the colliders and the clock, so a 3D scene is
+  a handful of verbs and a single loop:
+
+  ```fz
+  use "lib/fz3d2.fz";
+  exists World w = new World(960, 600, "world");
+  w.add_floor(40.0, 70, 74, 86);
+  w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90);
+  while (w.tick()) { w.show(); }
+  w.close();
+  free(w);
+  ```
+
+  WASD walks, arrows and mouse look, space jumps, escape quits - gravity, ground
+  collision, wall sliding and jumping are wired with no code. `tick()` returns a
+  real `bool` (no int-as-truthiness), applies input and physics and clears the
+  screen; `show()` draws every added box, presents and sleeps.
+* The traps that made hand-written `fz3d` code fail are gone from the API: no
+  `mat4_mul`, no `update_view()`, no per-frame `free()` of matrices, no SDL
+  keycodes (`w.held("w")`, `w.pressed("space")`), no two objects per thing
+  (`add_box` is visible AND solid), and `use "fz3d2.fz"` pulls in `gfx.fz` and
+  `fz3d.fz` itself so "there is no skeleton called 'Canvas'" cannot happen.
+* A box is plain numbers (`w.boxes[id].x/y/z/w/h/d/r/g/b/visible/solid`) and
+  `tick()` copies them onto a parallel collider array, so moving a box by writing
+  its fields moves the collider too - the picture and the physics cannot drift.
+  `solid = false` parks the collider at `y = -100000`, so indices never shift.
+  Sizes are full sizes everywhere; the half-extent conversion happens inside.
+* Nothing in the API returns a `Mesh`, a `Mat4` or a `Vec3`, so there is nothing
+  to free. `draw_box` / `draw_box_yaw` draw one box for one frame and allocate
+  nothing; the cube mesh per colour is built once and cached by packed rgb.
+* `examples/world.fz` (a walkable room with a moving box) and `tests/t_fz3d2.fz`
+  (headless, registered as `checkgfx t_fz3d2` in `run_tests.sh`).
+* README: the 3D chapter now opens with `fz3d2`; the old `--gfx` / `Canvas` /
+  `fz3d` material moved down a section and is unchanged in content.
+
 ## 6.14.0
 
 * `lib/fz3d.fz`: textures. A `Texture` is a flat `int[]` of packed `0xRRGGBB`

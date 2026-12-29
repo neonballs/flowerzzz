@@ -1,0 +1,580 @@
+// fz3d2.fz - a friendly face on fz3d.
+//
+// fz3d gives you a rasterizer and expects you to drive it: build matrices,
+// remember which returns you own, call update_view() before every draw, pass
+// SDL keycodes as magic numbers, and wire gravity and collision yourself.
+// fz3d2 hides all of that behind one object.
+//
+//   use "fz3d2.fz";                  // pulls in gfx.fz + fz3d.fz for you
+//
+//   overt main() : void {
+//       exists World w = new World(960, 600, "world");
+//       w.add_floor(40.0, 60, 62, 72);          // visible + solid ground
+//       w.add_box(0.0, 0.5, 3.0, 1.0, 1.0, 1.0, 200, 90, 90);
+//       while (w.tick()) {                      // input, physics, clear
+//           w.show();                           // draw, present, sleep
+//       }
+//       w.close();
+//   }
+//
+//   fz app.fz --gfx --run
+//
+// What that gives you for free, with no code:
+//   W A S D      walk        arrows   look around
+//   space        jump        mouse    look (hold a mouse button)
+//   escape/X     close       gravity, ground, wall sliding
+//
+// THE RULES, so you never have to remember the old ones:
+//   * Every predicate here returns a real bool. No int 0/1, no truthiness.
+//   * Nothing here returns a Mat4, a Vec3 or a Mesh. You never call free()
+//     on anything the library hands you, and you never call update_view().
+//   * You never touch SDL keycodes: w.held("w"), w.pressed("space").
+//   * The camera is the player. Write w.cam.x/y/z and it works. The body
+//     follows the camera, the camera follows the body, nobody gets stuck.
+//   * add_box() is one call that makes something you can SEE and BUMP INTO.
+//   * A box is plain numbers. Move it by writing them:
+//       w.boxes[id].y = 3.0;
+//     The collider is re-synced from the numbers every frame, so you can
+//     never get the picture and the physics out of step.
+//
+// The one loop shape that is always right:
+//   while (w.tick()) { w.show(); }
+
+use "gfx.fz";
+use "fz3d.fz";
+
+// ===========================================================================
+// keys - names instead of numbers
+// ===========================================================================
+
+// Turns "w", "space", "left", "7" into the SDL keycode gfx_key_down() wants.
+// Returns -1 for a name it does not know, and held()/pressed() then answer
+// false rather than crashing.
+overt key_code(string name) : int {
+	if (name.len == 1) {
+		exists string alpha = "abcdefghijklmnopqrstuvwxyz";
+		exists string digits = "0123456789";
+		exists int i = alpha.index_of(name);
+		if (i >= 0) { return 97 + i; }
+		exists int j = digits.index_of(name);
+		if (j >= 0) { return 48 + j; }
+	}
+	if (name == "space") { return 32; }
+	if (name == "escape") { return 27; }
+	if (name == "esc") { return 27; }
+	if (name == "enter") { return 13; }
+	if (name == "tab") { return 9; }
+	if (name == "backspace") { return 8; }
+	if (name == "shift") { return 1073742049; }
+	if (name == "ctrl") { return 1073742048; }
+	if (name == "up") { return 1073741906; }
+	if (name == "down") { return 1073741905; }
+	if (name == "left") { return 1073741904; }
+	if (name == "right") { return 1073741903; }
+	return -1;
+}
+
+// ===========================================================================
+// Box - one thing in the world: where it is, how big, what colour
+// ===========================================================================
+
+// Pure numbers, no nested object, so freeing a Box[] frees exactly the Boxes
+// and nothing else. Size is the FULL size: a Box of 2x2x2 is the same as
+// make_cube(), because the cube mesh runs -1..1 and the draw scale is half.
+overt skeleton Box {
+	overt float x;
+	overt float y;
+	overt float z;
+	overt float w;
+	overt float h;
+	overt float d;
+	overt int r;
+	overt int g;
+	overt int b;
+	overt bool visible;
+	overt bool solid;
+
+	overt Box(float px, float py, float pz, float pw, float ph, float pd, int cr, int cg, int cb) {
+		my.x = px;
+		my.y = py;
+		my.z = pz;
+		my.w = pw;
+		my.h = ph;
+		my.d = pd;
+		my.r = cr;
+		my.g = cg;
+		my.b = cb;
+		my.visible = true;
+		my.solid = true;
+	}
+}
+
+// ===========================================================================
+// World - the window, the camera, the body, the gravity, the whole lot
+// ===========================================================================
+
+overt skeleton World {
+	// --- window -----------------------------------------------------------
+	overt int width;
+	overt int height;
+	overt Canvas cv;
+	overt Renderer ren;
+	overt Camera3D cam;
+	overt bool alive;
+
+	// --- the body the camera rides on -------------------------------------
+	overt Entity3D player;
+	overt float eye_height;   // camera is this far above the body's centre
+	overt float speed;        // walk speed, units per second
+	overt float jump_speed;   // upward kick on jump, units per second
+	overt float gravity;      // downward pull, units per second squared
+	overt float vy;           // vertical velocity (read it, or set it to hop)
+	overt bool on_ground;
+	overt bool fly;           // true = no gravity, space/shift move up and down
+
+	// --- controls ---------------------------------------------------------
+	overt bool controls;      // WASD + arrows, default true
+	overt bool mouse_look;    // default true, active while a button is held
+	overt float turn_speed;   // arrow-key turn rate, radians per second
+	overt float mouse_sens;   // radians per pixel of mouse travel
+	overt float pitch_limit;  // how far up/down you may look, radians
+	overt bool auto_physics;  // tick() calls physics() for you, default true
+
+	// --- time -------------------------------------------------------------
+	overt float dt;           // seconds since the last tick
+	overt int frames;
+	overt int frame_ms;       // sleep per frame, default 16 (~60 fps)
+
+	// --- look -------------------------------------------------------------
+	overt int sky_r;
+	overt int sky_g;
+	overt int sky_b;
+
+	// --- world contents ---------------------------------------------------
+	overt Box[] boxes;        // everything add_box() created
+	overt Entity3D[] solids;  // one collider per box, same index, owned here
+	overt Mesh[] mesh_pool;   // one cube per distinct colour, built on demand
+	overt int[] mesh_rgb;     // the packed colour key for each pool entry
+	overt Box scratch;        // reused by draw_box(), so it allocates nothing
+	overt Entity3D scratch_e; // reused by the drawer, ditto
+
+	overt int last_ms;
+	overt int last_mx;
+	overt int last_my;
+
+	overt World(int w, int h, string title) {
+		my.width = w;
+		my.height = h;
+		my.cv = new Canvas(w, h, title);
+		my.alive = my.cv.ok();
+		my.ren = new Renderer(w, h, 70.0);
+		my.cam = new Camera3D(0.0, 2.5, -5.0);
+		my.cam.yaw = 0.0;
+		my.cam.pitch = 0.0;
+
+		my.player = new Entity3D(0.0, 0.9, -5.0);
+		my.player.set_collider(0.4, 0.9, 0.4);
+
+		my.eye_height = 1.6;
+		my.speed = 6.0;
+		my.jump_speed = 7.0;
+		my.gravity = 20.0;
+		my.vy = 0.0;
+		my.on_ground = false;
+		my.fly = false;
+
+		my.controls = true;
+		my.mouse_look = true;
+		my.turn_speed = 1.8;
+		my.mouse_sens = 0.0025;
+		my.pitch_limit = 1.5;
+		my.auto_physics = true;
+
+		my.dt = 0.016;
+		my.frames = 0;
+		my.frame_ms = 16;
+
+		my.sky_r = 12;
+		my.sky_g = 15;
+		my.sky_b = 22;
+
+		my.boxes = [];
+		my.solids = [];
+		my.mesh_pool = [];
+		my.mesh_rgb = [];
+		my.scratch = new Box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 255, 255, 255);
+		my.scratch_e = new Entity3D(0.0, 0.0, 0.0);
+
+		my.last_ms = my.cv.now();
+		my.last_mx = my.cv.mouse_x();
+		my.last_my = my.cv.mouse_y();
+	}
+
+	// =======================================================================
+	// input - names, not keycodes
+	// =======================================================================
+
+	// True every frame the key is down. Use this for movement.
+	//   if (w.held("w")) { ... }
+	overt held(string name) : bool {
+		exists int c = key_code(name);
+		if (c < 0) { return false; }
+		return gfx_key_down(c) != 0;
+	}
+
+	// True only on the frame the key went down. Use this for toggles.
+	overt pressed(string name) : bool {
+		exists int c = key_code(name);
+		if (c < 0) { return false; }
+		return gfx_key() == c;
+	}
+
+	overt mouse_down() : bool { return gfx_mouse_btn() != 0; }
+	overt mouse_left() : bool { return (gfx_mouse_btn() & 1) != 0; }
+	overt mouse_right() : bool { return (gfx_mouse_btn() & 4) != 0; }
+
+	// =======================================================================
+	// camera <-> body
+	// =======================================================================
+
+	// The camera is the truth. Copy it onto the body before physics runs.
+	overt sync_player_from_cam() : void {
+		my.player.x = my.cam.x;
+		my.player.y = my.cam.y - my.eye_height;
+		my.player.z = my.cam.z;
+	}
+
+	// After physics, copy the body back onto the camera.
+	overt sync_cam_from_player() : void {
+		my.cam.x = my.player.x;
+		my.cam.y = my.player.y + my.eye_height;
+		my.cam.z = my.player.z;
+	}
+
+	// Point the camera at a world position. Pitch is clamped for you.
+	overt look_at(float tx, float ty, float tz) : void {
+		my.cam.look_at(tx, ty, tz);
+		my.clamp_pitch();
+	}
+
+	// Put the camera (and the body under it) somewhere. Eye position, not feet.
+	overt teleport(float x, float y, float z) : void {
+		my.cam.x = x;
+		my.cam.y = y;
+		my.cam.z = z;
+		my.vy = 0.0;
+		my.sync_player_from_cam();
+	}
+
+	overt clamp_pitch() : void {
+		if (my.cam.pitch > my.pitch_limit) { my.cam.pitch = my.pitch_limit; }
+		if (my.cam.pitch < -my.pitch_limit) { my.cam.pitch = -my.pitch_limit; }
+	}
+
+	// Field of view in degrees. 60-75 is normal, 100 is a fisheye.
+	overt set_fov(float deg) : void {
+		if (deg < 1.0) { deg = 1.0; }
+		if (deg > 179.0) { deg = 179.0; }
+		my.ren.fov = 1.0 / tan(rad(deg * 0.5));
+	}
+
+	overt set_sky(int r, int g, int b) : void {
+		my.sky_r = r;
+		my.sky_g = g;
+		my.sky_b = b;
+	}
+
+	// Where the sun is, as a direction. Flat shading dots the triangle normal
+	// against this, so it changes every surface at once.
+	overt set_light(float x, float y, float z) : void {
+		my.ren.set_light(x, y, z);
+	}
+
+	// =======================================================================
+	// physics - gravity, jumping, walking into walls
+	// =======================================================================
+
+	// Moves the body by a velocity in units per SECOND and slides it along
+	// whatever it hits. Returns true if the vertical move was blocked, which
+	// is how landing is detected.
+	overt move_player(float vx, float vy, float vz) : bool {
+		exists float d = my.dt;
+		exists float ax = vx * d;
+		exists float ay = vy * d;
+		exists float az = vz * d;
+
+		exists float y0 = my.player.y;
+		move_and_slide(my.player, ax, ay, az, my.solids);
+		exists float want = y0 + ay;
+		exists bool blocked = abs(my.player.y - want) > 0.0001;
+
+		if (blocked && ay < 0.0) {
+			my.vy = 0.0;
+			my.on_ground = true;
+		}
+		if (blocked && ay > 0.0) {
+			my.vy = 0.0;          // bonked your head on something
+		}
+		if (!blocked && ay < 0.0) {
+			my.on_ground = false; // falling
+		}
+		return blocked;
+	}
+
+	// One physics step. tick() calls this for you unless auto_physics is false.
+	// Walk, jump, gravity, collision - all of it.
+	overt physics() : void {
+		exists float d = my.dt;
+		if (d <= 0.0) { d = 0.016; }
+
+		// --- what direction does the player want to go, on the ground plane?
+		exists float fwd = 0.0;
+		exists float side = 0.0;
+		if (my.controls) {
+			if (my.held("w")) { fwd = fwd + 1.0; }
+			if (my.held("s")) { fwd = fwd - 1.0; }
+			if (my.held("d")) { side = side + 1.0; }
+			if (my.held("a")) { side = side - 1.0; }
+		}
+
+		// forward on the ground plane is (sin yaw, 0, cos yaw)
+		// right on the ground plane is (cos yaw, 0, -sin yaw)
+		exists float sy = sin(my.cam.yaw);
+		exists float cy = cos(my.cam.yaw);
+		exists float vx = (sy * fwd + cy * side) * my.speed;
+		exists float vz = (cy * fwd - sy * side) * my.speed;
+
+		if (my.fly) {
+			exists float vfy = 0.0;
+			if (my.controls) {
+				if (my.held("space")) { vfy = my.speed; }
+				if (my.held("shift")) { vfy = -my.speed; }
+			}
+			my.move_player(vx, vfy, vz);
+			my.on_ground = false;
+			return;
+		}
+
+		// --- jump
+		if (my.on_ground && my.controls && my.held("space")) {
+			my.vy = my.jump_speed;
+			my.on_ground = false;
+		}
+
+		// --- gravity
+		my.vy = my.vy - my.gravity * d;
+		if (my.vy < -60.0) { my.vy = -60.0; }
+
+		my.move_player(vx, my.vy, vz);
+	}
+
+	// =======================================================================
+	// building the world - one call makes something you can see AND hit
+	// =======================================================================
+
+	// NOTE ON A LANGUAGE TRAP, because it bites everyone:
+	//   exists Box b = my.boxes[i];   // this COPIES the box
+	//   b.y = 3.0;                    // so this changes the copy, not the box
+	//   my.boxes[i].y = 3.0;          // this changes the box
+	// Reading an array element into a local copies it, and the copy leaks.
+	// So everything below indexes in place and never binds an element.
+
+	// Adds a box centred at (x, y, z) with FULL size (w, h, d) and a colour.
+	// It is drawn every frame by show(), and the body collides with it.
+	// Returns its index in w.boxes, so you can reach back in and move it:
+	//   exists int id = w.add_box(...);
+	//   w.boxes[id].y = 3.0;            // move it up, collider follows
+	//   w.boxes[id].visible = false;    // hide it (still solid)
+	//   w.boxes[id].solid = false;      // walk through it (still drawn)
+	overt add_box(float x, float y, float z, float w, float h, float d, int r, int g, int b) : int {
+		my.boxes.push(new Box(x, y, z, w, h, d, r, g, b));
+		exists Entity3D e = new Entity3D(x, y, z);
+		e.set_collider(w * 0.5, h * 0.5, d * 0.5);
+		my.solids.push(e);
+		return my.boxes.len - 1;
+	}
+
+	// A big flat slab whose TOP surface is at y = 0. Ground, basically.
+	// size is the length of one side, so 40.0 is a 40x40 floor.
+	overt add_floor(float size, int r, int g, int b) : int {
+		return my.add_box(0.0, -0.5, 0.0, size, 1.0, size, r, g, b);
+	}
+
+	// A wall standing on y = 0, centred at (x, z), w wide and h tall.
+	overt add_wall(float x, float z, float w, float h, int r, int g, int b) : int {
+		return my.add_box(x, h * 0.5, z, w, h, 0.5, r, g, b);
+	}
+
+	// Copies every box's numbers onto its collider. tick() does this for you,
+	// which is why writing w.boxes[id].y just works. A box marked solid=false
+	// is parked far away so nothing can hit it.
+	overt sync_solids() : void {
+		for (exists int i = 0; i < my.boxes.len; i++) {
+			if (my.boxes[i].solid) {
+				my.solids[i].x = my.boxes[i].x;
+				my.solids[i].y = my.boxes[i].y;
+				my.solids[i].z = my.boxes[i].z;
+			} else {
+				my.solids[i].x = 0.0;
+				my.solids[i].y = -100000.0;
+				my.solids[i].z = 0.0;
+			}
+			my.solids[i].half_w = my.boxes[i].w * 0.5;
+			my.solids[i].half_h = my.boxes[i].h * 0.5;
+			my.solids[i].half_d = my.boxes[i].d * 0.5;
+		}
+	}
+
+	// =======================================================================
+	// drawing
+	// =======================================================================
+
+	// Draws the scratch entity with the cube mesh for one colour, building
+	// and caching that mesh on first sight. Nothing is returned, so there is
+	// no owned Mesh to free and no way to double-free the pool.
+	overt paint_mesh(int r, int g, int b) : void {
+		exists int key = r * 65536 + g * 256 + b;
+		for (exists int i = 0; i < my.mesh_rgb.len; i++) {
+			if (my.mesh_rgb[i] == key) {
+				my.scratch_e.draw(my.ren, my.mesh_pool[i], my.cam);
+				return;
+			}
+		}
+		exists Mesh m = make_cube();
+		m.tint(r, g, b);
+		my.mesh_pool.push(m);
+		my.mesh_rgb.push(key);
+		my.scratch_e.draw(my.ren, m, my.cam);
+	}
+
+	// Draws box number i of the world. Indexed, never bound, so no copy.
+	overt paint_box(int i) : void {
+		my.scratch_e.x = my.boxes[i].x;
+		my.scratch_e.y = my.boxes[i].y;
+		my.scratch_e.z = my.boxes[i].z;
+		my.scratch_e.sx = my.boxes[i].w * 0.5;
+		my.scratch_e.sy = my.boxes[i].h * 0.5;
+		my.scratch_e.sz = my.boxes[i].d * 0.5;
+		my.scratch_e.rx = 0.0;
+		my.scratch_e.ry = 0.0;
+		my.scratch_e.rz = 0.0;
+		my.paint_mesh(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b);
+	}
+
+	// Draws one box for THIS frame only: not added to the world, not solid.
+	// For things that move, or that you do not want the body to bump into.
+	// Allocates nothing.
+	overt draw_box(float x, float y, float z, float w, float h, float d, int r, int g, int b) : void {
+		my.scratch_e.x = x;
+		my.scratch_e.y = y;
+		my.scratch_e.z = z;
+		my.scratch_e.sx = w * 0.5;
+		my.scratch_e.sy = h * 0.5;
+		my.scratch_e.sz = d * 0.5;
+		my.scratch_e.rx = 0.0;
+		my.scratch_e.ry = 0.0;
+		my.scratch_e.rz = 0.0;
+		my.paint_mesh(r, g, b);
+	}
+
+	// Draws one box for this frame only, spun by `yaw` radians about +Y.
+	overt draw_box_yaw(float x, float y, float z, float w, float h, float d, float yaw, int r, int g, int b) : void {
+		my.scratch_e.x = x;
+		my.scratch_e.y = y;
+		my.scratch_e.z = z;
+		my.scratch_e.sx = w * 0.5;
+		my.scratch_e.sy = h * 0.5;
+		my.scratch_e.sz = d * 0.5;
+		my.scratch_e.rx = 0.0;
+		my.scratch_e.ry = yaw;
+		my.scratch_e.rz = 0.0;
+		my.paint_mesh(r, g, b);
+	}
+
+	// A line of HUD text in screen pixels, drawn over everything.
+	overt text(string s, int x, int y, int scale, int r, int g, int b) : void {
+		draw_text(x, y, s, scale, r, g, b);
+	}
+
+	// A filled screen rectangle, for panels and health bars.
+	overt rect(int x, int y, int w, int h, int r, int g, int b) : void {
+		draw_rect(x, y, w, h, r, g, b);
+	}
+
+	// =======================================================================
+	// the frame - tick() then show(), and you are done
+	// =======================================================================
+
+	// Start of frame. Returns false when the window is closed or escape was
+	// pressed, so `while (w.tick())` is the whole loop condition you need.
+	// Does, in order: measure dt, apply look controls, run physics, clear the
+	// screen. Then you draw, then you call show().
+	overt tick() : bool {
+		if (!my.alive) { return false; }
+		if (gfx_quit() != 0) { return false; }
+		if (my.controls && my.pressed("escape")) { return false; }
+
+		// --- dt, clamped so a paused window does not teleport you
+		exists int now = my.cv.now();
+		exists int dms = now - my.last_ms;
+		if (my.frames > 0 && dms > 0) {
+			my.dt = to_float(dms) * 0.001;
+		}
+		my.last_ms = now;
+		my.frames = my.frames + 1;
+		if (my.dt > 0.1) { my.dt = 0.1; }
+		if (my.dt <= 0.0) { my.dt = 0.016; }
+
+		// box numbers are the truth; hand them to the colliders
+		my.sync_solids();
+
+		// the camera is the truth; hand it to the body
+		my.sync_player_from_cam();
+
+		// --- look: arrows. positive pitch looks DOWN, so up subtracts.
+		if (my.controls) {
+			exists float ts = my.turn_speed * my.dt;
+			if (my.held("left")) { my.cam.yaw = my.cam.yaw + ts; }
+			if (my.held("right")) { my.cam.yaw = my.cam.yaw - ts; }
+			if (my.held("up")) { my.cam.pitch = my.cam.pitch - ts; }
+			if (my.held("down")) { my.cam.pitch = my.cam.pitch + ts; }
+		}
+
+		// --- look: mouse, while a button is held so the cursor stays free
+		exists int mx = my.cv.mouse_x();
+		exists int myy = my.cv.mouse_y();
+		if (my.mouse_look && my.mouse_down()) {
+			my.cam.yaw = my.cam.yaw - to_float(mx - my.last_mx) * my.mouse_sens;
+			my.cam.pitch = my.cam.pitch + to_float(myy - my.last_my) * my.mouse_sens;
+		}
+		my.last_mx = mx;
+		my.last_my = myy;
+		my.clamp_pitch();
+
+		// --- move
+		if (my.auto_physics) { my.physics(); }
+		my.sync_cam_from_player();
+
+		// --- clear
+		my.ren.clear(my.sky_r, my.sky_g, my.sky_b);
+		return true;
+	}
+
+	// End of frame: draw everything you added with add_box(), then hand the
+	// picture to the window and sleep. Draw anything else BEFORE calling this.
+	overt show() : void {
+		for (exists int i = 0; i < my.boxes.len; i++) {
+			if (my.boxes[i].visible) { my.paint_box(i); }
+		}
+		my.cv.present();
+		if (my.frame_ms > 0) { my.cv.delay(my.frame_ms); }
+	}
+
+	// Shuts the window. Call it once when the loop is over, then free(w).
+	// Everything the World allocated is a field, so free(w) frees it all -
+	// boxes, colliders, the mesh cache, the renderer, the camera.
+	overt close() : void {
+		my.cv.end();
+		my.alive = false;
+	}
+}

@@ -1,0 +1,78 @@
+// t_fz3d2 - fz3d2 headless: key names, world building, physics, drawing.
+// Runs with SDL_VIDEODRIVER=offscreen, fixed frame count, no input needed.
+
+use "../lib/fz3d2.fz";
+
+overt main() : void {
+	// --- key names ---------------------------------------------------------
+	println(to_string(key_code("w")));
+	println(to_string(key_code("a")));
+	println(to_string(key_code("space")));
+	println(to_string(key_code("escape")));
+	println(to_string(key_code("left")));
+	println(to_string(key_code("up")));
+	println(to_string(key_code("shift")));
+	println(to_string(key_code("7")));
+	println(to_string(key_code("nope")));
+
+	exists World w = new World(320, 200, "t_fz3d2");
+	if (!w.alive) { println("NO WINDOW"); return; }
+
+	// --- world building ----------------------------------------------------
+	exists int floor_id = w.add_floor(40.0, 60, 62, 72);
+	exists int box_id = w.add_box(0.0, 0.5, 3.0, 1.0, 1.0, 1.0, 200, 90, 90);
+	exists int wall_id = w.add_wall(0.0, 8.0, 6.0, 3.0, 90, 140, 200);
+	println(to_string(floor_id) + " " + to_string(box_id) + " " + to_string(wall_id));
+	println(to_string(w.boxes.len) + " " + to_string(w.solids.len));
+
+	// the box is plain numbers; the collider is half the full size
+	println(to_string(w.boxes[box_id].w) + " " + to_string(w.solids[box_id].half_w));
+
+	// --- physics: drop the player and watch it land ------------------------
+	w.teleport(0.0, 5.0, -5.0);
+	println(to_string(w.cam.y) + " " + to_string(w.player.y) + " " + to_string(w.on_ground));
+
+	exists int n = 0;
+	while (w.tick()) {
+		w.show();
+		n++;
+		if (n >= 60) { break; }
+	}
+	println(to_string(n) + " " + to_string(w.on_ground));
+	println(to_string(w.player.y) + " " + to_string(w.cam.y));
+
+	// --- moving a box by writing its numbers moves the collider too --------
+	w.boxes[box_id].y = 4.0;
+	w.tick();
+	println(to_string(w.solids[box_id].y));
+
+	// a box with solid = false is parked out of reach
+	w.boxes[box_id].solid = false;
+	w.tick();
+	println(to_string(w.solids[box_id].y));
+	w.boxes[box_id].solid = true;
+	w.tick();
+
+	// --- the mesh cache: one cube per colour, never two --------------------
+	exists int pool_before = w.mesh_pool.len;
+	w.draw_box(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 10, 200, 30);
+	exists int pool_mid = w.mesh_pool.len;
+	w.draw_box(2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 10, 200, 30);
+	exists int pool_after = w.mesh_pool.len;
+	println(to_string(pool_before) + " " + to_string(pool_mid) + " " + to_string(pool_after));
+	w.show();
+
+	// --- pitch is clamped ---------------------------------------------------
+	w.cam.pitch = 9.0;
+	w.clamp_pitch();
+	println(to_string(w.cam.pitch));
+
+	// --- set_fov does not divide by zero or take nonsense -------------------
+	w.set_fov(0.0);
+	println(to_string(w.ren.fov > 0.0));
+	w.set_fov(70.0);
+
+	w.close();
+	free(w);
+	println("done");
+}

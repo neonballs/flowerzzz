@@ -770,6 +770,55 @@ triangle with explicit coordinates for an `.obj` that carries `vt` pairs.
 Generators: `tex_checker`, `tex_stripes`, `tex_bricks`, `tex_noise`,
 `tex_gradient`, `tex_grid`. I/O: `save_ppm` / `load_ppm` / `is_ppm`.
 
+## fz3d2 — 3D in one object
+
+`fz3d2.fz` is the layer over `fz3d`. One `World` owns the window, the renderer,
+the camera, the player, the colliders and the clock. It `use`s `gfx.fz` and
+`fz3d.fz` itself, so it is the only line you need.
+
+```fz
+use "../lib/fz3d2.fz";
+
+exists World w = new World(960, 600, "world");
+w.add_floor(40.0, 70, 74, 86);                         // solid, top at y = 0
+w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90);  // crate: seen and solid
+while (w.tick()) { w.show(); }                         // the whole loop
+w.close();
+free(w);
+```
+
+WASD walks, arrows look, a held mouse button looks with the mouse, space jumps,
+escape quits. `tick()` returns a `bool`; it measures `dt`, syncs the colliders,
+applies look controls, runs physics and clears. `show()` draws every box you
+added, presents, and sleeps `frame_ms`.
+
+| field | default | meaning |
+|---|---|---|
+| `speed` / `jump_speed` / `gravity` | 6 / 7 / 20 | units per second, per second, per second squared |
+| `eye_height` | 1.6 | camera height above the body centre |
+| `fly` | false | no gravity; space and shift move up and down |
+| `controls` / `mouse_look` | true | false lets you drive the camera yourself |
+| `auto_physics` | true | false = `tick()` skips `physics()` so you can write your own |
+| `frame_ms` | 16 | sleep per frame; 0 = uncapped |
+| `on_ground`, `vy` | | read them, or set `vy` to launch the player |
+
+World building: `add_box(x, y, z, w, h, d, r, g, b)` (centred, FULL size),
+`add_floor(size, r, g, b)`, `add_wall(x, z, w, h, r, g, b)`. Each returns an
+index into `w.boxes`; boxes are plain numbers, so `w.boxes[id].y = 3.0` moves it
+and the collider follows on the next tick, `visible = false` hides it,
+`solid = false` lets the body walk through it.
+
+Drawing: `draw_box` / `draw_box_yaw` (one box for this frame, not in the world,
+no allocation), `text`, `rect`, `set_sky`, `set_light`, `set_fov`. Input:
+`held(name)` / `pressed(name)` / `mouse_down()` / `mouse_left()` / `mouse_right()`,
+with names `"a"`..`"z"`, `"0"`..`"9"`, `"space"`, `"escape"`, `"enter"`, `"tab"`,
+`"backspace"`, `"shift"`, `"ctrl"`, `"up"`, `"down"`, `"left"`, `"right"`;
+`key_code(name)` gives the SDL number. Camera: `w.cam.x/y/z/yaw/pitch` are
+yours, plus `teleport`, `look_at`, `clamp_pitch`. Positive pitch looks DOWN.
+
+Nothing here returns a `Mesh`, a `Mat4` or a `Vec3`, so there is nothing to
+free but the `World` itself.
+
 ## flagx — command-line flags
 
 ```java

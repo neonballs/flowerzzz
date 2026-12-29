@@ -58,7 +58,8 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Threads: `horseback`](#threads-horseback)
 - [One project, many executables — `fz build`](#one-project-many-executables--fz-build)
 - [The GPU: `blacksmith`](#the-gpu-blacksmith)
-- [Games and 3D: `--gfx`, the canvas, and `fz3d`](#games-and-3d---gfx-the-canvas-and-fz3d)
+- [3D in one object: `fz3d2`](#3d-in-one-object-fz3d2)
+- [Games and 3D, lower level: `--gfx`, the canvas, and `fz3d`](#games-and-3d-lower-level---gfx-the-canvas-and-fz3d)
 - [Textures in `fz3d`: `Texture`, `box_uv`, `render_mesh_tex`](#textures-in-fz3d-texture-box_uv-render_mesh_tex)
 - [Post-processing: the `gfx_post_*` chain](#post-processing-the-gfx_post_-chain)
 - [`lib/audiox.fz` — audio: oscillators, envelopes, WAV](#libaudioxfz--audio-oscillators-envelopes-wav)
@@ -72,7 +73,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v6.14.0](#whats-not-in-v6140)
+- [What's not in v7.0.0](#whats-not-in-v700)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -1446,10 +1447,167 @@ The clock itself costs something: `now_ns()` shells out to `date`, so each stamp
 carries about 1.6 ms of overhead. That is invisible next to nine seconds on one
 core and worth remembering next to a 35 ms GPU run.
 
-## Games and 3D: `--gfx`, the canvas, and `fz3d`
+## 3D in one object: `fz3d2`
 
-flowerzzz can open a window, draw into it, and run a 3D scene at a frame rate
-— no C, no bindings, no build file. Two layers do it:
+`fz3d2` is the short way to do 3D in flowerzzz. One `World` owns the window,
+the renderer, the camera, the player, the colliders and the clock. You build a
+scene by calling verbs, then run one loop:
+
+```java
+use "fz3d2.fz";   // found in the installed lib dir, no path needed
+
+overt main() : void {
+    exists World w = new World(960, 600, "world");
+    w.set_sky(28, 34, 52);
+
+    w.add_floor(40.0, 70, 74, 86);                        // solid ground, top at y=0
+    w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90); // a crate
+    w.add_wall(0.0, 10.0, 20.0, 3.0, 120, 130, 150);
+
+    while (w.tick()) { w.show(); }                        // that is the whole loop
+
+    w.close();
+    free(w);
+}
+```
+
+```
+fz world.fz --gfx --run
+```
+
+That is a walkable 3D room. **W A S D** walks, **arrows** look, a **mouse button
+held** looks with the mouse, **space** jumps, **escape** quits — gravity, ground
+collision, wall sliding and jumping are already wired. No matrix was multiplied
+and no keycode was typed. `examples/world.fz` is this program with a moving box.
+
+`use "fz3d2.fz"` pulls in `gfx.fz` and `fz3d.fz` itself, so it is the only line
+you need — the "there is no skeleton called 'Canvas'" error is what happens when
+you `use "fz3d.fz"` alone, because `fz3d.fz` deliberately does not depend on
+`gfx.fz`.
+
+### The loop is `while (w.tick()) { w.show(); }`
+
+`tick()` starts the frame and returns a real `bool` — `false` when the window
+closed, escape was pressed, or the canvas never opened. In order it does: measure
+`dt`, sync the colliders, apply look controls, run physics, clear the screen.
+Then you draw anything extra, then `show()` draws every box you added, presents,
+and sleeps `frame_ms`.
+
+| field | default | what it does |
+|---|---|---|
+| `w.dt` | measured | seconds since the last tick, clamped to 0.1 |
+| `w.frame_ms` | `16` | sleep per frame; set `0` for uncapped, `33` for 30 fps |
+| `w.speed` | `6.0` | walk speed, units per second |
+| `w.jump_speed` | `7.0` | upward kick on jump |
+| `w.gravity` | `20.0` | downward pull, units per second squared |
+| `w.eye_height` | `1.6` | camera height above the body centre |
+| `w.fly` | `false` | true = no gravity; space and shift move up and down |
+| `w.controls` | `true` | false = you drive the camera yourself |
+| `w.mouse_look` | `true` | mouse look while a button is held |
+| `w.auto_physics` | `true` | false = `tick()` skips `physics()` so you can write your own |
+| `w.on_ground`, `w.vy` | | read them; set `vy` to launch the player |
+
+### Building the world
+
+Every `add_*` returns the index of the thing in `w.boxes`, so you can reach back
+in and change it. **A box is drawn by `show()` and collides with the body.**
+
+| call | notes |
+|---|---|
+| `w.add_box(x, y, z, w, h, d, r, g, b)` | centred at `(x, y, z)`, **full** size |
+| `w.add_floor(size, r, g, b)` | a slab `size` x `size` whose top surface is at `y = 0` |
+| `w.add_wall(x, z, w, h, r, g, b)` | stands on `y = 0`, `w` wide and `h` tall |
+
+```java
+exists int crate = w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90);
+w.boxes[crate].y = 3.0;             // move it; the collider follows on the next tick
+w.boxes[crate].visible = false;     // hide it (still solid)
+w.boxes[crate].solid = false;       // walk through it (still drawn)
+w.boxes[crate].r = 255;             // recolour it; the mesh cache rebuilds
+```
+
+Size is the **full** size. A `1 x 1 x 1` box is the same as `make_cube()`,
+because the cube mesh runs `-1..1` and the draw scale is half the size. There is
+no half-extent to remember anywhere in the API.
+
+Boxes are plain numbers, and `tick()` copies them onto a parallel collider array
+every frame, so the picture and the physics cannot drift apart. That also means
+`w.boxes[id].solid = false` parks the collider at `y = -100000` rather than
+removing it — indices never shift, so an id you saved stays good forever.
+
+### Drawing
+
+| call | notes |
+|---|---|
+| `w.show()` | draws every visible box, presents, sleeps — the end of the frame |
+| `w.draw_box(x, y, z, w, h, d, r, g, b)` | one box **for this frame only** — not in the world, not solid |
+| `w.draw_box_yaw(x, y, z, w, h, d, yaw, r, g, b)` | the same, spun by `yaw` radians about +Y |
+| `w.text(s, x, y, scale, r, g, b)` | HUD text, screen pixels, over everything |
+| `w.rect(x, y, w, h, r, g, b)` | filled screen rectangle, for panels and bars |
+| `w.set_sky(r, g, b)` | the clear colour |
+| `w.set_light(x, y, z)` | sun direction; changes every surface at once |
+| `w.set_fov(deg)` | 60–75 is normal, 100 is a fisheye |
+
+`draw_box` allocates nothing, so a moving thing costs one call per frame:
+
+```java
+exists float t = 0.0;
+while (w.tick()) {
+    t = t + w.dt;
+    w.draw_box_yaw(0.0, 2.0, 6.0, 0.6, 0.6, 0.6, t, 255, 255, 255);  // spinning
+    w.text("fps " + to_string(to_int(1.0 / w.dt)), 8, 8, 1, 255, 255, 255);
+    w.show();
+}
+```
+
+Colours are `0..255` ints and the cube mesh for each colour is built once and
+cached, so drawing a hundred boxes of three colours makes three meshes. There is
+**nothing to free** — you never receive a `Mesh`, a `Mat4` or a `Vec3` from this
+library, and `free(w)` releases all of it.
+
+### Input: names, not numbers
+
+| call | when |
+|---|---|
+| `w.held("w")` | every frame the key is down — movement |
+| `w.pressed("space")` | the one frame it went down — toggles |
+| `w.mouse_down()` / `w.mouse_left()` / `w.mouse_right()` | while held |
+
+Names are `"a"`..`"z"`, `"0"`..`"9"`, `"space"`, `"escape"`, `"enter"`, `"tab"`,
+`"backspace"`, `"shift"`, `"ctrl"`, `"up"`, `"down"`, `"left"`, `"right"`. A name
+it does not know answers `false` instead of crashing, and `key_code("w")` gives
+you the SDL number (`119`) if you want to hand it to the raw builtins.
+
+### The camera is the player
+
+`w.cam` is a normal `Camera3D` and its `x`, `y`, `z`, `yaw`, `pitch` are yours to
+write. The body rides underneath it at `eye_height`, so moving the camera moves
+the player.
+
+```java
+w.teleport(0.0, 5.0, -5.0);      // eye position, not feet
+w.look_at(0.0, 1.0, 0.0);        // pitch clamped for you
+w.cam.yaw = w.cam.yaw + 0.5;     // spin
+w.clamp_pitch();                 // keep pitch inside +-pitch_limit (default 1.5 rad)
+```
+
+**Positive pitch looks down.** `forward.y` is `-sin(pitch)`, so looking up
+*subtracts* from pitch — the arrow keys here already do it right, and this is the
+one sign you will get wrong if you drive `w.cam.pitch` yourself.
+
+### The one thing to know about this library
+
+You never call `update_view()`, never build a matrix, and never `free()` anything
+it hands you. If you find yourself reaching for `mat4_mul`, `render_mesh` or a
+SDL keycode, you are writing the layer below on purpose — that is what
+`lib/fz3d.fz` is for, and the next section documents it.
+
+---
+
+## Games and 3D, lower level: `--gfx`, the canvas, and `fz3d`
+
+Everything below is the machinery `fz3d2` is built on: the raw builtins, the
+`Canvas` skeleton, the `fz3d` engine, textures, particles and post-processing.
 
 - **the builtins** (`gfx_*`, enabled with `--gfx`, SDL2 underneath): pixels,
   lines, rects, keys, mouse, a clock. This is the machine level.
@@ -1460,7 +1618,7 @@ flowerzzz can open a window, draw into it, and run a 3D scene at a frame rate
   entity layer with AABB collision, a 5x7 bitmap HUD, and `.obj`/`.stl` model
   loading.
 
-Everything below was compiled against v6.14.0.
+Everything below was compiled against v7.0.0.
 
 ### The smallest window that works
 
@@ -2095,6 +2253,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
 fz3d.fz       3D engine in one file: rasterizer, textures, camera, collision, HUD, .obj/.stl (needs --gfx)
+fz3d2.fz      the friendly layer over fz3d: one World = window + camera + player + physics + boxes
 audiox.fz     audio: oscillators, ADSR, low/high-pass, echo, mixing, 16-bit WAV read/write
 fzparticles.fz particle system for fz3d: emit/burst/cone, gravity+drag, additive glow (needs --gfx)
 ```
@@ -2307,7 +2466,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v6.14.0
+## What's not in v7.0.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
