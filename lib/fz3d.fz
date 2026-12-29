@@ -830,6 +830,11 @@ overt skeleton Renderer {
 	overt int[] fb;
 	overt int fb_opaque;
 	overt Vec3 light_dir;
+	// light_dir rotated into view space by the camera the frame is drawn
+	// through.  Shading is computed from view-space normals, so the dot
+	// product has to happen in view space too or the light follows the
+	// camera around.  Written by set_view_light().
+	overt Vec3 light_view;
 	// scratch for the textured clip path: 8 vertices of (x, y, z, u, v),
 	// input in c* and output in d*.  Fields rather than locals because
 	// assigning an array to a local copies it.
@@ -857,6 +862,7 @@ overt skeleton Renderer {
 			my.fb.push(0);
 		}
 		my.light_dir = new Vec3(0.0, 1.0, 0.0);
+		my.light_view = new Vec3(0.0, 1.0, 0.0);
 		my.set_light(0.4, 0.8, -0.7);
 		my.cx = [];
 		my.cy = [];
@@ -893,8 +899,22 @@ overt skeleton Renderer {
 		exists Vec3 raw = new Vec3(lx, ly, lz);
 		exists Vec3 n = vec3_norm(raw);
 		vec3_copy_into(my.light_dir, n);
+		vec3_copy_into(my.light_view, n);
 		free(raw);
 		free(n);
+	}
+
+	// Rotates light_dir into view space with the rotation part of a view
+	// matrix (the translation is ignored - a direction has no position).
+	// Call it once per frame per camera, before drawing; shading reads
+	// my.light_view.  Allocates nothing.
+	overt set_view_light(Mat4 view) : void {
+		exists float lx = my.light_dir.x;
+		exists float ly = my.light_dir.y;
+		exists float lz = my.light_dir.z;
+		my.light_view.x = view.m[0] * lx + view.m[1] * ly + view.m[2] * lz;
+		my.light_view.y = view.m[4] * lx + view.m[5] * ly + view.m[6] * lz;
+		my.light_view.z = view.m[8] * lx + view.m[9] * ly + view.m[10] * lz;
 	}
 
 	overt draw_tri_2d(
@@ -986,11 +1006,15 @@ overt skeleton Renderer {
 		exists float half_h = to_float(my.height) * 0.5;
 		exists float aspect = to_float(my.width) / to_float(my.height);
 
-		exists float sx0 = (v0.x * my.fov * aspect / v0.z + 1.0) * half_w;
+		// my.fov is the VERTICAL scale (1/tan(vfov/2)), so the horizontal
+		// scale is my.fov / aspect, not my.fov * aspect.  Multiplying
+		// stretched everything sideways by aspect^2 (3.16x at 16:9).
+		exists float pf = my.fov / aspect;
+		exists float sx0 = (v0.x * pf / v0.z + 1.0) * half_w;
 		exists float sy0 = (1.0 - v0.y * my.fov / v0.z) * half_h;
-		exists float sx1 = (v1.x * my.fov * aspect / v1.z + 1.0) * half_w;
+		exists float sx1 = (v1.x * pf / v1.z + 1.0) * half_w;
 		exists float sy1 = (1.0 - v1.y * my.fov / v1.z) * half_h;
-		exists float sx2 = (v2.x * my.fov * aspect / v2.z + 1.0) * half_w;
+		exists float sx2 = (v2.x * pf / v2.z + 1.0) * half_w;
 		exists float sy2 = (1.0 - v2.y * my.fov / v2.z) * half_h;
 
 		my.draw_tri_2d(sx0, sy0, v0.z, sx1, sy1, v1.z, sx2, sy2, v2.z, r, g, b);
@@ -1034,7 +1058,7 @@ overt skeleton Renderer {
 			return;
 		}
 
-		exists float shade = clamp(nx * my.light_dir.x + ny * my.light_dir.y + nz * my.light_dir.z, 0.18, 1.0);
+		exists float shade = clamp(nx * my.light_view.x + ny * my.light_view.y + nz * my.light_view.z, 0.18, 1.0);
 		exists int r = to_int(to_float(base_r) * shade);
 		exists int g = to_int(to_float(base_g) * shade);
 		exists int b = to_int(to_float(base_b) * shade);
@@ -1232,7 +1256,7 @@ overt skeleton Renderer {
 		exists float half_w = to_float(my.width) * 0.5;
 		exists float half_h = to_float(my.height) * 0.5;
 		exists float aspect = to_float(my.width) / to_float(my.height);
-		exists float pf = my.fov * aspect;
+		exists float pf = my.fov / aspect;   // vertical fov -> horizontal
 		exists float qf = my.fov;
 
 		exists float iz0 = 1.0 / vz0;
@@ -1288,7 +1312,7 @@ overt skeleton Renderer {
 		nz = nz / nlen;
 		if (nx * x0 + ny * y0 + nz * z0 >= 0.0) { return; }
 
-		exists float shade = clamp(nx * my.light_dir.x + ny * my.light_dir.y + nz * my.light_dir.z, 0.18, 1.0);
+		exists float shade = clamp(nx * my.light_view.x + ny * my.light_view.y + nz * my.light_view.z, 0.18, 1.0);
 		exists int r = to_int(to_float(base_r) * shade);
 		exists int g = to_int(to_float(base_g) * shade);
 		exists int b = to_int(to_float(base_b) * shade);
@@ -1749,6 +1773,7 @@ overt skeleton Entity3D {
 		// update_view() + the field: cam.view() would hand out a copy
 		// that the compiler frees, one Mat4 per draw call.
 		cam.update_view();
+		ren.set_view_light(cam.view_mat);
 		my.draw_view(ren, mesh, cam.view_mat);
 	}
 }

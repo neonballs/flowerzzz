@@ -162,7 +162,7 @@ overt skeleton ParticleSystem {
 			exists float vy_ = m4 * wx + m5 * wy + m6 * wz + m7;
 			exists float vz_ = m8 * wx + m9 * wy + m10 * wz + m11;
 			if (vz_ <= 0.08) { continue; }
-			exists float sx = (vx_ * fov * aspect / vz_ + 1.0) * hw;
+			exists float sx = (vx_ * fov / (aspect * vz_) + 1.0) * hw;   // fov is vertical
 			exists float sy = (1.0 - vy_ * fov / vz_) * hh;
 			if (sx < -64.0 || sx > to_float(ren.width) + 64.0) { continue; }
 			if (sy < -64.0 || sy > to_float(ren.height) + 64.0) { continue; }
