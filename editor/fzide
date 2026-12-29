@@ -315,6 +315,10 @@ PASTE_ON = '\x1b[?2004h'     # DECSET 2004: the terminal brackets pasted text
 PASTE_OFF = '\x1b[?2004l'    # between ESC[200~ and ESC[201~
 PASTE_END = '\x1b[201~'
 
+CUR_BLOCK = '\x1b[2 q'      # DECSCUSR: solid block (normal, visual)
+CUR_BAR = '\x1b[6 q'        # DECSCUSR: vertical bar (insert)
+CUR_DEFAULT = '\x1b[0 q'    # back to the terminal's own shape
+
 
 def tty_write(s):
     """Write an escape sequence straight to the terminal, past curses."""
@@ -473,6 +477,7 @@ class App:
         self.scr.keypad(True)
         self.h = self.w = 0
         self.mode = 'NORMAL'
+        self.cursor_shape = None   # 'block' | 'bar' - last one sent
         self.pending = ''
         self.count = ''
         self.cmd = ''
@@ -1196,6 +1201,15 @@ class App:
                 d += 1
         return d
 
+    def set_cursor_shape(self, shape):
+        """DECSCUSR: block in NORMAL/VISUAL, bar in INSERT.  Written only
+        when it changes, so we are not spamming the tty every frame."""
+        if shape == self.cursor_shape:
+            return
+        self.cursor_shape = shape
+        tty_write(CUR_BAR if shape == 'bar' else CUR_BLOCK)
+
+
     def draw(self):
         self.layout()
         scr = self.scr
@@ -1226,6 +1240,7 @@ class App:
             except curses.error:
                 pass
         scr.refresh()
+        self.set_cursor_shape('bar' if self.mode == 'INSERT' else 'block')
 
     def draw_tree(self, y, x, hh, ww):
         scr = self.scr
@@ -2345,6 +2360,7 @@ class App:
         finally:
             self.save_state()        # remember pane layout for next time
             tty_write(PASTE_OFF)     # and off again, whatever happened
+            tty_write(CUR_DEFAULT)   # give the terminal its cursor back
 
 
 def selfcheck():
