@@ -62,6 +62,8 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Games and 3D, lower level: `--gfx`, the canvas, and `fz3d`](#games-and-3d-lower-level---gfx-the-canvas-and-fz3d)
 - [Textures in `fz3d`: `Texture`, `box_uv`, `render_mesh_tex`](#textures-in-fz3d-texture-box_uv-render_mesh_tex)
 - [Post-processing: the `gfx_post_*` chain](#post-processing-the-gfx_post_-chain)
+- [Post on your own framebuffer: `gfx_post_fb`](#post-on-your-own-framebuffer-gfx_post_fb)
+- [A real project: Lantern Hollow](#a-real-project-lantern-hollow)
 - [`lib/audiox.fz` — audio: oscillators, envelopes, WAV](#libaudioxfz--audio-oscillators-envelopes-wav)
 - [`lib/fzparticles.fz` — particles](#libfzparticlesfz--particles)
 - [Cleanup & Contracts](#cleanup--contracts)
@@ -1995,6 +1997,67 @@ over it on the CPU, one thread - except `gfx_post_bloom`, which builds its
 bright pass at 1/4 size, blurs there and upsamples bilinearly (about 6 ms at
 1280×720, where a full-resolution blur was 30 ms). `gfx_now()` is the clock if
 you want a number.
+
+### Post on your own framebuffer: `gfx_post_fb`
+
+The `gfx_post_*` chain above works on the *window* backbuffer, so every frame
+pays a GPU→CPU readback of the full output size, and the effects run at that
+size. If your renderer already draws into an `int[]` of its own (that is what
+`Renderer` in `fz3d` does), post there instead and blit once:
+
+```java
+gfx_post_fb(ren.fb, ren.width, ren.height, vig, contrast, sat, bloom);
+ren.fb_flush();     // one upscaling blit, then gfx_present() as usual
+```
+
+One call does the whole recipe in a single pass over the pixels: quarter-res
+bright-pass bloom (`bloom` is the add-back amount, threshold is fixed at 232),
+vignette (`vig` 0..1.5), contrast (1.0 = unchanged) and saturation (1.0 =
+unchanged). `gfx_post_fb` leaves `0` pixels alone — `0` is "untouched" to
+`gfx_blit`, so it needs no alpha handling.
+
+`Renderer` wraps it as `ren.post_fx(vig, contrast, sat, bloom)`.
+
+```java
+ren.post_fx(0.30, 1.05, 1.02, 0.38);
+ren.fb_flush();
+```
+
+Cost at 960×540 is about 7 ms a frame in one thread, and there is no readback.
+If you render at 960×540 into a 1920×1080 window, post is 1/4 the work it
+would be on the window buffer, and the upscale is the GPU's problem.
+
+### A real project: Lantern Hollow
+
+[`neonballs/lantern-hollow`](https://github.com/neonballs/lantern-hollow) is a
+complete textured 3D village walk written against `fz3d` — the best example to
+read after this section. It is ~700 lines of `main.fz` plus two Python
+generators that write every texture (`fbm` + voronoi into `tex/*.ppm`) and mesh
+(`obj/*.obj`, outward CCW winding) from scratch, so the repo carries no binary
+assets.
+
+```
+git clone https://github.com/neonballs/lantern-hollow
+cd lantern-hollow && fz main.fz --gfx --opt 3 --native --run
+```
+
+WASD to walk, mouse or arrows to look, shift to run, Esc to quit.
+
+What it does that the examples here do not:
+
+* `Mesh.box_uv(scale)` for world-aligned UVs on every triangle — no hand-made
+  UV maps anywhere.
+* One framebuffer flush per frame. Transform meshes into view space by hand and
+  rasterize them into the shared buffer, then `fb_flush()` once. Calling
+  `render_mesh_tex` per mesh instead blits the whole framebuffer 30+ times a
+  frame — that was 12 fps against 40.
+* Distance fog by pushing each triangle's tint toward the sky colour
+  (`fog_mesh`), keeping the untouched colour lists so it can be recomputed
+  every frame.
+* A screen-space sky quad whose vertical UV comes from the view ray's
+  elevation, so the clouds stay at a fixed height while you look around.
+* `ren.set_light()` is view-space, so the world sun direction has to be
+  rotated into view space every frame — otherwise the sun follows the camera.
 
 ### `lib/fzparticles.fz` — particles
 
