@@ -478,7 +478,7 @@ class App:
         self.cmd = ''
         self.msg = ''
         self.err = False
-        self.show_tree = True
+        self.show_tree = bool(self.load_state().get('show_tree', True))
         self.auto_complete = False   # menu opens ONLY on Ctrl-Space
         self.show_out = False
         self.focus = 'edit'
@@ -556,6 +556,36 @@ class App:
     @property
     def buf(self):
         return self.bufs[self.cur]
+
+    STATE_PATH = os.path.join(
+        os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
+        'fzide', 'state.json')
+
+    def load_state(self):
+        """Session state persisted across runs (currently just the tree pane)."""
+        try:
+            with open(self.STATE_PATH) as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def save_state(self):
+        try:
+            os.makedirs(os.path.dirname(self.STATE_PATH), exist_ok=True)
+            d = self.load_state()
+            d['show_tree'] = bool(self.show_tree)
+            tmp = self.STATE_PATH + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump(d, f)
+            os.replace(tmp, self.STATE_PATH)
+        except Exception:
+            pass
+
+    def toggle_tree(self):
+        self.show_tree = not self.show_tree
+        self.save_state()
+        self.layout()
 
     def refresh_tree(self):
         files = []
@@ -1091,8 +1121,7 @@ class App:
         elif cmd == 'cnext':
             self.goto_diag(self.diags_i + 1)
         elif cmd == 'tree':
-            self.show_tree = not self.show_tree
-            self.layout()
+            self.toggle_tree()
         elif cmd in ('fmt', 'format'):
             self.format_buffer(arg)
         elif cmd in ('search', 's', 'man'):
@@ -1962,8 +1991,7 @@ class App:
             self.save()
             return
         if ch == curses.KEY_F3:
-            self.show_tree = not self.show_tree
-            self.layout()
+            self.toggle_tree()
             return
         if ch == curses.KEY_F4:
             self.show_out = not self.show_out
@@ -1977,8 +2005,7 @@ class App:
             return
 
         if ch == '\x02':                      # Ctrl-B
-            self.show_tree = not self.show_tree
-            self.layout()
+            self.toggle_tree()
             return
         if ch == '\x17':                      # Ctrl-W
             self.focus = 'tree' if self.focus == 'edit' else 'edit'
@@ -2316,6 +2343,7 @@ class App:
                     if ch is None:
                         break
         finally:
+            self.save_state()        # remember pane layout for next time
             tty_write(PASTE_OFF)     # and off again, whatever happened
 
 
