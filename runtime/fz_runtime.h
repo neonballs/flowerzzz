@@ -2986,8 +2986,17 @@ static void fz_gfx_rel_sync(void) {
 }
 
 static void fz_gfx_present(void) {
+    SDL_Event peek;
     if (fz_gfx_ren) SDL_RenderPresent(fz_gfx_ren);
     fz_gfx_rel_fresh = 0;
+    /* Pump here, because a loop that only calls present() and delay() would
+       otherwise never pump at all: SDL_GetKeyboardState() would stay frozen
+       (every key_down false) and SDL_QUIT would never be seen. Peek rather
+       than poll so a key event stays queued for gfx_key() to drain. */
+    SDL_PumpEvents();
+    if (SDL_PeepEvents(&peek, 1, SDL_PEEKEVENT, SDL_QUIT, SDL_QUIT) > 0) {
+        fz_gfx_quit = 1;
+    }
 }
 
 /* mouse moved this frame, in canvas pixels. Negative dx = left, negative dy =

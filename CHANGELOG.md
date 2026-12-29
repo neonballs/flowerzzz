@@ -1,3 +1,18 @@
+## 7.0.1
+
+* **fix: a loop that never calls `gfx_key()` was completely dead.** `SDL_PumpEvents`
+  appeared nowhere in the runtime - `fz_gfx_present` only called
+  `SDL_RenderPresent` and `fz_gfx_delay` is a bare `SDL_Delay`, so the event
+  queue was never drained. That froze `SDL_GetKeyboardState` (every
+  `gfx_key_down` / `key_held` false) and left `SDL_QUIT` unseen, so the window
+  could not even be closed with its own X button. A `while (!should_quit()) {
+  ... gfx_present(); gfx_delay(16); }` loop therefore ran forever and ignored
+  every input. `fz_gfx_present` now calls `SDL_PumpEvents()` and peeks for
+  `SDL_QUIT` with `SDL_PeepEvents(..., SDL_PEEKEVENT, ...)`, so key state is
+  fresh and the close button works while the event stays queued for `gfx_key()`.
+  `fz3d2` was unaffected (its `tick()` calls `gfx_key()` via `pressed()`), which
+  is why only hand-written `fz3d` loops hit this.
+
 ## 7.0.0
 
 * `lib/fz3d2.fz`: a friendly layer over `fz3d`. One `World` owns the window, the
