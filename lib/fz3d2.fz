@@ -21,7 +21,7 @@
 //
 // What that gives you for free, with no code:
 //   W A S D      walk        arrows   look around
-//   space        jump        mouse    look (hold a mouse button)
+//   space        jump        mouse    look (drag, or capture_mouse(true))
 //   escape/X     close       gravity, ground, wall sliding
 //
 // THE RULES, so you never have to remember the old ones:
@@ -177,7 +177,15 @@ overt skeleton World {
 	overt bool mouse_look;    // default true, active while a button is held
 	overt bool mouse_locked;  // true = pointer captured, look with plain movement
 	overt float turn_speed;   // arrow-key turn rate, radians per second
-	overt float mouse_sens;   // radians per pixel of mouse travel
+	// Mouse sensitivity, radians per pixel.  They are SIGNED: positive is the
+	// normal direction, negative inverts that axis.  Defaults are normal -
+	// move the mouse right and the view turns right, move it down and the
+	// view looks down.
+	//   w.mouse_sens_x = -0.0025;   // inverted yaw
+	//   w.mouse_sens_y = -0.0025;   // inverted pitch (flight-stick style)
+	//   w.mouse_sens_x = 0.0025; w.mouse_sens_y = 0.0012;  // uneven
+	overt float mouse_sens_x;
+	overt float mouse_sens_y;
 	overt float pitch_limit;  // how far up/down you may look, radians
 	overt bool auto_physics;  // tick() calls physics() for you, default true
 
@@ -232,7 +240,8 @@ overt skeleton World {
 		my.mouse_look = true;
 		my.mouse_locked = false;
 		my.turn_speed = 1.8;
-		my.mouse_sens = 0.0025;
+		my.mouse_sens_x = 0.0025;
+		my.mouse_sens_y = 0.0025;
 		my.pitch_limit = 1.5;
 		my.auto_physics = true;
 
@@ -795,15 +804,19 @@ overt skeleton World {
 		// plain movement turns the camera - no button, no screen edge.  With
 		// it off, the old behaviour: drag while a button is held.
 		if (my.mouse_look) {
+			// Camera yaw grows to the RIGHT (forward = sin(yaw), cos(yaw))
+			// and pitch grows DOWN, so a positive mouse delta maps straight
+			// onto a positive camera delta.  Invert an axis by negating its
+			// sensitivity.
 			if (my.mouse_locked) {
-				my.cam.yaw = my.cam.yaw - to_float(my.cv.mouse_dx()) * my.mouse_sens;
-				my.cam.pitch = my.cam.pitch + to_float(my.cv.mouse_dy()) * my.mouse_sens;
+				my.cam.yaw = my.cam.yaw + to_float(my.cv.mouse_dx()) * my.mouse_sens_x;
+				my.cam.pitch = my.cam.pitch + to_float(my.cv.mouse_dy()) * my.mouse_sens_y;
 			} else {
 				exists int mx = my.cv.mouse_x();
 				exists int myy = my.cv.mouse_y();
 				if (my.mouse_down()) {
-					my.cam.yaw = my.cam.yaw - to_float(mx - my.last_mx) * my.mouse_sens;
-					my.cam.pitch = my.cam.pitch + to_float(myy - my.last_my) * my.mouse_sens;
+					my.cam.yaw = my.cam.yaw + to_float(mx - my.last_mx) * my.mouse_sens_x;
+					my.cam.pitch = my.cam.pitch + to_float(myy - my.last_my) * my.mouse_sens_y;
 				}
 				my.last_mx = mx;
 				my.last_my = myy;
