@@ -278,6 +278,7 @@ checkerr e_generic_ambig "cannot tell what 'T' is"
 checkerr e_generic_clash "'T' is asked to be int and string" 
 checkclean t_contract $'5\n60'
 checkclean t_use $'8\n49\n25'
+checkclean t_global $'g2\ng12'
 checkclean t_trait $'[7] Rex says woof\n[3] Mog says meow\n[7] Rex says woof'
 checkclean t_choice $'circle 2\n12.56636\nrect 3x4\n12\npoint\n0'
 checkclean t_v2 $'ok\n12\n30\n30'

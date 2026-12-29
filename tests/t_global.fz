@@ -1,0 +1,20 @@
+overt int total = 0;
+hermetic string tag = "g";
+
+overt bump() : void {
+	total = total + 1;
+}
+
+overt main() : void {
+	bump();
+	bump();
+	println(tag + to_string(total));
+	late();
+	println(tag + to_string(total));
+}
+
+overt late() : void {
+	total = total + 10;
+}
+
+overt int tail = 5;

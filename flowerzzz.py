@@ -766,6 +766,9 @@ class Parser:
             if nxt[0] == 'ID' and (self.at('(', 2) or self.at('<', 2)):
                 self.adv()
                 return self.parse_function(vis)
+            if self.looks_like_global():
+                self.adv()
+                return self.parse_global(vis, visline)
             self.err("'%s' goes before a skeleton or a procedure, not before '%s'"
                      % (vis, nxt[1]),
                      help='visibility comes first: `%s skeleton Dog { ... }` or '
@@ -790,6 +793,39 @@ class Parser:
         node = self.parse_stmt()
         node['file'] = self.fname
         return {'t': 'Stmt', 'node': node}
+
+    def looks_like_global(self):
+        """`overt World w = new World(...);` - a variable that belongs to the
+        file rather than to one procedure.
+
+        Called with the cursor still on `overt`/`hermetic`. Tries to read a
+        type and a name, then puts the cursor back either way, so the error
+        for a genuinely bad visibility still points at what follows."""
+        save = self.i
+        try:
+            self.adv()
+            self.parse_type()
+            ok = self.tok()[0] == 'ID' and (self.at('=', 1) or self.at(';', 1))
+        except FzError:
+            ok = False
+        self.i = save
+        return ok
+
+    def parse_global(self, vis, visline):
+        """overt Type name = expr;  - one variable for the whole file."""
+        ty = self.parse_type()
+        if self.tok()[0] != 'ID':
+            self.err('a global needs a name: `%s int count = 0;`' % vis)
+        ncol = self.col()
+        nm = self.adv()[1]
+        init = None
+        if self.at('='):
+            self.adv()
+            init = self.parse_expr()
+        self.expect(';')
+        return {'t': 'Global', 'type': ty, 'name': nm, 'init': init,
+                'vis': vis, 'line': visline, 'col': ncol, 'ncol': ncol,
+                'file': self.fname}
 
     def parse_type(self):
         t = self.tok()
@@ -2427,6 +2463,7 @@ class Compiler:
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
         self.sk, self.fn, self.main = {}, {}, []
+        self.globals = {}        # name -> Global node: file-scope variables
         self.fn_over = {}       # name -> every overload, in source order
         self.tr = {}            # trait name -> declaration
         self.ch = {}            # choice name -> declaration
@@ -4235,6 +4272,12 @@ class Compiler:
                 it['overloads'] = len(ovs) + 1
                 ovs.append(it)
                 self.fn.setdefault(it['name'], it)
+            elif it['t'] == 'Global':
+                if it['name'] in self.globals:
+                    raise FzError("'%s' is declared twice" % it['name'], it['line'],
+                                  notes=['first one is on line %d'
+                                         % self.globals[it['name']]['line']])
+                self.globals[it['name']] = it
             else:
                 self.main.append(it['node'])
 
@@ -4260,6 +4303,9 @@ class Compiler:
         self.generic_methods = {}   # (skel, mname) -> (skel node, method node)
         self.spec_methods = {}      # key -> specialised method node (with cname)
         self.spec_queue = []        # (skelname, method node) awaiting emission
+        self.genv = Env()           # file-scope names every body can see
+        for g in self.globals.values():
+            self.genv.put(g['name'], g['type'])
         for s in self.sk.values(): body.extend(self.skel_bodies(s))
         self.queue = [f for f in self.all_fns() if not self.is_generic(f)]
         while self.queue:
@@ -4301,6 +4347,9 @@ class Compiler:
                         % (name, cstr(s), len(sbytes(s))))
         head.append('')
         head.extend(self.fwd_decls())
+        for g in self.globals.values():
+            head.append('static %s v_%s;   /* %s %s */'
+                        % (ctype(g['type']), g['name'], g['vis'], g['name']))
         for c in self.ch.values(): head.extend(self.choice_struct(c))
         for c in self.ch.values(): head.extend(self.choice_free(c))
         head.append('')
@@ -4525,6 +4574,14 @@ class Compiler:
             return False
         return params[idx][1] in h[key]
 
+    def emit_decl(self, node, ct, c):
+        """`T v_name = c;` for a local, or `v_name = c;` when the declaration
+        is a hoisted global whose storage already exists at file scope."""
+        if node.get('global'):
+            self.emit('%s = %s;' % ('v_' + node['name'], c))
+        else:
+            self.emit('%s v_%s = %s;' % (ct, node['name'], c))
+
     def begin_fn(self, ret, ctx, params=()):
         """Reset every per-function codegen table.
 
@@ -4559,7 +4616,7 @@ class Compiler:
         out = []
         self.begin_fn(m['ret'], (n, s), m['params'])
         self.curfile = s.get('file', self.fname)
-        env = Env(cls=n)
+        env = Env(self.genv, cls=n)
         env.vars['my'] = (('class', n), 'my')
         seen = set()
         for t, nm, ln in m['params']:
@@ -4605,7 +4662,7 @@ class Compiler:
 
         # constructor
         self.begin_fn(None, (n, s), self.ctor_params(s))
-        env = Env(cls=n)
+        env = Env(self.genv, cls=n)
         env.vars['my'] = (('class', n), 'my')
         for t, nm, _ in self.ctor_params(s):
             if nm in ('my',): raise FzError("a parameter cannot be called 'my'", s['line'])
@@ -4711,7 +4768,7 @@ class Compiler:
     def fn_body(self, f):
         self.begin_fn(f['ret'], None, f['params'])
         self.curfile = f.get('file', self.fname)
-        env = Env()
+        env = Env(self.genv)
         seen = set()
         for t, nm, ln in f['params']:
             if nm in seen: raise FzError("duplicate parameter '%s'" % nm, ln)
@@ -4731,8 +4788,17 @@ class Compiler:
     def main_body(self):
         self.begin_fn(None, None)
         self.curfile = self.fname
-        env = Env()
+        env = Env(self.genv)
         self.scopes = [[]]
+        # a global is declared at file scope, so here it only gets its value
+        for g in self.globals.values():
+            if g['init'] is None:
+                continue
+            self.curfile = g.get('file', self.fname)
+            self.stmt({'t': 'Exists', 'name': g['name'], 'type': g['type'],
+                       'init': g['init'], 'line': g['line'],
+                       'col': g.get('col', 0), 'global': True}, env)
+        self.curfile = self.fname
         for st in self.main:
             self.curfile = st.get('file', self.fname)
             self.stmt(st, env)
@@ -4842,14 +4908,14 @@ class Compiler:
                                                        detached=False, launch=True)
                         for ln in lines:
                             self.emit(ln)
-                        self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                        self.emit_decl(node, tt[2] + ' *', tv)
                     else:
                         c, tt, _ = self.expr(tsk, env)
                         self.need(c, tsk)
                         if tt[0] != 'task':
                             raise FzError("horseback(...) needs a procedure or a task",
                                           init['line'])
-                        self.emit('%s v_%s = %s;' % (ctype(tt), node['name'], c))
+                        self.emit_decl(node, ctype(tt), c)
                     env.put(node['name'], tt)
                     self.flush()
                     return
@@ -4863,7 +4929,7 @@ class Compiler:
                         how='horseback' if eager else 'a task')
                     for ln in lines:
                         self.emit(ln)
-                    self.emit('%s *v_%s = %s;' % (tt[2], node['name'], tv))
+                    self.emit_decl(node, tt[2] + ' *', tv)
                 else:
                     # already a task: taking one out of a task[] array, say
                     c, tt, _ = self.expr(init, env)
@@ -4874,20 +4940,20 @@ class Compiler:
                                       "task[], not from %s" % tname(tt), node['line'])
                     if is_owned(tt):
                         c = self.unborrow(c, tt, init, node['line'], 'another task')
-                    self.emit('%s v_%s = %s;' % (ctype(tt), node['name'], c))
+                    self.emit_decl(node, ctype(tt), c)
                 env.put(node['name'], tt)
                 self.flush()
                 return
             if node['init'] is None:
                 if t[0] == 'map':
-                    self.emit('FzMap *v_%s = fz_map_new(%s, %s);'
-                              % (node['name'], map_kkind(t), map_vkind(t)))
+                    self.emit_decl(node, 'FzMap *',
+                                   'fz_map_new(%s, %s)' % (map_kkind(t), map_vkind(t)))
                 elif t not in (('int',), ('bool',), ('float',),
                                ('uint',), ('uint64',), ('uint128',)):
                     raise FzError("a %s must be given a value when it exists" % tname(t), node['line'])
                 else:
-                    self.emit('%s v_%s = %s;' % (ctype(t), node['name'],
-                                                '0.0' if t == ('float',) else '0'))
+                    self.emit_decl(node, ctype(t),
+                                   '0.0' if t == ('float',) else '0')
             else:
                 c, ct, tmp = self.expr(node['init'], env, t)
                 self.need(c, node['init'])
@@ -4920,7 +4986,7 @@ class Compiler:
                 c = widen(c, ct, t)
                 if is_owned(t) and tmp is None:
                     c = self.unborrow(c, t, node['init'], node['line'], 'another variable')
-                self.emit('%s v_%s = %s;' % (ctype(t), node['name'], c))
+                self.emit_decl(node, ctype(t), c)
                 if tmp: self.escape(tmp)
             env.put(node['name'], t)
             if node.get('nocheck'):
@@ -7008,8 +7074,22 @@ class Auditor:
         # Top-level statements share ONE scope for the whole file. Resetting it
         # per statement made every variable look unused to every later statement.
         self.scopes = [{}]
+        # `overt`/`hermetic` globals belong to the file, not to the line they
+        # are written on: declare every one of them before any body is walked,
+        # so a procedure above the global can still use it.
+        self.global_names = {}
+        for it in self.items:
+            if it['t'] != 'Global':
+                continue
+            self.curfile = it.get('file', self.fname)
+            self.global_names[it['name']] = self.curfile
+            self.walk_stmt({'t': 'Exists', 'name': it['name'], 'type': it['type'],
+                            'init': it['init'], 'line': it['line'],
+                            'col': it.get('col', 0)})
         for it in self.items:
             self.curfile = it.get('file', self.fname)
+            if it['t'] == 'Global':
+                continue
             if it['t'] == 'Function':
                 saved = self.scopes
                 self.walk_block(it['body'], params=[p[1] for p in it['params']],
@@ -7124,6 +7204,9 @@ class Auditor:
             return
         for outer in self.scopes[:-1]:
             if name in outer:
+                if (name in getattr(self, 'global_names', {})
+                        and self.global_names[name] != self.curfile):
+                    break        # another file's global - shadowing it is normal
                 self.note('warn', line, self.col_of(line, name, col),
                           "'%s' shadows the '%s' declared on line %d"
                           % (name, name, outer[name][0]),
