@@ -25,7 +25,7 @@ NEVER = {'assignments', 'dist', '.git', '__pycache__', '.vscode', '.idea'}
 # the release: everything, for users and for testing
 FILES = [
     'fz', 'flowerzzz.py', 'fzsearch.py', 'fzfmt.py', 'index.json', 'Makefile',
-    'README.md', 'CHANGELOG.md', 'playground2beta.html',
+    'README.md', 'CHANGELOG.md', 'playground.html',
 ]
 DIRS = ['lib', 'man', 'runtime', 'editor', 'playground',
         'examples', 'tests', 'docs', 'tools']
