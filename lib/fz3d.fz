@@ -914,6 +914,16 @@ overt skeleton Renderer {
 		exists float inv_area = 1.0 / area;
 		exists int w = my.width;
 
+		// Depth is 1/z in screen space, not z.  Interpolating z linearly
+		// across a triangle that runs away from the camera (a floor, a long
+		// path quad) overestimates it by 15-20x in the middle, so two surfaces
+		// a few centimetres apart fight over the z-buffer and the one on top
+		// loses in patches.  This is the same form the textured rasterizer
+		// below already uses.
+		exists float iz0 = 1.0 / z0;
+		exists float iz1 = 1.0 / z1;
+		exists float iz2 = 1.0 / z2;
+
 		// Edge step deltas so we only add instead of multiplying per pixel
 		exists float dy0 = (y1 - y2) * inv_area;
 		exists float dy1 = (y2 - y0) * inv_area;
@@ -937,13 +947,16 @@ overt skeleton Renderer {
 				exists bool drew = false;
 
 				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
-					exists float depth = w0 * z0 + w1 * z1 + w2 * z2;
-					exists int idx = row_off + px;
-					if (depth < my.zbuf[idx]) {
-						my.zbuf[idx] = depth;
-						drew = true;
-						if (span_start < 0) {
-							span_start = px;
+					exists float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+					if (iz > 0.0) {
+						exists float depth = 1.0 / iz;
+						exists int idx = row_off + px;
+						if (depth < my.zbuf[idx]) {
+							my.zbuf[idx] = depth;
+							drew = true;
+							if (span_start < 0) {
+								span_start = px;
+							}
 						}
 					}
 				}
