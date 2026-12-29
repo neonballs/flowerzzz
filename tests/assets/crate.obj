@@ -1,0 +1,22 @@
+# crate.obj - a cube: six quads, two groups, two materials.
+mtllib crate.mtl
+
+o frame
+usemtl wood
+v -1 -1 -1
+v  1 -1 -1
+v  1 -1  1
+v -1 -1  1
+v -1  1 -1
+v  1  1 -1
+v  1  1  1
+v -1  1  1
+# bottom, top
+f 1 2 3 4
+f 5 8 7 6
+# front, back
+f 4 3 7 8
+f 2 1 5 6
+# right, left
+f 3 2 6 7
+f 1 4 8 5

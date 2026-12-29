@@ -1,0 +1,84 @@
+// t_fz3d2_mesh - fz3d2 meshes: load, fit, place, collide, draw.
+// Runs with SDL_VIDEODRIVER=offscreen, fixed frame count, no input needed.
+
+use "../lib/fz3d2.fz";
+
+overt main() : void {
+	exists World w = new World(320, 200, "t_fz3d2_mesh");
+	if (!w.alive) { println("NO WINDOW"); return; }
+
+	// --- a missing file is a polite -1, not a crash ------------------------
+	println(to_string(w.add_mesh("nope/nothing.obj", 255, 0, 0)));
+	println(to_string(w.add_prop(-1, 0.0, 0.0, 0.0, 1.0)));
+
+	// --- loading: crate.obj is a cube, 12 triangles ------------------------
+	exists int crate = w.add_mesh("tests/assets/crate.obj", 190, 140, 90);
+	println(to_string(crate) + " " + to_string(w.meshes.len));
+	println(to_string(w.meshes[crate].tri_count()));
+
+	// --- fitting: longest side becomes 2.0, centred on the origin ----------
+	exists int house = w.add_mesh_fit("tests/assets/crate.obj", 2.0, 200, 200, 210);
+	exists Bounds bd = w.meshes[house].bounds();
+	println(to_string(bd.longest()));
+	println(to_string(bd.center_x()) + " " + to_string(bd.center_y()) + " " + to_string(bd.center_z()));
+	free(bd);
+
+	// --- placing: one mesh, two props --------------------------------------
+	exists int p0 = w.add_prop(crate, 3.0, 1.0, 0.0, 1.0);
+	exists int p1 = w.add_prop(house, -3.0, 1.0, 0.0, 1.0);
+	println(to_string(p0) + " " + to_string(p1) + " " + to_string(w.props.len));
+	println(to_string(w.props[p0].solid));
+
+	// --- the prop is plain numbers; the collider follows -------------------
+	w.props[p0].y = 2.0;
+	w.tick();
+	println(to_string(w.prop_solids[p0].y));
+	w.move_prop(p0, 0.0, -1.0, 0.5);
+	w.tick();
+	println(to_string(w.props[p0].y) + " " + to_string(w.props[p0].z) + " " + to_string(w.prop_solids[p0].z));
+
+	// --- add_model: load + fit + place in one call --------------------------
+	exists int model_id = w.add_model("tests/assets/crate.obj", 0.0, 0.5, 4.0, 1.0, 120, 160, 220);
+	println(to_string(model_id) + " " + to_string(w.props.len) + " " + to_string(w.props[model_id].scale));
+
+	// --- colliders: make the model solid and stand on it --------------------
+	w.set_prop_box(model_id, 0.5, 0.5, 0.5);
+	println(to_string(w.props[model_id].solid) + " " + to_string(w.props[model_id].hw));
+	w.teleport(0.0, 3.0, 4.0);
+	exists int n = 0;
+	while (w.tick()) {
+		w.show();
+		n++;
+		if (n >= 60) { break; }
+	}
+	// landed on top of the prop: 0.5 half height + 0.4 player half height
+	println(to_string(w.on_ground) + " " + to_string(w.player.y));
+
+	// solid = false turns the collider off without hiding the model
+	w.props[model_id].solid = false;
+	w.tick();
+	println(to_string(w.prop_solids[model_id].y));
+	w.props[model_id].solid = true;
+
+	// --- per-frame draw, trigger box, distance, hex sky, elapsed -----------
+	w.draw_mesh(crate, 0.0, 1.0, 2.0, 0.5, 0.7);
+	w.draw_mesh(-1, 0.0, 0.0, 0.0, 1.0, 0.0);
+	println(to_string(w.overlaps_player(0.0, 1.0, 4.0, 1.0, 1.0, 1.0)));
+	println(to_string(w.overlaps_player(99.0, 1.0, 4.0, 1.0, 1.0, 1.0)));
+	println(to_string(w.dist_to_player(0.0, w.player.y, 4.0)));
+
+	exists int id = w.add_box(1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 10, 200, 30);
+	w.move_box(id, 1.0, 0.0, 0.0);
+	w.place_box(id, 5.0, 0.5, 5.0);
+	w.tick();
+	println(to_string(w.boxes[id].x) + " " + to_string(w.boxes[id].z));
+
+	w.set_sky_hex(0x203040);
+	println(to_string(w.sky_r) + " " + to_string(w.sky_g) + " " + to_string(w.sky_b));
+	println(to_string(w.elapsed > 0.0));
+
+	w.show();
+	w.close();
+	free(w);
+	println("done");
+}

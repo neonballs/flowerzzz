@@ -42,6 +42,7 @@
 
 use "gfx.fz";
 use "fz3d.fz";
+use "fsx.fz";
 
 // ===========================================================================
 // keys - names instead of numbers
@@ -110,6 +111,45 @@ overt skeleton Box {
 }
 
 // ===========================================================================
+// Prop - one mesh in the world: where it is, how it is turned, how big
+// ===========================================================================
+
+// A box is a box. A Prop is any mesh: an .obj, an .stl, a cube from the pool.
+// Same deal as Box - plain numbers you write, and the World reads them back.
+// `mesh` is an index into w.meshes, handed to you by w.add_mesh()/w.add_model().
+overt skeleton Prop {
+	overt float x;
+	overt float y;
+	overt float z;
+	overt float rx;
+	overt float ry;
+	overt float rz;
+	overt float scale;
+	overt int mesh;
+	overt bool visible;
+	overt bool solid;
+	overt float hw;   // collider half extents, in world units
+	overt float hh;
+	overt float hd;
+
+	overt Prop(int m, float px, float py, float pz, float ps) {
+		my.mesh = m;
+		my.x = px;
+		my.y = py;
+		my.z = pz;
+		my.rx = 0.0;
+		my.ry = 0.0;
+		my.rz = 0.0;
+		my.scale = ps;
+		my.visible = true;
+		my.solid = false;
+		my.hw = 0.0;
+		my.hh = 0.0;
+		my.hd = 0.0;
+	}
+}
+
+// ===========================================================================
 // World - the window, the camera, the body, the gravity, the whole lot
 // ===========================================================================
 
@@ -156,6 +196,10 @@ overt skeleton World {
 	overt Mesh[] mesh_pool;   // one cube per distinct colour, built on demand
 	overt int[] mesh_rgb;     // the packed colour key for each pool entry
 	overt Box scratch;        // reused by draw_box(), so it allocates nothing
+	overt Mesh[] meshes;      // every mesh loaded by add_mesh()/add_model()
+	overt Prop[] props;       // every mesh instance added by add_prop()/add_model()
+	overt Entity3D[] prop_solids; // one collider per prop, same index, owned here
+	overt float elapsed;      // seconds since the World was built
 	overt Entity3D scratch_e; // reused by the drawer, ditto
 
 	overt int last_ms;
@@ -202,6 +246,10 @@ overt skeleton World {
 		my.solids = [];
 		my.mesh_pool = [];
 		my.mesh_rgb = [];
+		my.meshes = [];
+		my.props = [];
+		my.prop_solids = [];
+		my.elapsed = 0.0;
 		my.scratch = new Box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 255, 255, 255);
 		my.scratch_e = new Entity3D(0.0, 0.0, 0.0);
 
@@ -297,6 +345,23 @@ overt skeleton World {
 	// Moves the body by a velocity in units per SECOND and slides it along
 	// whatever it hits. Returns true if the vertical move was blocked, which
 	// is how landing is detected.
+	// Moves the body by (ax, ay, az) in world units and slides it along every
+	// collider - boxes and props alike. Axis by axis, same order as
+	// move_and_slide: X, then Z, then Y.
+	overt slide_all(float ax, float ay, float az) : void {
+		my.player.x = my.player.x + ax;
+		forall s in my.solids { push_out_of(my.player, s); }
+		forall s in my.prop_solids { push_out_of(my.player, s); }
+
+		my.player.z = my.player.z + az;
+		forall s in my.solids { push_out_of(my.player, s); }
+		forall s in my.prop_solids { push_out_of(my.player, s); }
+
+		my.player.y = my.player.y + ay;
+		forall s in my.solids { push_out_of(my.player, s); }
+		forall s in my.prop_solids { push_out_of(my.player, s); }
+	}
+
 	overt move_player(float vx, float vy, float vz) : bool {
 		exists float d = my.dt;
 		exists float ax = vx * d;
@@ -304,7 +369,7 @@ overt skeleton World {
 		exists float az = vz * d;
 
 		exists float y0 = my.player.y;
-		move_and_slide(my.player, ax, ay, az, my.solids);
+		my.slide_all(ax, ay, az);
 		exists float want = y0 + ay;
 		exists bool blocked = abs(my.player.y - want) > 0.0001;
 
@@ -423,6 +488,177 @@ overt skeleton World {
 			my.solids[i].half_h = my.boxes[i].h * 0.5;
 			my.solids[i].half_d = my.boxes[i].d * 0.5;
 		}
+		for (exists int i = 0; i < my.props.len; i++) {
+			if (my.props[i].solid) {
+				my.prop_solids[i].x = my.props[i].x;
+				my.prop_solids[i].y = my.props[i].y;
+				my.prop_solids[i].z = my.props[i].z;
+			} else {
+				my.prop_solids[i].x = 0.0;
+				my.prop_solids[i].y = -100000.0;
+				my.prop_solids[i].z = 0.0;
+			}
+			my.prop_solids[i].half_w = my.props[i].hw;
+			my.prop_solids[i].half_h = my.props[i].hh;
+			my.prop_solids[i].half_d = my.props[i].hd;
+		}
+	}
+
+	// =======================================================================
+	// meshes - anything that is not a box
+	// =======================================================================
+
+	// Loads an .obj or .stl and keeps it in the World. Returns a mesh id to
+	// hand to add_prop(), or -1 if the file could not be read. A mesh is
+	// geometry, not a thing in the world: load it once, place it many times.
+	//   exists int crate = w.add_mesh("assets/crate.obj", 190, 140, 90);
+	//   exists int id = w.add_prop(crate, 0.0, 0.5, 3.0, 1.0);
+	overt add_mesh(string path, int r, int g, int b) : int {
+		if (!is_file(path)) { return -1; }
+		if (path.ends_with(".stl") || path.ends_with(".STL")) {
+			exists Model st = load_stl(path, r, g, b);
+			return my.push_model(st, r, g, b);
+		}
+		exists Model md = load_model(path, r, g, b);
+		return my.push_model(md, r, g, b);
+	}
+
+	// Takes the mesh out of a freshly loaded Model, tints it, and puts it in
+	// the pool. The Model itself is freed here - nothing leaks back to you.
+	overt push_model(Model md, int r, int g, int b) : int {
+		if (md.tri_count() == 0) {
+			free(md);
+			return -1;
+		}
+		md.mesh.tint(r, g, b);
+		exists Mesh m = md.take_mesh();
+		free(md);
+		my.meshes.push(m);
+		return my.meshes.len - 1;
+	}
+
+	// Same as add_mesh(), but normalised: centred on the origin and scaled so
+	// its longest side is `size` world units. Use this when you do not know
+	// what units the file was authored in. Then prop.scale = 1 is the size
+	// you asked for.
+	overt add_mesh_fit(string path, float size, int r, int g, int b) : int {
+		exists int id = my.add_mesh(path, r, g, b);
+		if (id < 0) { return -1; }
+		if (size > 0.0) {
+			my.meshes[id].recenter();
+			my.meshes[id].rescale(size);
+		}
+		return id;
+	}
+
+	// Puts a loaded mesh in the world at (x, y, z) with a uniform scale.
+	// It is drawn every frame by show(); it does NOT collide until you call
+	// set_prop_box(). Returns its index in w.props:
+	//   exists int id = w.add_prop(crate, 0.0, 0.5, 3.0, 1.0);
+	//   w.props[id].ry = 1.2;            // spin it, drawn next frame
+	//   w.props[id].y = 2.0;             // move it, collider follows
+	overt add_prop(int mesh, float x, float y, float z, float scale) : int {
+		if (mesh < 0 || mesh >= my.meshes.len) { return -1; }
+		my.props.push(new Prop(mesh, x, y, z, scale));
+		my.prop_solids.push(new Entity3D(x, y, z));
+		return my.props.len - 1;
+	}
+
+	// Load, fit, and place in one call - the shortest way to get a model into
+	// the world. `size` is the longest side in world units (0 = leave the
+	// file's own scale alone). Returns the prop id.
+	//   exists int house = w.add_model("assets/house.obj", 4.0, 0.0, 8.0, 3.0, 200, 200, 210);
+	overt add_model(string path, float x, float y, float z, float size, int r, int g, int b) : int {
+		exists int mesh = my.add_mesh_fit(path, size, r, g, b);
+		if (mesh < 0) { return -1; }
+		return my.add_prop(mesh, x, y, z, 1.0);
+	}
+
+	// Gives a prop an axis-aligned collider with the given half extents.
+	// Call it once after placing; after that the body bumps into it and
+	// prop.solid = false turns the collider off without hiding the model.
+	overt set_prop_box(int id, float hw, float hh, float hd) : void {
+		my.props[id].hw = hw;
+		my.props[id].hh = hh;
+		my.props[id].hd = hd;
+		my.props[id].solid = true;
+	}
+
+	// Draws a loaded mesh for THIS frame only, at (x, y, z), scaled, spun by
+	// `yaw` radians. Not stored, not solid. For bullets, coins, effects.
+	overt draw_mesh(int mesh, float x, float y, float z, float scale, float yaw) : void {
+		if (mesh < 0 || mesh >= my.meshes.len) { return; }
+		my.scratch_e.x = x;
+		my.scratch_e.y = y;
+		my.scratch_e.z = z;
+		my.scratch_e.rx = 0.0;
+		my.scratch_e.ry = yaw;
+		my.scratch_e.rz = 0.0;
+		my.scratch_e.sx = scale;
+		my.scratch_e.sy = scale;
+		my.scratch_e.sz = scale;
+		my.scratch_e.draw(my.ren, my.meshes[mesh], my.cam);
+	}
+
+	overt paint_prop(int i) : void {
+		my.scratch_e.x = my.props[i].x;
+		my.scratch_e.y = my.props[i].y;
+		my.scratch_e.z = my.props[i].z;
+		my.scratch_e.rx = my.props[i].rx;
+		my.scratch_e.ry = my.props[i].ry;
+		my.scratch_e.rz = my.props[i].rz;
+		my.scratch_e.sx = my.props[i].scale;
+		my.scratch_e.sy = my.props[i].scale;
+		my.scratch_e.sz = my.props[i].scale;
+		my.scratch_e.draw(my.ren, my.meshes[my.props[i].mesh], my.cam);
+	}
+
+	// =======================================================================
+	// small conveniences - the one-liners you would otherwise keep writing
+	// =======================================================================
+
+	// Move a box by a delta, in one line, collider included.
+	overt move_box(int id, float dx, float dy, float dz) : void {
+		my.boxes[id].x = my.boxes[id].x + dx;
+		my.boxes[id].y = my.boxes[id].y + dy;
+		my.boxes[id].z = my.boxes[id].z + dz;
+	}
+
+	overt place_box(int id, float x, float y, float z) : void {
+		my.boxes[id].x = x;
+		my.boxes[id].y = y;
+		my.boxes[id].z = z;
+	}
+
+	overt move_prop(int id, float dx, float dy, float dz) : void {
+		my.props[id].x = my.props[id].x + dx;
+		my.props[id].y = my.props[id].y + dy;
+		my.props[id].z = my.props[id].z + dz;
+	}
+
+	// Is the player's body inside this box of space? Use it for triggers,
+	// pickups, doors - anything you do not want to physically block.
+	//   if (w.overlaps_player(4.0, 1.0, 8.0, 0.5, 1.0, 0.5)) { ... }
+	overt overlaps_player(float x, float y, float z, float hw, float hh, float hd) : bool {
+		if (abs(my.player.x - x) > (my.player.half_w + hw)) { return false; }
+		if (abs(my.player.y - y) > (my.player.half_h + hh)) { return false; }
+		if (abs(my.player.z - z) > (my.player.half_d + hd)) { return false; }
+		return true;
+	}
+
+	// Straight-line distance from the player's body to a point.
+	overt dist_to_player(float x, float y, float z) : float {
+		exists float dx = my.player.x - x;
+		exists float dy = my.player.y - y;
+		exists float dz = my.player.z - z;
+		return sqrt(dx * dx + dy * dy + dz * dz);
+	}
+
+	// set_sky() with a single hex number, if you think in hex.
+	overt set_sky_hex(int rgb) : void {
+		my.sky_r = (rgb >> 16) & 255;
+		my.sky_g = (rgb >> 8) & 255;
+		my.sky_b = rgb & 255;
 	}
 
 	// =======================================================================
@@ -522,6 +758,7 @@ overt skeleton World {
 		}
 		my.last_ms = now;
 		my.frames = my.frames + 1;
+		if (my.frames > 1) { my.elapsed = my.elapsed + my.dt; }
 		if (my.dt > 0.1) { my.dt = 0.1; }
 		if (my.dt <= 0.0) { my.dt = 0.016; }
 
@@ -565,6 +802,9 @@ overt skeleton World {
 	overt show() : void {
 		for (exists int i = 0; i < my.boxes.len; i++) {
 			if (my.boxes[i].visible) { my.paint_box(i); }
+		}
+		for (exists int i = 0; i < my.props.len; i++) {
+			if (my.props[i].visible) { my.paint_prop(i); }
 		}
 		my.cv.present();
 		if (my.frame_ms > 0) { my.cv.delay(my.frame_ms); }

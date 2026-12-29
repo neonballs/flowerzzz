@@ -1537,6 +1537,72 @@ every frame, so the picture and the physics cannot drift apart. That also means
 `w.boxes[id].solid = false` parks the collider at `y = -100000` rather than
 removing it — indices never shift, so an id you saved stays good forever.
 
+### Meshes: everything that is not a box
+
+A `Box` is a box. A **`Prop`** is any mesh — an `.obj` or an `.stl` — placed in
+the world. Same deal as a box: plain numbers you write, and `tick()` copies them
+onto a collider for you.
+
+```java
+exists int crate = w.add_mesh("assets/crate.obj", 190, 140, 90);  // load once
+exists int id    = w.add_prop(crate, 0.0, 0.5, 3.0, 1.0);         // place it
+w.props[id].ry   = 0.8;        // spin it; drawn next frame
+w.props[id].y    = 2.0;        // move it; the collider follows
+```
+
+| call | notes |
+|---|---|
+| `w.add_mesh(path, r, g, b)` | load `.obj` or `.stl`, tint it, return a mesh id (`-1` if unreadable) |
+| `w.add_mesh_fit(path, size, r, g, b)` | the same, recentred and scaled so its longest side is `size` |
+| `w.add_prop(mesh, x, y, z, scale)` | put a mesh in the world; returns the prop id in `w.props` |
+| `w.add_model(path, x, y, z, size, r, g, b)` | load + fit + place in one call — the shortest path |
+| `w.set_prop_box(id, hw, hh, hd)` | give the prop a collider, **half** extents, and make it solid |
+| `w.draw_mesh(mesh, x, y, z, scale, yaw)` | one mesh **for this frame only** — not stored, not solid |
+| `w.move_prop(id, dx, dy, dz)` | nudge a prop by a delta |
+
+A mesh is **geometry, not a thing in the world**: load it once, place it as many
+times as you like. Props are **not solid** until `set_prop_box()` gives them a
+collider — then the body bumps into them and slides along them exactly like a
+box. `w.props[id].solid = false` turns the collider off without hiding the model,
+and `w.props[id].visible = false` hides it without turning the collider off.
+
+`add_mesh_fit` and `add_model` normalise the file: centred on the origin, longest
+side scaled to `size` world units. Use them when you do not know what units the
+file was authored in — then a prop's `scale` of `1.0` is the size you asked for.
+`add_mesh` leaves the geometry exactly as authored, in its own units.
+
+```java
+exists int house = w.add_model("assets/house.obj", 0.0, 0.0, 8.0, 3.0, 200, 200, 210);
+w.set_prop_box(house, 1.5, 1.5, 1.5);   // now you can walk into it
+
+while (w.tick()) {
+    w.draw_mesh(crate, 0.0, 1.0, 2.0, 0.5, 0.7);   // a floating coin, per frame
+    w.show();
+}
+```
+
+`show()` draws every visible box first, then every visible prop. Props do not
+have their own colour field — the tint is baked into the mesh when it is loaded,
+so one mesh is one colour; load the file again for a different colour.
+
+### One-liners you would otherwise keep writing
+
+| call | notes |
+|---|---|
+| `w.move_box(id, dx, dy, dz)` / `w.place_box(id, x, y, z)` | move a box by a delta or straight to a point |
+| `w.move_prop(id, dx, dy, dz)` | move a prop by a delta |
+| `w.overlaps_player(x, y, z, hw, hh, hd)` | is the body inside this box of space? **half** extents — triggers, pickups, doors |
+| `w.dist_to_player(x, y, z)` | straight-line distance from the body to a point |
+| `w.set_sky_hex(0x203040)` | `set_sky()` from one hex number |
+| `w.elapsed` | seconds since the World was built |
+| `w.slide_all(ax, ay, az)` | move the body a raw delta and slide along every collider, boxes and props alike |
+
+```java
+if (w.overlaps_player(4.0, 1.0, 8.0, 0.5, 1.0, 0.5)) {
+    w.set_sky_hex(0x88aa33);          // you walked into the trigger
+}
+```
+
 ### Drawing
 
 | call | notes |
@@ -1565,7 +1631,7 @@ while (w.tick()) {
 Colours are `0..255` ints and the cube mesh for each colour is built once and
 cached, so drawing a hundred boxes of three colours makes three meshes. There is
 **nothing to free** — you never receive a `Mesh`, a `Mat4` or a `Vec3` from this
-library, and `free(w)` releases all of it.
+library, and `free(w)` releases all of it, loaded meshes included.
 
 ### Input: names, not numbers
 
@@ -2316,7 +2382,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
 fz3d.fz       3D engine in one file: rasterizer, textures, camera, collision, HUD, .obj/.stl (needs --gfx)
-fz3d2.fz      the friendly layer over fz3d: one World = window + camera + player + physics + boxes
+fz3d2.fz      the friendly layer over fz3d: one World = window + camera + player + physics + boxes + meshes
 audiox.fz     audio: oscillators, ADSR, low/high-pass, echo, mixing, 16-bit WAV read/write
 fzparticles.fz particle system for fz3d: emit/burst/cone, gravity+drag, additive glow (needs --gfx)
 ```
