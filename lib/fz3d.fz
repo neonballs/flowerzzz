@@ -984,7 +984,7 @@ overt skeleton Renderer {
 	overt project_and_draw_tri(Vec3 v0, Vec3 v1, Vec3 v2, int r, int g, int b) : void {
 		exists float half_w = to_float(my.width) * 0.5;
 		exists float half_h = to_float(my.height) * 0.5;
-		exists float aspect = to_float(my.height) / to_float(my.width);
+		exists float aspect = to_float(my.width) / to_float(my.height);
 
 		exists float sx0 = (v0.x * my.fov * aspect / v0.z + 1.0) * half_w;
 		exists float sy0 = (1.0 - v0.y * my.fov / v0.z) * half_h;
@@ -1212,60 +1212,13 @@ overt skeleton Renderer {
 		float x2, float y2, float iz2, float uz2, float vz2,
 		Texture tex, int r, int g, int b
 	) : void {
-		exists float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-		if (abs(area) < 0.0001) { return; }
-		exists float inv_area = 1.0 / area;
-
-		exists int min_x = to_int(clamp(floor(min(x0, min(x1, x2))), 0.0, to_float(my.width - 1)));
-		exists int max_x = to_int(clamp(ceil(max(x0, max(x1, x2))), 0.0, to_float(my.width - 1)));
-		exists int min_y = to_int(clamp(floor(min(y0, min(y1, y2))), 0.0, to_float(my.height - 1)));
-		exists int max_y = to_int(clamp(ceil(max(y0, max(y1, y2))), 0.0, to_float(my.height - 1)));
-
-		// w0 and w1 are linear in (fx, fy), so step them across the row
-		// instead of rebuilding two cross products per pixel.
-		exists float d0x = (y1 - y2) * inv_area;
-		exists float d0y = (x2 - x1) * inv_area;
-		exists float d1x = (y2 - y0) * inv_area;
-		exists float d1y = (x0 - x2) * inv_area;
-
-		exists float start_fx = to_float(min_x) + 0.5;
-		exists float start_fy = to_float(min_y) + 0.5;
-		exists float row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
-		exists float row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
-
-		exists int w = my.width;
-
-		for (exists int py = min_y; py <= max_y; py++) {
-			exists float w0 = row_w0;
-			exists float w1 = row_w1;
-			exists int row_off = py * w;
-
-			for (exists int px = min_x; px <= max_x; px++) {
-				exists float w2 = 1.0 - w0 - w1;
-				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
-					exists float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
-					if (iz > 0.0) {
-						exists float depth = 1.0 / iz;
-						exists int idx = row_off + px;
-						if (depth < my.zbuf[idx]) {
-							my.zbuf[idx] = depth;
-							exists float u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
-							exists float v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
-							exists int c = tex.sample(u, v);
-							exists int rr = (tex_red(c) * r) / 255;
-							exists int gg = (tex_green(c) * g) / 255;
-							exists int bb = (tex_blue(c) * b) / 255;
-							my.fb[idx] = pack_rgb(rr, gg, bb) | my.fb_opaque;
-						}
-					}
-				}
-				w0 = w0 + d0x;
-				w1 = w1 + d1x;
-			}
-
-			row_w0 = row_w0 + d0y;
-			row_w1 = row_w1 + d1y;
-		}
+		// the scan-convert itself lives in the runtime (fz_gfx_tri_tex) so the
+		// inner pixel loop runs as C instead of checked array accesses
+		gfx_tri_tex(my.fb, my.zbuf, my.width, my.height,
+			x0, y0, iz0, uz0, vz0,
+			x1, y1, iz1, uz1, vz1,
+			x2, y2, iz2, uz2, vz2,
+			tex.pixels, tex.width, tex.height, tex.wrap, r, g, b);
 	}
 
 	// Projects and rasterizes one already-clipped view-space triangle with
@@ -1278,7 +1231,7 @@ overt skeleton Renderer {
 	) : void {
 		exists float half_w = to_float(my.width) * 0.5;
 		exists float half_h = to_float(my.height) * 0.5;
-		exists float aspect = to_float(my.height) / to_float(my.width);
+		exists float aspect = to_float(my.width) / to_float(my.height);
 		exists float pf = my.fov * aspect;
 		exists float qf = my.fov;
 
@@ -1423,6 +1376,16 @@ overt skeleton Renderer {
 	}
 
 	// Hands the finished framebuffer to SDL in one call and blanks it again.
+	// --- post-processing on the internal framebuffer -----------------------
+	// Same look as the gfx_post_* runtime chain (quarter-res bloom, vignette,
+	// contrast, saturation) but run on my.fb *before* the upscale blit, so a
+	// 1080p window only pays for 540p of post work and there is no GPU->CPU
+	// readback per frame.  Call it right before fb_flush().
+
+	overt post_fx(float vig, float contrast, float sat, float bloom_amt) : void {
+		gfx_post_fb(my.fb, my.width, my.height, vig, contrast, sat, bloom_amt);
+	}
+
 	overt fb_flush() : void {
 		gfx_blit(my.fb, my.width, my.height);
 		my.fb.fill(0);

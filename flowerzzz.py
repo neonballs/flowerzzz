@@ -2012,6 +2012,12 @@ STDLIB = {
 
     # ---- post-processing (runtime: the fz_post_* block) -------------------
     'gfx_blend':          {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_blend(%s)'},
+    'gfx_post_fb':        {'args': [('array', ('int',)), ('int',), ('int',), ('float',), ('float',), ('float',), ('float',)],
+                          'ret': ('void',),
+                          'tmpl': 'fz_gfx_post_fb(%s, %s, %s, (float)%s, (float)%s, (float)%s, (float)%s)'},
+    'gfx_tri_tex':        {'args': [('array', ('int',)), ('array', ('float',)), ('int',), ('int',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('array', ('int',)), ('int',), ('int',), ('int',), ('int',), ('int',), ('int',)],
+                          'ret': ('void',),
+                          'tmpl': 'fz_gfx_tri_tex(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
     'gfx_post_capture':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_post_capture()'},
     'gfx_post_present':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_post_present()'},
     'gfx_post_bloom':     {'args': [('int',), ('int',), ('float',)], 'ret': ('void',),

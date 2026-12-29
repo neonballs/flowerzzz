@@ -2513,6 +2513,235 @@ static SDL_Texture *fz_fb_tex = NULL;
 static Uint32      *fz_fb_tmp = NULL;
 static int          fz_fb_w = 0, fz_fb_h = 0;
 
+/* ---- post on a caller-owned CPU framebuffer ------------------------------
+   The gfx_post_* chain works on the window backbuffer (and pays for a
+   GPU->CPU readback every frame).  This runs the same recipe - quarter-res
+   bloom, vignette, contrast, saturation - on an int[] the caller already
+   owns, so a game can post at its internal resolution and then blit once.
+   Pixels that are 0 are left alone (0 means "untouched" to gfx_blit). */
+static float *fz_pfb_bl  = NULL;
+static float *fz_pfb_tmp = NULL;
+static int    fz_pfb_cap = 0;
+
+static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
+                           double vig, double contrast, double sat, double bloom) {
+    int sw, sh, n3, x, y, i, k;
+    int *d;
+    float *bl, *tmp;
+    if (!fb || !fb->d || w < 8 || h < 8) return;
+    if (fb->len < w * h) return;
+    d = fb->d;
+    sw = (w + 3) / 4;
+    sh = (h + 3) / 4;
+    n3 = sw * sh * 3;
+    if (fz_pfb_cap < n3) {
+        free(fz_pfb_bl); free(fz_pfb_tmp);
+        fz_pfb_bl  = (float *)malloc((size_t)n3 * sizeof(float));
+        fz_pfb_tmp = (float *)malloc((size_t)n3 * sizeof(float));
+        fz_pfb_cap = (fz_pfb_bl && fz_pfb_tmp) ? n3 : 0;
+        if (!fz_pfb_cap) return;
+    }
+    bl = fz_pfb_bl; tmp = fz_pfb_tmp;
+
+    /* bright pass: 4x box downsample, threshold on the brightest channel */
+    for (y = 0; y < sh; y++) {
+        for (x = 0; x < sw; x++) {
+            float rr = 0.0f, gg = 0.0f, bb = 0.0f, cnt = 0.0f, mx, t = 0.0f;
+            for (k = 0; k < 4; k++) {
+                int py = y * 4 + k;
+                if (py >= h) break;
+                for (i = 0; i < 4; i++) {
+                    int px = x * 4 + i, c;
+                    if (px >= w) break;
+                    c = d[py * w + px];
+                    rr += (float)((c >> 16) & 255);
+                    gg += (float)((c >> 8) & 255);
+                    bb += (float)(c & 255);
+                    cnt += 1.0f;
+                }
+            }
+            if (cnt > 0.0f) { rr /= cnt; gg /= cnt; bb /= cnt; }
+            mx = rr > gg ? rr : gg;
+            if (bb > mx) mx = bb;
+            if (mx > 232.0f) { t = (mx - 232.0f) / 23.0f; if (t > 1.0f) t = 1.0f; }
+            i = (y * sw + x) * 3;
+            bl[i] = rr * t; bl[i + 1] = gg * t; bl[i + 2] = bb * t;
+        }
+    }
+
+    /* two separable box blurs, radius 2 at quarter res */
+    for (k = 0; k < 2; k++) {
+        for (y = 0; y < sh; y++) {
+            for (x = 0; x < sw; x++) {
+                float rr = 0.0f, gg = 0.0f, bb = 0.0f;
+                for (i = -2; i <= 2; i++) {
+                    int xx = (k == 0) ? x + i : x;
+                    int yy = (k == 0) ? y : y + i;
+                    int j;
+                    if (xx < 0) xx = 0;
+                    if (xx >= sw) xx = sw - 1;
+                    if (yy < 0) yy = 0;
+                    if (yy >= sh) yy = sh - 1;
+                    j = (yy * sw + xx) * 3;
+                    rr += bl[j]; gg += bl[j + 1]; bb += bl[j + 2];
+                }
+                i = (y * sw + x) * 3;
+                tmp[i] = rr * 0.2f; tmp[i + 1] = gg * 0.2f; tmp[i + 2] = bb * 0.2f;
+            }
+        }
+        memcpy(bl, tmp, (size_t)n3 * sizeof(float));
+    }
+
+    /* composite: bloom + vignette + contrast + saturation in one pass */
+    {
+        float cx = (float)w * 0.5f, cy = (float)h * 0.5f;
+        float invr2 = 1.0f / (cx * cx + cy * cy);
+        float cf = (float)contrast, sf = (float)sat, vg = (float)vig, bm = (float)bloom;
+        for (y = 0; y < h; y++) {
+            float sy2 = ((float)y + 0.5f) * 0.25f - 0.5f;
+            int y0 = (int)floorf(sy2), y1;
+            float ty = sy2 - (float)y0;
+            float dyv = (float)y - cy, dy2 = dyv * dyv;
+            y1 = y0 + 1;
+            if (y0 < 0) y0 = 0;
+            if (y1 < 0) y1 = 0;
+            if (y0 >= sh) y0 = sh - 1;
+            if (y1 >= sh) y1 = sh - 1;
+            for (x = 0; x < w; x++) {
+                float sx2 = ((float)x + 0.5f) * 0.25f - 0.5f;
+                int x0 = (int)floorf(sx2), x1, i00, i10, i01, i11, c, idx;
+                float tx = sx2 - (float)x0;
+                float w00, w10, w01, w11, br, bg, bb, r, g, b, kk, l, dxv;
+                x1 = x0 + 1;
+                if (x0 < 0) x0 = 0;
+                if (x1 < 0) x1 = 0;
+                if (x0 >= sw) x0 = sw - 1;
+                if (x1 >= sw) x1 = sw - 1;
+                idx = y * w + x;
+                c = d[idx];
+                if (c == 0) continue;
+                i00 = (y0 * sw + x0) * 3;
+                i10 = (y0 * sw + x1) * 3;
+                i01 = (y1 * sw + x0) * 3;
+                i11 = (y1 * sw + x1) * 3;
+                w00 = (1.0f - tx) * (1.0f - ty);
+                w10 = tx * (1.0f - ty);
+                w01 = (1.0f - tx) * ty;
+                w11 = tx * ty;
+                br = bl[i00] * w00 + bl[i10] * w10 + bl[i01] * w01 + bl[i11] * w11;
+                bg = bl[i00+1] * w00 + bl[i10+1] * w10 + bl[i01+1] * w01 + bl[i11+1] * w11;
+                bb = bl[i00+2] * w00 + bl[i10+2] * w10 + bl[i01+2] * w01 + bl[i11+2] * w11;
+                r = (float)((c >> 16) & 255);
+                g = (float)((c >> 8) & 255);
+                b = (float)(c & 255);
+                r += br * bm; g += bg * bm; b += bb * bm;
+                dxv = (float)x - cx;
+                kk = 1.0f - vg * (dxv * dxv + dy2) * invr2;
+                if (kk < 0.0f) kk = 0.0f;
+                r *= kk; g *= kk; b *= kk;
+                r = (r - 128.0f) * cf + 128.0f;
+                g = (g - 128.0f) * cf + 128.0f;
+                b = (b - 128.0f) * cf + 128.0f;
+                l = r * 0.299f + g * 0.587f + b * 0.114f;
+                r = l + (r - l) * sf;
+                g = l + (g - l) * sf;
+                b = l + (b - l) * sf;
+                if (r < 0.0f) r = 0.0f; if (r > 255.0f) r = 255.0f;
+                if (g < 0.0f) g = 0.0f; if (g > 255.0f) g = 255.0f;
+                if (b < 0.0f) b = 0.0f; if (b > 255.0f) b = 255.0f;
+                d[idx] = (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16)
+                                          | ((unsigned)(int)(g + 0.5f) << 8)
+                                          | (unsigned)(int)(b + 0.5f));
+            }
+        }
+    }
+}
+
+/* ---- textured triangle scan-convert --------------------------------------
+   Same math as Renderer.draw_tex_2d in lib/fz3d.fz (edge functions stepped
+   across the row, 1/z depth, perspective-correct uv, tint), but in C so a
+   full scene doesn't spend its life in checked array accesses and doubles
+   that gcc can't fold.  fb is 0xAARRGGBB, zb holds 1/z depths. */
+static void fz_gfx_tri_tex(FzIntArr *fb, FzFloatArr *zb, int w, int h,
+                           double x0, double y0, double iz0, double uz0, double vz0,
+                           double x1, double y1, double iz1, double uz1, double vz1,
+                           double x2, double y2, double iz2, double uz2, double vz2,
+                           FzIntArr *tpx, int tw, int th, int wrap,
+                           int tr, int tg, int tb) {
+    double area, inv_area, d0x, d0y, d1x, d1y, start_fx, start_fy, row_w0, row_w1;
+    double lo, hi, ly, hy;
+    int min_x, max_x, min_y, max_y, px, py;
+    int *d, *tp;
+    double *z;
+    if (!fb || !zb || !tpx || !fb->d || !zb->d || !tpx->d) return;
+    if (w <= 0 || h <= 0 || tw < 1 || th < 1) return;
+    if (tpx->len < tw * th || fb->len < w * h || zb->len < w * h) return;
+    area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    if (fabs(area) < 0.0001) return;
+    inv_area = 1.0 / area;
+    lo = x0 < x1 ? x0 : x1; if (x2 < lo) lo = x2;
+    hi = x0 > x1 ? x0 : x1; if (x2 > hi) hi = x2;
+    ly = y0 < y1 ? y0 : y1; if (y2 < ly) ly = y2;
+    hy = y0 > y1 ? y0 : y1; if (y2 > hy) hy = y2;
+    lo = floor(lo); hi = ceil(hi); ly = floor(ly); hy = ceil(hy);
+    if (lo < 0.0) lo = 0.0;
+    if (ly < 0.0) ly = 0.0;
+    if (hi > (double)(w - 1)) hi = (double)(w - 1);
+    if (hy > (double)(h - 1)) hy = (double)(h - 1);
+    min_x = (int)lo; max_x = (int)hi;
+    min_y = (int)ly; max_y = (int)hy;
+    if (min_x > max_x || min_y > max_y) return;
+    d0x = (y1 - y2) * inv_area;
+    d0y = (x2 - x1) * inv_area;
+    d1x = (y2 - y0) * inv_area;
+    d1y = (x0 - x2) * inv_area;
+    start_fx = (double)min_x + 0.5;
+    start_fy = (double)min_y + 0.5;
+    row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
+    row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
+    d = fb->d; z = zb->d; tp = tpx->d;
+    for (py = min_y; py <= max_y; py++) {
+        double w0 = row_w0, w1 = row_w1;
+        int row_off = py * w;
+        for (px = min_x; px <= max_x; px++) {
+            double w2 = 1.0 - w0 - w1;
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+                double iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                if (iz > 0.0) {
+                    double depth = 1.0 / iz;
+                    int idx = row_off + px;
+                    if (depth < z[idx]) {
+                        double u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
+                        double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
+                        int tx, ty, c;
+                        z[idx] = depth;
+                        if (wrap == 0) { u -= floor(u); v -= floor(v); }
+                        else {
+                            if (u < 0.0) u = 0.0;
+                            if (v < 0.0) v = 0.0;
+                            if (u > 1.0) u = 1.0;
+                            if (v > 1.0) v = 1.0;
+                        }
+                        tx = (int)(u * (double)tw);
+                        ty = (int)(v * (double)th);
+                        if (tx < 0) tx = 0;
+                        if (tx >= tw) tx = tw - 1;
+                        if (ty < 0) ty = 0;
+                        if (ty >= th) ty = th - 1;
+                        c = tp[ty * tw + tx];
+                        d[idx] = (int)(0xFF000000u
+                            | ((unsigned)((((c >> 16) & 255) * tr) / 255) << 16)
+                            | ((unsigned)((((c >> 8) & 255) * tg) / 255) << 8)
+                            | (unsigned)(((c & 255) * tb) / 255));
+                    }
+                }
+            }
+            w0 += d0x; w1 += d1x;
+        }
+        row_w0 += d0y; row_w1 += d1y;
+    }
+}
+
 static void fz_gfx_blit(FzIntArr *px, int w, int h) {
     SDL_Rect dst;
     size_t n, i;
