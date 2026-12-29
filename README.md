@@ -2029,8 +2029,7 @@ would be on the window buffer, and the upscale is the GPU's problem.
 
 ### A real project: Lantern Hollow
 
-[`neonballs/lantern-hollow`](https://github.com/neonballs/lantern-hollow) (mirrored at
-[`docs/LANTERN-HOLLOW.md`](docs/LANTERN-HOLLOW.md)) is a
+[`neonballs/lantern-hollow`](https://github.com/neonballs/lantern-hollow) is a
 complete textured 3D village walk written against `fz3d` — the best example to
 read after this section. It is ~700 lines of `main.fz` plus two Python
 generators that write every texture (`fbm` + voronoi into `tex/*.ppm`) and mesh
