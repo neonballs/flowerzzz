@@ -22,6 +22,7 @@
 // What that gives you for free, with no code:
 //   W A S D      walk        arrows   look around
 //   space        jump        mouse    look (drag, or capture_mouse(true))
+//   Q / E        tilt (roll) the camera, clamped to +-roll_limit
 //   escape/X     close       gravity, ground, wall sliding
 //
 // THE RULES, so you never have to remember the old ones:
@@ -177,6 +178,8 @@ overt skeleton World {
 	overt bool mouse_look;    // default true, active while a button is held
 	overt bool mouse_locked;  // true = pointer captured, look with plain movement
 	overt float turn_speed;   // arrow-key turn rate, radians per second
+	overt float tilt_speed;   // Q/E roll rate, radians per second
+	overt float roll_limit;   // roll is clamped to +-this, radians (0.6 = ~34 deg)
 	// Mouse sensitivity, radians per pixel.  They are SIGNED: positive is the
 	// normal direction, negative inverts that axis.  Defaults are normal -
 	// move the mouse right and the view turns right, move it down and the
@@ -240,6 +243,8 @@ overt skeleton World {
 		my.mouse_look = true;
 		my.mouse_locked = false;
 		my.turn_speed = 1.8;
+		my.tilt_speed = 1.2;
+		my.roll_limit = 0.6;
 		my.mouse_sens_x = 0.0025;
 		my.mouse_sens_y = 0.0025;
 		my.pitch_limit = 1.5;
@@ -335,6 +340,23 @@ overt skeleton World {
 		my.cam.z = z;
 		my.vy = 0.0;
 		my.sync_player_from_cam();
+	}
+
+	// Keeps roll inside +-roll_limit. Called by tick() after the Q/E keys;
+	// call it yourself if you drive cam.roll from code.
+	overt clamp_roll() : void {
+		if (my.cam.roll > my.roll_limit) { my.cam.roll = my.roll_limit; }
+		if (my.cam.roll < -my.roll_limit) { my.cam.roll = -my.roll_limit; }
+	}
+
+	// Snaps the camera back to level (roll = 0).
+	overt level() : void { my.cam.roll = 0.0; }
+
+	// Rolls the camera to an absolute angle in radians. Positive = tilt
+	// right, negative = tilt left, clamped to roll_limit.
+	overt set_roll(float rad) : void {
+		my.cam.roll = rad;
+		my.clamp_roll();
 	}
 
 	overt clamp_pitch() : void {
@@ -798,6 +820,14 @@ overt skeleton World {
 			if (my.held("right")) { my.cam.yaw = my.cam.yaw - ts; }
 			if (my.held("up")) { my.cam.pitch = my.cam.pitch - ts; }
 			if (my.held("down")) { my.cam.pitch = my.cam.pitch + ts; }
+			// Q / E roll the camera about its own forward axis. E = tilt
+			// right, Q = tilt left. Roll is a plain field on the camera
+			// (w.cam.roll), so you can also set it directly or drive it from
+			// your own code - this is just the built-in keyboard binding.
+			exists float rs = my.tilt_speed * my.dt;
+			if (my.held("q")) { my.cam.roll = my.cam.roll - rs; }
+			if (my.held("e")) { my.cam.roll = my.cam.roll + rs; }
+			my.clamp_roll();
 		}
 
 		// --- look: mouse.  With mouse_locked on the pointer is captured and

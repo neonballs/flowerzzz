@@ -1492,6 +1492,11 @@ overt skeleton Camera3D {
 	overt float z;
 	overt float yaw;
 	overt float pitch;
+	// Roll: the camera tilts around its own forward axis (a Dutch angle).
+	// 0.0 is level.  Positive tilts the camera to the right - the horizon
+	// appears to tip counter-clockwise, like leaning your head over.
+	// Radians; +-0.3 is a strong tilt, +-0.05 is a subtle lean.
+	overt float roll;
 
 	overt Mat4 view_mat;   // scratch, rebuilt by update_view()
 
@@ -1501,6 +1506,7 @@ overt skeleton Camera3D {
 		my.z = cz;
 		my.yaw = 0.0;
 		my.pitch = 0.0;
+		my.roll = 0.0;
 		my.view_mat = new Mat4();
 	}
 
@@ -1530,6 +1536,30 @@ overt skeleton Camera3D {
 		my.view_mat.m[13] = 0.0;
 		my.view_mat.m[14] = 0.0;
 		my.view_mat.m[15] = 1.0;
+
+		// Roll: post-multiply the view by a rotation about its own z axis,
+		// which is the forward axis.  That mixes row 0 and row 1 (the
+		// translation column included), and leaves row 2 alone.
+		if (my.roll != 0.0) {
+			exists float cr = cos(my.roll);
+			exists float sr = sin(my.roll);
+			exists float r00 = my.view_mat.m[0];
+			exists float r01 = my.view_mat.m[1];
+			exists float r02 = my.view_mat.m[2];
+			exists float r03 = my.view_mat.m[3];
+			exists float r10 = my.view_mat.m[4];
+			exists float r11 = my.view_mat.m[5];
+			exists float r12 = my.view_mat.m[6];
+			exists float r13 = my.view_mat.m[7];
+			my.view_mat.m[0] = cr * r00 - sr * r10;
+			my.view_mat.m[1] = cr * r01 - sr * r11;
+			my.view_mat.m[2] = cr * r02 - sr * r12;
+			my.view_mat.m[3] = cr * r03 - sr * r13;
+			my.view_mat.m[4] = sr * r00 + cr * r10;
+			my.view_mat.m[5] = sr * r01 + cr * r11;
+			my.view_mat.m[6] = sr * r02 + cr * r12;
+			my.view_mat.m[7] = sr * r03 + cr * r13;
+		}
 	}
 
 	// Rebuilds the view matrix and hands back a COPY YOU OWN: free() it.
@@ -1605,13 +1635,19 @@ overt skeleton Camera3D {
 	// Builds the View matrix (inverse camera transform)
 	overt view_matrix() : Mat4 {
 		exists Mat4 trans = mat4_translate(-my.x, -my.y, -my.z);
+		// Same product update_view() writes out by hand: Rz(roll) * Rx(-pitch)
+		// * Ry(-yaw) * T.
 		exists Mat4 ry = mat4_rot_y(-my.yaw);
 		exists Mat4 rx = mat4_rot_x(-my.pitch);
-		exists Mat4 rot = mat4_mul(rx, ry);
+		exists Mat4 rxy = mat4_mul(rx, ry);
+		exists Mat4 rz = mat4_rot_z(my.roll);
+		exists Mat4 rot = mat4_mul(rz, rxy);
 		exists Mat4 view = mat4_mul(rot, trans);
 		free(trans);
 		free(ry);
 		free(rx);
+		free(rxy);
+		free(rz);
 		free(rot);
 		return view;
 	}
