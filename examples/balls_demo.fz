@@ -1,0 +1,75 @@
+// balls_demo.fz - 20 balls, one array, no solver.
+//
+//   cd examples && ../fz balls_demo.fz --gfx --run
+//
+// The point: an Entity3D is just a box you own.  Put 20 in an array,
+// loop the array, push_out_of each one.  Same function, 20 times.
+//
+// Ball-vs-ball is the one extra idea: push_out_of moves ONLY the first
+// argument, so you call it twice, once per ball, to separate a pair.
+
+use "../lib/fz3d2.fz";
+
+overt int   N      = 20;
+overt float R      = 0.4;    // ball half-size
+overt float G      = 20.0;
+
+overt main() : void {
+    exists World w = new World(960, 600, "20 balls");
+    w.add_floor(40.0, 55, 58, 68);
+    w.add_wall(-6.0, 4.0, 0.5, 3.0, 90, 110, 200);
+    w.add_wall( 6.0, 4.0, 0.5, 3.0, 90, 110, 200);
+    w.place_cam(0.0, 9.0, -13.0, 0.0, 0.45, 0.0);
+
+    // ---- the array: 20 invisible boxes + 20 velocities -------------------
+    exists Entity3D[] balls = [];
+    exists float[]    vx = [];
+    exists float[]    vy = [];
+    exists float[]    vz = [];
+
+    for (exists int i = 0; i < N; i = i + 1) {
+        exists float a = to_float(i) * 0.7;          // spread them in a circle
+        exists float r = 2.0 + to_float(i % 4) * 0.8;
+        exists Entity3D b = new Entity3D(sin(a) * r, 2.0 + to_float(i % 5), cos(a) * r);
+        b.set_collider(R, R, R);                     // <-- the collider, once, at birth
+        balls.push(b);
+        vx.push(sin(a * 3.0) * 2.0);
+        vy.push(0.0);
+        vz.push(cos(a * 3.0) * 2.0);
+    }
+
+    while (w.tick()) {
+        exists float dt = w.dt;
+
+        // ---- 1. move every ball -----------------------------------------
+        for (exists int i = 0; i < N; i = i + 1) {
+            vy[i] = vy[i] - G * dt;
+            balls[i].x = balls[i].x + vx[i] * dt;
+            balls[i].y = balls[i].y + vy[i] * dt;
+            balls[i].z = balls[i].z + vz[i] * dt;
+        }
+
+        // ---- 2. ball vs world: 20 calls to the same function -------------
+        for (exists int i = 0; i < N; i = i + 1) {
+            forall s in w.solids { push_out_of(balls[i], s); }
+        }
+
+        // ---- 3. ball vs ball: every pair, both directions ----------------
+        for (exists int i = 0; i < N; i = i + 1) {
+            for (exists int j = i + 1; j < N; j = j + 1) {
+                push_out_of(balls[i], balls[j]);   // moves i out of j
+                push_out_of(balls[j], balls[i]);   // moves j out of i
+            }
+        }
+
+        // ---- 4. draw.  Entity3D is invisible; draw_box is the picture -----
+        for (exists int i = 0; i < N; i = i + 1) {
+            w.draw_box(balls[i].x, balls[i].y, balls[i].z,
+                       R * 2.0, R * 2.0, R * 2.0,
+                       120 + i * 6, 90, 220 - i * 8);
+        }
+
+        w.show();
+    }
+    w.close();
+}

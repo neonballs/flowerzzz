@@ -1,5 +1,5 @@
 {
- "version": "7.0.2",
+ "version": "7.5.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -5413,7 +5413,7 @@
    "name": "pressed",
    "owner": "fz3d2",
    "sig": "bool pressed(string name)",
-   "meaning": "True only on the frame the key went down. Use this for toggles.",
+   "meaning": "Does not consume the event: several keys can be tested in one frame.",
    "section": "fz3d2",
    "file": "lib/fz3d2.fz",
    "returns": "bool",
@@ -6272,6 +6272,17 @@
    "owner": "fzui",
    "sig": "void ui_set_tip(string s, int x, int y)",
    "meaning": "---------------------------------------------------------------------------",
+   "section": "fzui",
+   "file": "lib/fzui.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "ui_shutdown",
+   "owner": "fzui",
+   "sig": "void ui_shutdown()",
+   "meaning": "slot is a string global and it is the one thing here that is not a scalar",
    "section": "fzui",
    "file": "lib/fzui.fz",
    "returns": "void",
@@ -7320,6 +7331,19 @@
    "meaning": "1 while that key is held (SDL keycode)",
    "section": "",
    "file": "fz.1",
+   "returns": "int",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_key_pressed",
+   "owner": "global",
+   "sig": "int gfx_key_pressed(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
    "returns": "int",
    "args": [
     "int"
@@ -14656,6 +14680,7 @@
     "gfx_now",
     "gfx_delay",
     "gfx_key",
+    "gfx_key_pressed",
     "gfx_quit",
     "gfx_width",
     "gfx_height",
@@ -14908,6 +14933,7 @@
     "gfx_now",
     "gfx_delay",
     "gfx_key",
+    "gfx_key_pressed",
     "gfx_quit",
     "gfx_width",
     "gfx_height",
@@ -15638,6 +15664,7 @@
     "ui_check",
     "ui_swatch",
     "ui_set_tip",
+    "ui_shutdown",
     "ui_end"
    ]
   },

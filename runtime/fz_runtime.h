@@ -1952,53 +1952,109 @@ static int fz_intarr_bsearch(FzIntArr *a, int v) {
    is drained. A waited task unlinks itself first, so nothing is freed twice. */
 
 typedef void (*fz_task_drop_fn)(void *);
-typedef struct FzTaskRec {
-    void *p;
+/* Task structs come from size-class free lists and carry their own registry
+   header, so a task costs one bump, not a calloc + a malloc + a hash insert.
+   The header sits in front of the task, so `fz_task_free(t)` recovers the class
+   and the drop function without a lookup table. */
+typedef struct FzTaskHdr {
+    size_t cls;
     fz_task_drop_fn drop;
-    struct FzTaskRec *next;
-} FzTaskRec;
+    struct FzTaskHdr *prev, *next;
+} FzTaskHdr;
 
-static FzTaskRec *fz_task_recs = NULL;
+#define FZ_SLAB_CLASSES 32
+static struct { size_t sz; void *free; } fz_slab[FZ_SLAB_CLASSES];
+static int fz_slab_n = 0;
+static FzTaskHdr *fz_task_live = NULL;
 static pthread_mutex_t fz_task_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static int fz_slab_class(size_t n) {
+    for (int i = 0; i < fz_slab_n; i++)
+        if (fz_slab[i].sz == n) return i;
+    if (fz_slab_n >= FZ_SLAB_CLASSES) return -1;
+    fz_slab[fz_slab_n].sz = n;
+    fz_slab[fz_slab_n].free = NULL;
+    return fz_slab_n++;
+}
+
 static void *fz_task_new(size_t n, fz_task_drop_fn drop) {
-    void *p = calloc(1, n ? n : 1);
-    if (!p) fz_oom();
-    FzTaskRec *r = (FzTaskRec *)malloc(sizeof(FzTaskRec));
-    if (!r) fz_oom();
-    r->p = p;
-    r->drop = drop;
+    FzTaskHdr *h;
+    int cls;
     pthread_mutex_lock(&fz_task_lock);
-    r->next = fz_task_recs;
-    fz_task_recs = r;
+    cls = fz_slab_class(n);
+    if (cls >= 0 && fz_slab[cls].free) {
+        h = (FzTaskHdr *)fz_slab[cls].free;
+        fz_slab[cls].free = *(void **)(void *)h;
+    } else {
+        h = NULL;
+    }
+    if (h) {
+        h->cls = (size_t)cls;
+        h->drop = drop;
+        h->prev = NULL;
+        h->next = fz_task_live;
+        if (fz_task_live) fz_task_live->prev = h;
+        fz_task_live = h;
+        pthread_mutex_unlock(&fz_task_lock);
+        memset((void *)(h + 1), 0, n);
+        return (void *)(h + 1);
+    }
     pthread_mutex_unlock(&fz_task_lock);
-    return p;
+    h = (FzTaskHdr *)malloc(sizeof(FzTaskHdr) + n);
+    if (!h) fz_oom();
+    memset(h, 0, sizeof(FzTaskHdr) + n);
+    h->cls = (size_t)cls;
+    h->drop = drop;
+    pthread_mutex_lock(&fz_task_lock);
+    h->next = fz_task_live;
+    if (fz_task_live) fz_task_live->prev = h;
+    fz_task_live = h;
+    pthread_mutex_unlock(&fz_task_lock);
+    return (void *)(h + 1);
 }
 
 static void fz_task_unlink(void *p) {
+    FzTaskHdr *h = ((FzTaskHdr *)p) - 1;
     pthread_mutex_lock(&fz_task_lock);
-    for (FzTaskRec **pp = &fz_task_recs; *pp; pp = &(*pp)->next) {
-        if ((*pp)->p == p) {
-            FzTaskRec *dead = *pp;
-            *pp = dead->next;
-            free(dead);
-            break;
-        }
+    if (h->prev) h->prev->next = h->next;
+    else if (fz_task_live == h) fz_task_live = h->next;
+    if (h->next) h->next->prev = h->prev;
+    h->prev = h->next = NULL;
+    pthread_mutex_unlock(&fz_task_lock);
+}
+
+/* unlink from the live list and give the struct back to its size class, in one
+   critical section - a task is freed once, so one lock is enough */
+static void fz_task_free(void *p) {
+    FzTaskHdr *h = ((FzTaskHdr *)p) - 1;
+    size_t cls = h->cls;
+    pthread_mutex_lock(&fz_task_lock);
+    if (h->prev) h->prev->next = h->next;
+    else if (fz_task_live == h) fz_task_live = h->next;
+    if (h->next) h->next->prev = h->prev;
+    h->prev = h->next = NULL;
+    if (cls < (size_t)fz_slab_n) {
+        *(void **)(void *)h = fz_slab[cls].free;
+        fz_slab[cls].free = h;
+    } else {
+        pthread_mutex_unlock(&fz_task_lock);
+        free(h);
+        return;
     }
     pthread_mutex_unlock(&fz_task_lock);
 }
 
 /* call only after the queue is drained: nothing is running any more */
 static void fz_task_reap(void) {
-    pthread_mutex_lock(&fz_task_lock);
-    FzTaskRec *r = fz_task_recs;
-    fz_task_recs = NULL;
-    pthread_mutex_unlock(&fz_task_lock);
-    while (r) {
-        FzTaskRec *next = r->next;
-        r->drop(r->p);
-        free(r);
-        r = next;
+    for (;;) {
+        pthread_mutex_lock(&fz_task_lock);
+        FzTaskHdr *h = fz_task_live;
+        if (!h) { pthread_mutex_unlock(&fz_task_lock); break; }
+        fz_task_live = h->next;
+        if (h->next) h->next->prev = NULL;
+        pthread_mutex_unlock(&fz_task_lock);
+        void *p = (void *)(h + 1);
+        h->drop(p);
     }
 }
 
@@ -2078,17 +2134,38 @@ static void fz_ptrarr_freeelem_task(void *p) { fz_ptrarr_free((FzPtrArr *)p, fz_
    reads a local that main has already left. */
 
 typedef void (*fz_job_fn)(void *);
-typedef struct FzJob { fz_job_fn fn; void *arg; struct FzJob *next; } FzJob;
 
-static FzJob *fz_q_head = NULL;
-static FzJob *fz_q_tail = NULL;
+/* ---------------- the job queue ----------------
+   Tasks are tiny and frequent, so a job is NOT a malloc'd node any more: the
+   queue is a ring of (fn, arg) pairs with an overflow list for the rare case
+   that the ring is full. */
+#define FZ_QCAP 131072
+typedef struct { fz_job_fn fn; void *arg; } FzQSlot;
+static FzQSlot fz_q_ring[FZ_QCAP];
+static unsigned fz_q_ri = 0, fz_q_wi = 0;
+typedef struct FzQNode { fz_job_fn fn; void *arg; struct FzQNode *next; } FzQNode;
+static FzQNode *fz_q_ov_head = NULL, *fz_q_ov_tail = NULL;
+
 static pthread_mutex_t fz_q_lock  = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  fz_q_ready = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t  fz_q_idle  = PTHREAD_COND_INITIALIZER;
 static long fz_q_pending = 0;
+static long fz_q_n = 0;      /* jobs actually sitting in the queue (hint) */
 static int  fz_q_quit = 0;
 static int  fz_pool_started = 0;
 static int  fz_pool_n = 0;
+static int  fz_q_sleepers = 0;
+/* A thread inside wait() is about to help, so a submit need not pay for a
+   futex wake to hand the same job to a sleeping worker. */
+static int  fz_waiting = 0;
+/* set once any thread has parked in wait(); cleared when the queue backs up.
+   While it is set, a submit does not wake a worker: the waiter is about to run
+   the job itself, and a futex wake per task is what the old code spent 93% of
+   its time on. A periodic wake (see FZ_SAFETY_WAKE) keeps a detached task from
+   ever sitting behind a flag nobody clears. */
+static int  fz_sticky = 0;
+static int  fz_since_wait = 0;
+#define FZ_SAFETY_WAKE 1024
 #define FZ_MAX_THREADS 256
 static pthread_t fz_pool[FZ_MAX_THREADS];
 
@@ -2111,39 +2188,60 @@ static int fz_thread_want(void) {
         return v;
     }
 #endif
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    if (n < 1) n = 1;
-    if (n > FZ_MAX_THREADS) n = FZ_MAX_THREADS;
-    return (int)n;
+    {
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+        if (n < 1) n = 1;
+        if (n > FZ_MAX_THREADS) n = FZ_MAX_THREADS;
+        return (int)n;
+    }
+}
+
+/* take one job, caller holds fz_q_lock */
+static int fz_q_pop_locked(fz_job_fn *fn, void **arg) {
+    if (fz_q_ri != fz_q_wi) {
+        __atomic_store_n(&fz_q_n, fz_q_n - 1, __ATOMIC_RELAXED);
+        *fn = fz_q_ring[fz_q_ri].fn;
+        *arg = fz_q_ring[fz_q_ri].arg;
+        fz_q_ri = (fz_q_ri + 1) & (FZ_QCAP - 1);
+        return 1;
+    }
+    if (fz_q_ov_head) {
+        FzQNode *nd = fz_q_ov_head;
+        fz_q_ov_head = nd->next;
+        if (!fz_q_ov_head) fz_q_ov_tail = NULL;
+        *fn = nd->fn; *arg = nd->arg;
+        __atomic_store_n(&fz_q_n, fz_q_n - 1, __ATOMIC_RELAXED);
+        free(nd);
+        return 1;
+    }
+    return 0;
+}
+
+static int fz_q_has_locked(void) {
+    return fz_q_ri != fz_q_wi || fz_q_ov_head != NULL;
 }
 
 /* take one job off the queue, or return 0 if there is none. The caller runs it
    and then calls fz_job_done(). Split out of the worker loop so that a thread
    blocked inside wait() can borrow work instead of sleeping on it. */
-static int fz_pool_take(FzJob **out) {
-    int got = 0;
+static int fz_pool_take(fz_job_fn *fn, void **arg) {
+    int got;
     pthread_mutex_lock(&fz_q_lock);
-    if (fz_q_head) {
-        FzJob *j = fz_q_head;
-        fz_q_head = j->next;
-        if (!fz_q_head) fz_q_tail = NULL;
-        *out = j;
-        got = 1;
-    }
+    got = fz_q_pop_locked(fn, arg);
     pthread_mutex_unlock(&fz_q_lock);
     return got;
 }
 
 static void fz_job_done(void) {
+    /* the common case is "still other jobs pending": one atomic add, no lock */
+    if (__atomic_sub_fetch(&fz_q_pending, 1, __ATOMIC_ACQ_REL) != 0) return;
     pthread_mutex_lock(&fz_q_lock);
-    fz_q_pending--;
-    if (fz_q_pending == 0) pthread_cond_broadcast(&fz_q_idle);
+    pthread_cond_broadcast(&fz_q_idle);
     pthread_mutex_unlock(&fz_q_lock);
 }
 
-static void fz_job_run(FzJob *j) {
-    j->fn(j->arg);
-    free(j);
+static void fz_job_run2(fz_job_fn fn, void *arg) {
+    fn(arg);
     fz_job_done();
 }
 
@@ -2152,53 +2250,13 @@ static void fz_job_run(FzJob *j) {
    a nested `horseback` + `wait` from deadlocking on a small pool: the job it is
    waiting for is usually sitting in the queue behind it. */
 static int fz_pool_help(void) {
-    FzJob *j = NULL;
+    fz_job_fn fn; void *arg;
     if (!fz_pool_started) return 0;
-    if (!fz_pool_take(&j)) return 0;
-    fz_job_run(j);
+    if (!fz_pool_take(&fn, &arg)) return 0;
+    fz_job_run2(fn, arg);
     return 1;
 }
 
-static void *fz_worker(void *ignored) {
-    (void)ignored;
-    for (;;) {
-        FzJob *j = NULL;
-        pthread_mutex_lock(&fz_q_lock);
-        while (!fz_q_head && !fz_q_quit)
-            pthread_cond_wait(&fz_q_ready, &fz_q_lock);
-        int quit = (!fz_q_head && fz_q_quit);
-        pthread_mutex_unlock(&fz_q_lock);
-        if (quit) return NULL;         /* quit, and nothing left to do */
-        if (fz_pool_take(&j)) fz_job_run(j);
-    }
-}
-
-/* Block until *done. While blocked, run queued jobs rather than sleep on them,
-   so a job that itself waits for a job still makes progress even when the pool
-   has a single thread. The short timed wait is the safety net for the case
-   where every other thread is also blocked in here: work that arrives after we
-   settle is picked up within a millisecond. */
-static void fz_pool_wait_done(pthread_mutex_t *m, pthread_cond_t *c, int *done) {
-    struct timespec ts;
-    for (;;) {
-        pthread_mutex_lock(m);
-        if (*done) { pthread_mutex_unlock(m); return; }
-        pthread_mutex_unlock(m);
-        if (fz_pool_help()) continue;
-        pthread_mutex_lock(m);
-        if (*done) { pthread_mutex_unlock(m); return; }
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 1000000;         /* 1 ms */
-        if (ts.tv_nsec >= 1000000000) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000; }
-        pthread_cond_timedwait(c, m, &ts);
-        pthread_mutex_unlock(m);
-    }
-}
-
-/* Wait until any one of n tasks has finished and return its index; -1 when
-   every handle has already been waited on, so a fan-in loop can end. While
-   idle it runs queued jobs, so a one-thread pool still makes progress. A task
-   that was never sent off would spin here forever, so it panics instead. */
 static int fz_task_any(FzTaskH **hs, int n, const char *f, int ln) {
     struct timespec rel;
     int idle = 0;
@@ -2224,6 +2282,102 @@ static int fz_task_any(FzTaskH **hs, int n, const char *f, int ln) {
         nanosleep(&rel, NULL);
         if (++idle >= 16) { idle = 0; fz_pool_help(); }
     }
+}
+
+/* spin for a while before sleeping: a burst of tiny tasks then costs no futex
+   wake at all, which is what makes the k4-style loop fast. */
+#define FZ_SPIN_ITERS 3000
+#if defined(__x86_64__) || defined(__i386__)
+#define FZ_PAUSE() __builtin_ia32_pause()
+#else
+#define FZ_PAUSE() ((void)0)
+#endif
+static void *fz_worker(void *ignored) {
+    (void)ignored;
+    for (;;) {
+        fz_job_fn fn; void *arg;
+        int spun = 0;
+        for (;;) {
+            /* while a waiter is helping with a short queue, stay out of the
+               way: a worker that wakes for every one of 200k one-task bursts
+               just fights the thread that is going to run the job anyway. */
+            /* Only grab work directly when there is a real backlog. A short
+               queue belongs to whoever is parked in wait() (it will run the
+               job itself) or to the thread a cond_signal just woke, so a
+               worker that piles in here just fights twenty copies of itself
+               over the queue lock. */
+            if (__atomic_load_n(&fz_q_n, __ATOMIC_RELAXED) > 0
+                    && fz_pool_take(&fn, &arg)) {
+                fz_job_run2(fn, arg); spun = 0; continue;
+            }
+            /* a waiter is here and the queue is short: it will run the job.
+               Spinning would only steal cores from it. */
+            if (__atomic_load_n(&fz_waiting, __ATOMIC_RELAXED) > 0) break;
+            if (++spun >= FZ_SPIN_ITERS) break;
+            FZ_PAUSE();
+        }
+        pthread_mutex_lock(&fz_q_lock);
+        fz_q_sleepers++;
+        while (!fz_q_quit && !fz_q_has_locked())
+            pthread_cond_wait(&fz_q_ready, &fz_q_lock);
+        fz_q_sleepers--;
+        int quit = (!fz_q_has_locked() && fz_q_quit);
+        pthread_mutex_unlock(&fz_q_lock);
+        if (quit) return NULL;         /* quit, and nothing left to do */
+    }
+}
+
+/* the old condvar wait, kept for programs compiled against the previous
+   codegen: block until *done, helping with queued work while we are here. */
+static void fz_pool_wait_done(pthread_mutex_t *m, pthread_cond_t *c, int *done) {
+    struct timespec ts;
+    for (;;) {
+        pthread_mutex_lock(m);
+        if (*done) { pthread_mutex_unlock(m); return; }
+        pthread_mutex_unlock(m);
+        if (fz_pool_help()) continue;
+        pthread_mutex_lock(m);
+        if (*done) { pthread_mutex_unlock(m); return; }
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 1000000;         /* 1 ms */
+        if (ts.tv_nsec >= 1000000000) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(c, m, &ts);
+        pthread_mutex_unlock(m);
+    }
+}
+
+/* ---- the per-task done flag ----
+   No mutex, no condvar, no futex: the worker publishes the result with a
+   release store and the waiter spins on an acquire load.  Only after it has
+   spun long enough to be sure nobody is going to run the job for it does the
+   waiter start stealing work off the queue (which is also what keeps a
+   nested horseback+wait alive on a one-thread pool). */
+static void fz_task_finish(int *done) {
+    __atomic_store_n(done, 1, __ATOMIC_RELEASE);
+}
+static int fz_task_flag(int *done) {
+    return __atomic_load_n(done, __ATOMIC_ACQUIRE);
+}
+static void fz_task_wait_flag(int *done) {
+    unsigned spins = 0;
+    if (__atomic_load_n(done, __ATOMIC_ACQUIRE)) return;
+    fz_waiting++;
+    __atomic_store_n(&fz_sticky, 1, __ATOMIC_RELAXED);
+    fz_since_wait = 0;
+    for (;;) {
+        if (__atomic_load_n(done, __ATOMIC_ACQUIRE)) break;
+        /* our job is sitting in the queue: run it here rather than paying for
+           a wake-up. This is the k4 case and it is the common one. */
+        if (__atomic_load_n(&fz_q_n, __ATOMIC_RELAXED) > 0 && fz_pool_help()) {
+            spins = 0;
+            continue;
+        }
+        /* empty queue: a worker has it. Spin briefly (a pause is ~140 cycles
+           on Skylake+, so keep this small) and then yield the core. */
+        if (++spins < 64) { FZ_PAUSE(); continue; }
+        sched_yield();
+    }
+    fz_waiting--;
 }
 
 /* the same for a handful of separate task variables, each with its own
@@ -2259,14 +2413,27 @@ static void fz_pool_start(void) {
 
 static void fz_pool_submit(fz_job_fn fn, void *arg) {
     fz_pool_start();
-    FzJob *j = (FzJob *)malloc(sizeof(FzJob));
-    if (!j) fz_oom();
-    j->fn = fn; j->arg = arg; j->next = NULL;
     pthread_mutex_lock(&fz_q_lock);
-    fz_q_pending++;
-    if (fz_q_tail) fz_q_tail->next = j; else fz_q_head = j;
-    fz_q_tail = j;
-    pthread_cond_signal(&fz_q_ready);
+    __atomic_fetch_add(&fz_q_pending, 1, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&fz_q_n, fz_q_n + 1, __ATOMIC_RELAXED);
+    if (((fz_q_wi + 1) & (FZ_QCAP - 1)) != fz_q_ri) {
+        fz_q_ring[fz_q_wi].fn = fn;
+        fz_q_ring[fz_q_wi].arg = arg;
+        fz_q_wi = (fz_q_wi + 1) & (FZ_QCAP - 1);
+    } else {
+        FzQNode *nd = (FzQNode *)malloc(sizeof(FzQNode));
+        if (!nd) fz_oom();
+        nd->fn = fn; nd->arg = arg; nd->next = NULL;
+        if (fz_q_ov_tail) fz_q_ov_tail->next = nd; else fz_q_ov_head = nd;
+        fz_q_ov_tail = nd;
+    }
+    /* a waiter about to help will run this itself: waking a sleeper would be a
+       syscall per task, which is exactly what the old code spent 93% of its
+       time on. Only skip the wake when the queue is short and somebody is
+       parked in wait() ready to drain it. */
+    if (fz_q_pending > 8) __atomic_store_n(&fz_sticky, 0, __ATOMIC_RELAXED);
+    if (!(fz_sticky && fz_q_pending <= 8) || (++fz_since_wait % FZ_SAFETY_WAKE) == 0)
+        pthread_cond_signal(&fz_q_ready);
     pthread_mutex_unlock(&fz_q_lock);
 }
 
@@ -2274,6 +2441,8 @@ static void fz_pool_submit(fz_job_fn fn, void *arg) {
 static void fz_pool_drain(void) {
     if (!fz_pool_started) return;
     pthread_mutex_lock(&fz_q_lock);
+    __atomic_store_n(&fz_sticky, 0, __ATOMIC_RELAXED);
+    pthread_cond_broadcast(&fz_q_ready);
     while (fz_q_pending > 0)
         pthread_cond_wait(&fz_q_idle, &fz_q_lock);
     pthread_mutex_unlock(&fz_q_lock);

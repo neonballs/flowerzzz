@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **7.0.2**.  See `CHANGELOG.md` for what landed when.
+Current version: **7.5.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -77,7 +77,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v7.0.0](#whats-not-in-v700)
+- [What's not in v7.5.0](#whats-not-in-v750)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -1077,6 +1077,27 @@ println(to_string(wait(t)));          // 15 - the job still reads 5 elements
 
 Reads never copy. The clone happens only when someone mutates an array that another owner still holds, and only for arrays you own outright — a local `exists` array or a struct field. A borrowed parameter or a `forall`/match binding mutates in place (reference semantics), the same as any ordinary call, so writing to an array argument from a job changes the caller's array. Don't have two threads write the same array at once unless that is what you mean: the refcount is atomic, the elements are not.
 
+**The task runtime, rewritten (7.5.0).** A task is now one bump off a slab, not
+`calloc` + `malloc` + a mutex init + a condvar init + a registry insert. The
+task struct is preceded by a small header carrying its size class and its drop
+function, so `fz_task_free(t)` recovers everything in O(1) — the old registry
+was a singly-linked list walked on every unlink, which is what made a
+200,000-task array quadratic and hang.
+
+The done flag is one `int` published with a release store and read with an
+acquire load. There is no per-task mutex, no condvar and no futex wake on the
+common path: `wait (t)` spins on the flag, and if the job is still sitting in
+the queue it runs it *itself* rather than paying for a wake-up. Only when the
+queue is empty and a worker genuinely holds the job does the waiter yield the
+core. Workers likewise spin briefly before sleeping, and stay out of the way
+while a waiter is helping with a short queue. The result: 200,000 one-call
+tasks submit and wait in about 0.2 s on 20 threads, and a nested
+`horseback` + `wait` still makes progress on a one-thread pool.
+
+The codegen is unchanged from your side — `horseback`, `send_off`, `wait`,
+`task<T>`, `task[]` all behave exactly as documented above. `fz_pool_wait_done`
+is still in the runtime so binaries built by an older compiler keep running.
+
 
 **Naming a task's result type (5.5.0).** `task<T>` writes a task's result type where only `task` used to be allowed. A bare `task` in a type position means `task of void`, so a `task[]` field, parameter or return type could never say what it carried: push a `task of int` in, get a `task of void` back, and `wait` had nothing to hand over (`error[FZ0003]: this expression produces no value`). Now the whole chain keeps the type:
 
@@ -1790,6 +1811,12 @@ it hands you. If you find yourself reaching for `mat4_mul`, `render_mesh` or a
 SDL keycode, you are writing the layer below on purpose — that is what
 `lib/fz3d.fz` is for, and the next section documents it.
 
+Two worked examples of the *no solver* rule (7.5.0): `examples/balls_demo.fz`
+puts 20 `Entity3D` boxes in an array and separates them with `push_out_of` —
+called twice per pair, once per ball, because it moves only its first argument —
+and `examples/collision_demo.fz` is a hand-rolled first-person body with
+gravity, a jump and per-axis sliding against both `w.solids` and `w.prop_solids`.
+
 ---
 
 ## Games and 3D, lower level: `--gfx`, the canvas, and `fz3d`
@@ -1808,9 +1835,11 @@ Everything below is the machinery `fz3d2` is built on: the raw builtins, the
 - **`lib/fzui.fz`** — an immediate-mode 2D interface drawn on top of the 3D:
   panels, headers, buttons, toggles, sliders, swatches, tooltips. Call it
   between `w.flush3d()` and `w.present()`, or the blit paints over it.
-  `examples/editor.fz` (`fz gfxview`) is the worked example.
+  `examples/editor.fz` (`fz gfxview`) is the worked example. Call
+  `ui_shutdown()` once at exit to free the tooltip string the library owns
+  (7.5.0).
 
-Everything below was compiled against v7.0.0.
+Everything below was compiled against v7.5.0.
 
 ### The smallest window that works
 
@@ -1943,13 +1972,22 @@ FZ0003: parameter 's' of 'text' is string, not int
 
 | function | when it fires | use it for |
 |---|---|---|
-| `gfx_key()` | once, on the press | menus, toggles, one-shots |
+| `gfx_key()` | once, on the press — and it **consumes** it | menus, toggles, one-shots |
+| `gfx_key_pressed(code)` | once, on the press — **does not consume** (7.5.0) | several keys in one frame |
 | `gfx_key_down(code)` | every frame it is down | walking, looking, anything continuous |
 | `c.key_down(code)` | same, as a bool | |
 | `gfx_mouse_btn()` | bitmask, while held | dragging |
 
 Using `key_down` for a toggle flips it every frame you hold the key; using
 `key()` for movement moves one step per press. That is the whole bug.
+
+**`gfx_key_pressed(code)` (7.5.0) tests without draining.** Every keydown of
+the frame is collected into a small queue once per frame, so `gfx_key()` no
+longer swallows the rest of the frame's keys: `tick()` checking escape can no
+longer kill `pressed()` for everything after it. `gfx_key_pressed(code)` is a
+1/0 test against that queue and consumes nothing, so a frame can ask about `w`,
+`a`, `s` and `d` and get all four answers. `fz3d2`'s `pressed(name)` is a
+wrapper over it, so several `pressed("...")` calls in one frame now all work.
 
 Key codes: letters are their **lowercase ASCII** value — `119` w, `97` a,
 `115` s, `100` d, `113` q, `101` e, `32` space, `27` Esc, `13` Enter. Arrows
@@ -2731,7 +2769,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v7.0.0
+## What's not in v7.5.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
@@ -2763,7 +2801,7 @@ fz                    CLI wrapper script
 lib/                  the standard libraries, written in flowerzzz
 runtime/fz_runtime.h  C runtime: strings, bytes, arrays, maps, thread pool, alloc registry
 examples/             example programs (hello, loops, loopkinds, dog, strings, maps, tour, proof,
-                      blacksmith, threeways, etc.)
+                      blacksmith, threeways, balls_demo, collision_demo, etc.)
 tests/run_tests.sh    test suite (fails on any leaked allocation - the leak report is kept, not discarded)
 tests/t_repl.sh       repl checks: state, echo, hoisting, history
 

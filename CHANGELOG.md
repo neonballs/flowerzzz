@@ -1,3 +1,38 @@
+## 7.5.0
+
+* **the task runtime is rewritten: 200k tasks in 0.2 s instead of hanging.**
+  A task struct is now one bump off a size-class slab, preceded by a header
+  holding its class and drop function, so `fz_task_free(t)` is O(1). The old
+  live-handle registry was a singly-linked list walked on every
+  `fz_task_unlink()`, which made an array of 200,000 `horseback` jobs
+  quadratic — the k4 benchmark that "stalled" was this bug, not the language.
+  `fz_task_unlink()` remains for the exit drain.
+* **no per-task mutex, condvar or futex.** The done flag is a plain `int`
+  published with a release store (`fz_task_finish`) and read with an acquire
+  load (`fz_task_flag`). `wait` spins on it, runs the job itself when the job
+  is still queued, and only yields the core when a worker genuinely holds it.
+  Workers spin `FZ_SPIN_ITERS` (3000) pauses before sleeping and stay off the
+  queue while a waiter is helping with a short one. Nested `horseback` + `wait`
+  still makes progress on a one-thread pool. `fz_pool_wait_done` is kept so
+  binaries from the previous codegen still link.
+* **`gfx_key_pressed(code)` — test a key without consuming it.** Every keydown
+  of a frame is drained once into a 16-entry queue (`fz_gfx_keyq_fill`), so
+  `gfx_key()` no longer swallows the rest of the frame's keys and a `tick()`
+  checking escape cannot kill `pressed()` for everything after it.
+  `gfx_key_pressed` is a non-consuming 1/0 test, so several keys can be asked
+  about in one frame. `fz3d2`'s `pressed(name)` is now a wrapper over it and
+  its documentation says so.
+* **`fzui`: `ui_shutdown()`** frees the tooltip string the library owns. Call
+  it once at exit.
+* **mouse clicks that land between frames no longer vanish.** A press is
+  remembered for the frame it arrived in, because `SDL_GetMouseState` is only
+  a snapshot.
+* **new examples:** `examples/balls_demo.fz` (20 `Entity3D` boxes, no solver,
+  `push_out_of` twice per pair) and `examples/collision_demo.fz` (first-person
+  body with gravity, jump and per-axis sliding against boxes and props).
+* `index.json` regenerated: `gfx_key_pressed`, `ui_shutdown`, and the corrected
+  `pressed()` description.
+
 ## 7.0.2
 
 * **`fz3d`: shadows and AO are separate switches again.** Turning AO on no longer

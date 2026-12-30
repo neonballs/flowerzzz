@@ -3221,8 +3221,6 @@ class Compiler:
         jb = ['typedef struct {',
               '    int detached;',
               '    int launched;',
-              '    pthread_mutex_t m;',
-              '    pthread_cond_t c;',
               '    int done;']
         jb.extend(fields)
         if rt != ('void',):
@@ -3237,10 +3235,7 @@ class Compiler:
             jb.append('    if (!t->launched) {')
             jb.extend('    ' + f for f in frees)
             jb.append('    }')
-        jb.append('    pthread_mutex_destroy(&t->m);')
-        jb.append('    pthread_cond_destroy(&t->c);')
-        jb.append('    fz_task_unlink(t);')
-        jb.append('    free(t);')
+        jb.append('    fz_task_free(t);')
         jb.append('}')
         jb.append('static void %s_send(%s *t, const char *f, int ln) {' % (jn, jn))
         jb.append('    if (t->launched) fz_panic("task was already sent off", f, ln);')
@@ -3249,10 +3244,7 @@ class Compiler:
         jb.append('}')
         jb.append('static int %s_done(%s *t) {' % (jn, jn))
         jb.append('    if (!t->launched) return 0;')
-        jb.append('    pthread_mutex_lock(&t->m);')
-        jb.append('    int d = t->done;')
-        jb.append('    pthread_mutex_unlock(&t->m);')
-        jb.append('    return d;')
+        jb.append('    return fz_task_flag(&t->done);')
         jb.append('}')
         jb.append('static void %s_reap(void *p) {' % jn)
         jb.append('    %s *t = (%s *)p;' % (jn, jn))
@@ -3273,18 +3265,15 @@ class Compiler:
         jb.append('        %s_drop(t);' % jn)
         jb.append('        return;')
         jb.append('    }')
-        jb.append('    pthread_mutex_lock(&t->m);')
         if rt != ('void',):
             jb.append('    t->r = r;')
-        jb.append('    t->done = 1;')
-        jb.append('    pthread_cond_signal(&t->c);')
-        jb.append('    pthread_mutex_unlock(&t->m);')
+        jb.append('    fz_task_finish(&t->done);')
         jb.append('}')
         jb.append('static %s %s_wait(%s *t, const char *f, int ln) {'
                   % (ctype(rt), jn, jn))
         # waiting means "I want the result", so an unsent task starts here
         jb.append('    if (!t->launched) %s_send(t, f, ln);' % jn)
-        jb.append('    fz_pool_wait_done(&t->m, &t->c, &t->done);')
+        jb.append('    fz_task_wait_flag(&t->done);')
         if rt == ('void',):
             jb.append('    %s_drop(t);' % jn)
         else:
@@ -3328,8 +3317,7 @@ class Compiler:
         tv = self.newtmp('task')
         out = ['%s *%s = (%s *)fz_task_new(sizeof(%s), (fz_task_drop_fn)%s_reap);'
                % (jn, tv, jn, jn, jn),
-               'pthread_mutex_init(&%s->m, NULL);' % tv,
-               'pthread_cond_init(&%s->c, NULL);' % tv,
+               '%s->done = 0;' % tv,
                '%s->detached = %d;' % (tv, 1 if detached else 0),
                # an eager job is launched right here, so the flag must be set
                # before the worker can reach _drop; a lazy one stays 0 until
@@ -7423,7 +7411,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.0.2'
+VERSION = '7.5.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

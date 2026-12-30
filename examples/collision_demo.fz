@@ -1,0 +1,118 @@
+// collision_demo.fz - collision you own, on fz3d2.
+//
+//   cd examples && ../fz collision_demo.fz --gfx --run
+//
+// fz3d2 has NO solver.  It hands you colliders (w.solids for boxes,
+// w.prop_solids for props) and you push a body out of them with
+// fz3d's push_out_of.  That is the whole trick, and this is it written
+// out: a hand-rolled first-person body with gravity, a jump, and
+// per-axis sliding against boxes AND a prop.
+//
+// WASD move, mouse looks, space jumps, escape quits.
+
+use "../lib/fz3d2.fz";
+
+// --- tunables -------------------------------------------------------------
+overt float EYE_H   = 0.7;   // camera height above the body's centre
+overt float HALF_H  = 0.9;   // body half height -> body.y = 0.9 means standing
+overt float HALF_W  = 0.3;   // body half width
+overt float SPEED   = 5.0;   // metres per second
+overt float GRAVITY = 24.0;
+overt float JUMP_V  = 8.0;
+
+overt main() : void {
+    exists World w = new World(960, 600, "collision demo");
+    w.sky_r = 14;
+    w.sky_g = 18;
+    w.sky_b = 30;
+    w.enable_look();
+
+    // --- the world --------------------------------------------------------
+    w.add_floor(40.0, 60, 62, 72);                          // box #0, top at y = 0
+
+    w.add_box(-3.0, 1.0, 5.0, 1.0, 2.0, 1.0, 200,  90,  90);
+    w.add_box( 3.0, 1.0, 5.0, 1.0, 2.0, 1.0,  90, 200, 120);
+    w.add_wall(0.0, 9.0, 10.0, 2.5, 90, 120, 220);
+
+    // a box that slides side to side: its collider follows because tick()
+    // calls sync_solids() every frame.
+    exists int slider = w.add_box(0.0, 1.0, 3.0, 1.4, 2.0, 1.4, 230, 190, 70);
+
+    // a prop.  add_prop gives it solid = false and zero extents, so it is
+    // inert until set_prop_box() switches the collider on.
+    exists int crate = w.add_model("../tests/assets/crate.obj",
+                                   7.0, 0.0, 6.0, 1.5, 190, 140, 90);
+    if (crate >= 0) {
+        w.props[crate].y = 0.75;
+        w.set_prop_box(crate, 0.75, 0.75, 0.75);
+    }
+
+    // --- the body ---------------------------------------------------------
+    exists Entity3D body = new Entity3D(0.0, HALF_H, -6.0);
+    body.set_collider(HALF_W, HALF_H, HALF_W);
+
+    exists float vy = 0.0;
+    exists bool on_ground = true;
+
+    // --- loop -------------------------------------------------------------
+    while (w.tick()) {
+        exists float dt = w.dt;
+
+        // 1. move the slider box.  tick() already synced last frame's numbers;
+        //    the next tick syncs these.  If you needed to collide with it in
+        //    the SAME frame, call w.sync_solids() right here.
+        w.boxes[slider].x = sin(w.elapsed * 0.8) * 2.5;
+
+        // 2. input -> a horizontal displacement, relative to where we look.
+        exists float fwd = 0.0;
+        exists float str = 0.0;
+        if (w.held("w")) { fwd = fwd + 1.0; }
+        if (w.held("s")) { fwd = fwd - 1.0; }
+        if (w.held("d")) { str = str + 1.0; }
+        if (w.held("a")) { str = str - 1.0; }
+
+        exists float yaw = w.cam.yaw;
+        exists float dx = (sin(yaw) * fwd + cos(yaw) * str) * SPEED * dt;
+        exists float dz = (cos(yaw) * fwd - sin(yaw) * str) * SPEED * dt;
+
+        // 3. gravity, and the jump.
+        if (on_ground && w.pressed("space")) {
+            vy = JUMP_V;
+            on_ground = false;
+        }
+        vy = vy - GRAVITY * dt;
+        if (vy < -60.0) { vy = -60.0; }
+        exists float dy = vy * dt;
+
+        // 4. MOVE AND SLIDE, one axis at a time, against BOTH arrays.
+        //    Doing it per axis is what makes you slide along a wall instead
+        //    of stopping dead against it.
+        body.x = body.x + dx;
+        forall s in w.solids      { push_out_of(body, s); }
+        forall s in w.prop_solids { push_out_of(body, s); }
+
+        body.z = body.z + dz;
+        forall s in w.solids      { push_out_of(body, s); }
+        forall s in w.prop_solids { push_out_of(body, s); }
+
+        body.y = body.y + dy;
+        forall s in w.solids      { push_out_of(body, s); }
+        forall s in w.prop_solids { push_out_of(body, s); }
+
+        // 5. standing check: the floor's top is y = 0, so a body resting on
+        //    it has its centre at HALF_H.  push_out_of has already put us
+        //    there; this just reads the result.
+        if (body.y <= HALF_H + 0.02 && vy <= 0.0) {
+            on_ground = true;
+            vy = 0.0;
+        }
+
+        // 6. the camera rides the body.  yaw/pitch belong to enable_look().
+        w.cam.x = body.x;
+        w.cam.y = body.y + EYE_H;
+        w.cam.z = body.z;
+
+        w.show();
+    }
+    w.close();
+}
