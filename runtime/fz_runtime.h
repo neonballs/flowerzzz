@@ -3106,9 +3106,9 @@ static void fz_raster_flat(const FzTri *t, int by0, int by1) {
                     }
                 }
             }
-            w0 += d0y; w1 += d1y;
+            w0 += d0x; w1 += d1x;
         }
-        row_w0 += d0x; row_w1 += d1x;
+        row_w0 += d0y; row_w1 += d1y;
     }
 }
 
@@ -3211,9 +3211,9 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
                     }
                 }
             }
-            w0 += d0y; w1 += d1y;
+            w0 += d0x; w1 += d1x;
         }
-        row_w0 += d0x; row_w1 += d1x;
+        row_w0 += d0y; row_w1 += d1y;
     }
 }
 
@@ -3244,7 +3244,7 @@ static void fz_lgrid_band(int band, int bands) {
             int idx;
             if (px >= fz_r_w) px = fz_r_w - 1;
             idx = py * fz_r_w + px;
-            if (fz_r_z[idx] > 1e6) {
+            if (fz_r_z[idx] >= 1e6) {
                 fz_r_lg[gy * fz_r_lgw + gx] = 64;
             } else {
                 fz_r_lg[gy * fz_r_lgw + gx] =
