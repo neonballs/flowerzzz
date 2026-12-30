@@ -2797,6 +2797,7 @@ static void fz_gfx_lit_ao(int on, int taps, double bias, double radius,
 static int fz_lit_level(double fx, double fy, double fd, double bias) {
     int res = fz_lit_res, ix, iy, lvl;
     double f = 1.0;
+    double sh_occ = 0.0;   /* how much the key light is blocked, 0..1 */
     const double *m;
     if (res < 16 || !fz_lit_map || !fz_lit_map->d) return 64;
     m = fz_lit_map->d;
@@ -2837,6 +2838,7 @@ static int fz_lit_level(double fx, double fy, double fd, double bias) {
             }
             if (taps > 0) occ = (double)hits / (double)taps;
         }
+        sh_occ = occ;
         f = 1.0 - fz_lit_str * occ;
     }
 
@@ -2856,8 +2858,16 @@ static int fz_lit_level(double fx, double fy, double fd, double bias) {
                 }
             }
         }
-        if (taps > 0)
-            f = f * (1.0 - fz_lit_ao_str * (double)occ / (double)taps);
+        /* AO samples the light's shadow map, so on a face the key light
+         * already misses, the same texels read as occluders a second time
+         * and the two terms stack into a near-black patch. Fade AO out by
+         * the shadow occlusion so a shadowed face is darkened once, not
+         * twice. A camera-space AO would be the proper fix - bigger change. */
+        if (taps > 0) {
+            double ao = 1.0 - fz_lit_ao_str * (double)occ / (double)taps;
+            double w = 1.0 - sh_occ;
+            f = f * (1.0 - (1.0 - ao) * w);
+        }
     }
 
     lvl = (int)(f * 64.0);

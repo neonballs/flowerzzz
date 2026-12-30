@@ -1,0 +1,52 @@
+use "fz3d2.fz";
+// Pixel-level render test: reads the framebuffer (w.probe_*) instead of
+// trusting shadow_at()/ao_at(), so it catches a toggle wired to the wrong term.
+//   shadows and ao must be independent
+//   a shadowed floor pixel must darken with shadows on, and NOT with ao alone
+//   a box face the light misses must be darker than the same face unshadowed
+overt lum(int px) : int {
+	if (px < 0) { return -1; }
+	return ((px >> 16) & 255) * 299 + ((px >> 8) & 255) * 587 + (px & 255) * 114;
+}
+overt main() : void {
+	exists World w = new World(320, 200, "pixel");
+	if (!w.alive) { println("NO WINDOW"); return; }
+	w.add_floor(40.0, 90, 90, 90);
+	w.add_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 200, 90, 60);
+	w.set_light(0.6, 0.7, -0.4);
+	w.teleport(0.0, 3.0, 12.0);
+	w.look_at(0.0, 1.0, 0.0);
+	w.tick();
+
+	// open floor / floor inside the box shadow / the box's unlit front face
+	exists int px0 = 40;  exists int py0 = 150;   // open floor
+	exists int px1 = 200; exists int py1 = 116;   // floor in the box shadow
+	exists int px2 = 160; exists int py2 = 80;    // the box's unlit front face
+
+	w.shadows = false; w.ao = false;
+	exists int off0 = -1; exists int off1 = -1; exists int off2 = -1;
+	w.probe_x = px0; w.probe_y = py0; w.tick(); w.show(); off0 = lum(w.probe_rgb);
+	w.probe_x = px1; w.probe_y = py1; w.tick(); w.show(); off1 = lum(w.probe_rgb);
+	w.probe_x = px2; w.probe_y = py2; w.tick(); w.show(); off2 = lum(w.probe_rgb);
+
+	w.shadows = true; w.ao = false;
+	exists int sh0 = -1; exists int sh1 = -1; exists int sh2 = -1;
+	w.probe_x = px0; w.probe_y = py0; w.tick(); w.show(); sh0 = lum(w.probe_rgb);
+	w.probe_x = px1; w.probe_y = py1; w.tick(); w.show(); sh1 = lum(w.probe_rgb);
+	w.probe_x = px2; w.probe_y = py2; w.tick(); w.show(); sh2 = lum(w.probe_rgb);
+
+	w.shadows = false; w.ao = true;
+	exists int ao0 = -1; exists int ao1 = -1;
+	w.probe_x = px0; w.probe_y = py0; w.tick(); w.show(); ao0 = lum(w.probe_rgb);
+	w.probe_x = px1; w.probe_y = py1; w.tick(); w.show(); ao1 = lum(w.probe_rgb);
+
+	// ao alone must not draw the shadow: the shadow pixel stays at floor level
+	println("ao_alone_lit " + to_string(ao1 == off1));
+	// shadows alone must darken the shadow pixel and leave the open floor
+	println("shadow_dark " + to_string(sh1 < off1));
+	println("open_kept " + to_string(sh0 == off0));
+	// the box face the light misses is darker with the map on than off
+	println("face_dark " + to_string(sh2 < off2));
+	w.close();
+	free(w);
+}

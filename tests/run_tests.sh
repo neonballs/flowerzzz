@@ -447,6 +447,7 @@ checkgfx t_fz3d_tex $'10 20 30\n255 0 128\n4x4 16\n10\n255,0 0,255\n255 255\n255
 checkgfx t_fz3d2 $'119\n97\n32\n27\n1073741904\n1073741906\n1073742049\n55\n-1\n0 1 2\n3 3\n1 0.5\n5 3.4 false\n60 false\n3.4 5\n4\n-100000\n3 4 4\n1.5\ntrue\ndone'
 checkgfx t_fz3d2_mesh $'-1\n-1\n0 1\n12\n2\n0 0 0\n0 1 2\nfalse\n-100000\n1 0.5 0\n2 3 1\ntrue 0.5\nfalse 1.4\n-100000\ntrue\nfalse\n0\n5 5\n32 48 64\ntrue\ndone'
 checkgfx t_fz3d_shadow $'false false\nfalse\ntrue\n0\n1\n1\nao near\nao open clean\nfalse false\ndone'
+checkgfx t_fz3d_pixel $'ao_alone_lit true\nshadow_dark true\nopen_kept true\nface_dark true'
 check t_audiox $'440\n523\n80 26000\ntrue\ntrue\n18000 21999\ntrue true\n0 true\ntrue\n6500 29999\n0 0\n150\n250\n200\n400 true\n1760\ntrue true\n400\ntrue\n800\ntrue\n0\n32767 -32768 7\n10'
 checkerr e_gfx_nolink "was not built with --gfx"
 check t_nested_choice $'7\n12'

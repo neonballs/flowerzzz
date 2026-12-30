@@ -104,6 +104,9 @@ overt skeleton Box {
 	overt int b;
 	overt bool visible;
 	overt bool solid;
+	// true = this box is baked into the shadow map. The ground is a receiver
+	// only, so add_floor() clears it - see build_shadow_map().
+	overt bool shadow_cast;
 
 	overt Box(float px, float py, float pz, float pw, float ph, float pd, int cr, int cg, int cb) {
 		my.x = px;
@@ -117,6 +120,7 @@ overt skeleton Box {
 		my.b = cb;
 		my.visible = true;
 		my.solid = true;
+		my.shadow_cast = true;
 	}
 }
 
@@ -138,6 +142,7 @@ overt skeleton Prop {
 	overt int mesh;
 	overt bool visible;
 	overt bool solid;
+	overt bool shadow_cast;  // false = receives shadows, does not cast one
 	overt float hw;   // collider half extents, in world units
 	overt float hh;
 	overt float hd;
@@ -153,6 +158,7 @@ overt skeleton Prop {
 		my.scale = ps;
 		my.visible = true;
 		my.solid = false;
+		my.shadow_cast = true;
 		my.hw = 0.0;
 		my.hh = 0.0;
 		my.hd = 0.0;
@@ -221,6 +227,15 @@ overt skeleton World {
 	overt float pitch_limit;  // how far up/down you may look, radians
 	overt bool auto_physics;  // tick() calls physics() for you, default FALSE
 
+	// --- pixel probe ------------------------------------------------------
+	// Point probe_x/probe_y at a pixel and read probe_rgb (0xRRGGBB) after
+	// show(). show() samples the frame between the rasteriser flush and the
+	// present, so it costs one array read and never copies the framebuffer.
+	// Default -1 = off.
+	overt int probe_x;
+	overt int probe_y;
+	overt int probe_rgb;
+
 	// --- time -------------------------------------------------------------
 	overt float dt;           // seconds since the last tick
 	overt int frames;
@@ -287,6 +302,10 @@ overt skeleton World {
 		my.mouse_sens_y = 0.0025;
 		my.pitch_limit = 1.5;
 		my.auto_physics = false;
+
+		my.probe_x = -1;
+		my.probe_y = -1;
+		my.probe_rgb = -1;
 
 		my.dt = 0.016;
 		my.frames = 0;
@@ -616,7 +635,9 @@ overt skeleton World {
 	// A big flat slab whose TOP surface is at y = 0. Ground, basically.
 	// size is the length of one side, so 40.0 is a 40x40 floor.
 	overt add_floor(float size, int r, int g, int b) : int {
-		return my.add_box(0.0, -0.5, 0.0, size, 1.0, size, r, g, b);
+		exists int id = my.add_box(0.0, -0.5, 0.0, size, 1.0, size, r, g, b);
+		my.boxes[id].shadow_cast = false;   // the ground receives, never casts
+		return id;
 	}
 
 	// A wall standing on y = 0, centred at (x, z), w wide and h tall.
@@ -844,16 +865,28 @@ overt skeleton World {
 	// Renders the scene depth from the light's point of view.  Called by
 	// show() whenever shadows or ao are on; you never call it yourself.
 	overt build_shadow_map() : void {
-		// bounds of everything visible, plus the camera, so nothing that can
-		// appear on screen falls outside the map
-		exists float minx = my.cam.x;
-		exists float maxx = my.cam.x;
-		exists float miny = my.cam.y;
-		exists float maxy = my.cam.y;
-		exists float minz = my.cam.z;
-		exists float maxz = my.cam.z;
+		// Fit the map to the shadow CASTERS, not to everything visible. A
+		// 40-unit floor in the bounds would spend most of the 512 texels on
+		// empty ground and leave a 2-unit box about ten texels wide, which is
+		// what makes the edge crawl. The floor is a receiver (add_floor clears
+		// shadow_cast), so it never widens the fit - it just samples the map
+		// like any other surface. The margin below keeps the shadow that falls
+		// beside a caster inside the map, and out-of-range lookups read as lit.
+		exists bool any = false;
+		exists float minx = 0.0;
+		exists float maxx = 0.0;
+		exists float miny = 0.0;
+		exists float maxy = 0.0;
+		exists float minz = 0.0;
+		exists float maxz = 0.0;
 		for (exists int i = 0; i < my.boxes.len; i++) {
-			if (!my.boxes[i].visible) { continue; }
+			if (!my.boxes[i].visible || !my.boxes[i].shadow_cast) { continue; }
+			if (!any) {
+				minx = my.boxes[i].x; maxx = my.boxes[i].x;
+				miny = my.boxes[i].y; maxy = my.boxes[i].y;
+				minz = my.boxes[i].z; maxz = my.boxes[i].z;
+				any = true;
+			}
 			exists float hw = my.boxes[i].w * 0.5;
 			exists float hh = my.boxes[i].h * 0.5;
 			exists float hd = my.boxes[i].d * 0.5;
@@ -865,8 +898,15 @@ overt skeleton World {
 			maxz = max(maxz, my.boxes[i].z + hd);
 		}
 		for (exists int i = 0; i < my.props.len; i++) {
-			if (!my.props[i].visible) { continue; }
+			if (!my.props[i].visible || !my.props[i].shadow_cast) { continue; }
 			exists float r = my.props[i].scale * 2.0;
+			if (!any) {
+				minx = my.props[i].x - r; maxx = my.props[i].x + r;
+				miny = my.props[i].y - r; maxy = my.props[i].y + r;
+				minz = my.props[i].z - r; maxz = my.props[i].z + r;
+				any = true;
+				continue;
+			}
 			minx = min(minx, my.props[i].x - r);
 			maxx = max(maxx, my.props[i].x + r);
 			miny = min(miny, my.props[i].y - r);
@@ -875,16 +915,43 @@ overt skeleton World {
 			maxz = max(maxz, my.props[i].z + r);
 		}
 
+		// nothing casts: fall back to a small box around the camera so the map
+		// stays valid for AO
+		if (!any) {
+			minx = my.cam.x - 8.0; maxx = my.cam.x + 8.0;
+			miny = my.cam.y - 8.0; maxy = my.cam.y + 8.0;
+			minz = my.cam.z - 8.0; maxz = my.cam.z + 8.0;
+		}
+
+		// A shadow does not land on its caster - it lands where the light ray
+		// through the caster meets the ground. Throw the top of the bounds
+		// along -light and widen the box to take that in, or the far end of
+		// every shadow falls outside the map and reads as lit.
+		exists float lx = my.ren.light_dir.x;
+		exists float ly = my.ren.light_dir.y;
+		exists float lz = my.ren.light_dir.z;
+		exists float ll = sqrt(lx * lx + ly * ly + lz * lz);
+		if (ll > 0.000001) {
+			lx = lx / ll; ly = ly / ll; lz = lz / ll;
+			exists float drop = 0.0;
+			if (ly > 0.05) { drop = (maxy - miny) / ly; }
+			exists float offx = 0.0 - lx * drop;
+			exists float offz = 0.0 - lz * drop;
+			if (offx < 0.0) { minx = minx + offx; } else { maxx = maxx + offx; }
+			if (offz < 0.0) { minz = minz + offz; } else { maxz = maxz + offz; }
+		}
+
 		exists float cx = (minx + maxx) * 0.5;
 		exists float cy = (miny + maxy) * 0.5;
 		exists float cz = (minz + maxz) * 0.5;
 		exists float radius = max(maxx - minx, max(maxy - miny, maxz - minz)) * 0.5;
+		radius = radius * 1.1 + 0.5;
 		if (radius < 1.0) { radius = 1.0; }
 
 		my.ren.shadow_begin(cx, cy, cz, radius);
 
 		for (exists int i = 0; i < my.boxes.len; i++) {
-			if (!my.boxes[i].visible) { continue; }
+			if (!my.boxes[i].visible || !my.boxes[i].shadow_cast) { continue; }
 			my.scratch_e.x = my.boxes[i].x;
 			my.scratch_e.y = my.boxes[i].y;
 			my.scratch_e.z = my.boxes[i].z;
@@ -899,7 +966,7 @@ overt skeleton World {
 			my.ren.shadow_add(my.mesh_pool[mi], my.scratch_e.mat);
 		}
 		for (exists int i = 0; i < my.props.len; i++) {
-			if (!my.props[i].visible) { continue; }
+			if (!my.props[i].visible || !my.props[i].shadow_cast) { continue; }
 			my.scratch_e.x = my.props[i].x;
 			my.scratch_e.y = my.props[i].y;
 			my.scratch_e.z = my.props[i].z;
@@ -1066,7 +1133,12 @@ overt skeleton World {
 		}
 		// the banded rasteriser only queues triangles; this is what turns
 		// the queue into pixels and uploads them to the window
+		// the probe is sampled inside fb_flush(), which is the only moment the
+		// pixels exist - the blit blanks the buffer on its way out
+		my.ren.probe_x = my.probe_x;
+		my.ren.probe_y = my.probe_y;
 		my.ren.fb_flush();
+		my.probe_rgb = my.ren.probe_rgb;
 		my.cv.present();
 		if (my.frame_ms > 0) { my.cv.delay(my.frame_ms); }
 	}

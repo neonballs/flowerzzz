@@ -828,6 +828,11 @@ overt skeleton Renderer {
 	// per covered pixel, 0 where nothing was drawn. Rasterizing into an array
 	// and blitting once per mesh costs one SDL call instead of one per texel.
 	overt int[] fb;
+	// pixel probe: set probe_x/probe_y, fb_flush() stores 0xRRGGBB in
+	// probe_rgb before the blit blanks the buffer. -1 = off.
+	overt int probe_x;
+	overt int probe_y;
+	overt int probe_rgb;
 	overt int fb_opaque;
 	overt Vec3 light_dir;
 	// light_dir rotated into view space by the camera the frame is drawn
@@ -877,7 +882,8 @@ overt skeleton Renderer {
 	overt bool shadows;
 	overt bool ao;
 	overt int  shadow_res;        // shadow map edge, default 512
-	overt int  shadow_soft;       // 0 hard, 1 = 3x3 PCF, 2 = 5x5 PCF
+	overt int  shadow_soft;       // 0 hard, 1 = 2x2 bilinear, 2 = 3x3 box,
+	                              // 3 = 5x5 box (clamped at 3)
 	overt float shadow_bias;      // depth slack, in world units
 	overt float shadow_strength;  // 0..1, how dark a full shadow gets
 	overt float ao_strength;      // 0..1
@@ -975,6 +981,9 @@ overt skeleton Renderer {
 		my.ao = false;
 		my.threads = 0;
 		my.shadow_res = 512;
+		my.probe_x = -1;
+		my.probe_y = -1;
+		my.probe_rgb = -1;
 		my.shadow_soft = 1;
 		my.shadow_bias = 0.05;
 		my.shadow_offset = 1.5;
@@ -1466,8 +1475,9 @@ overt skeleton Renderer {
 	}
 
 	// How much light reaches a world-space point: 1.0 lit, 0.0 in shadow.
-	// Averages a (2*shadow_soft+1)^2 block of shadow-map texels, so
-	// shadow_soft = 1 gives a soft edge and 2 a very soft one.
+	// Averages a (2*shadow_soft+1)^2 block of shadow-map texels: 0 reads one
+	// texel, 1 a 3x3, 2 a 5x5. (The rasteriser is one step softer per value -
+	// 1 is a 2x2 bilinear tap, 2 a 3x3 box, 3 a 5x5 box.)
 	overt shadow_at(float wx, float wy, float wz) : float {
 		exists int res = my.shadow_res;
 		if (res < 16) { res = 16; }
@@ -1598,6 +1608,17 @@ overt skeleton Renderer {
 	// with the light-depth in fd.  Returns 0..64, 64 = fully lit.
 	// The per-pixel shadow lookup, already in light-space texel units (fx, fy)
 	// with the light-depth in fd.  Returns 0..64, 64 = fully lit.
+	// One framebuffer texel as 0xRRGGBB, -1 when out of range or the buffer
+	// is not sized yet. Valid between fb_flush() and the present - present()
+	// clears the buffer. This is what a pixel test reads instead of trusting
+	// shadow_at()/ao_at().
+	overt pixel_at(int x, int y) : int {
+		if (x < 0 || y < 0 || x >= my.width || y >= my.height) { return -1; }
+		if (my.fb.len != my.width * my.height) { return -1; }
+		exists int v = my.fb[y * my.width + x] & 16777215;
+		return v;
+	}
+
 	overt shade_pixel(float fx, float fy, float fd) : int {
 		exists int res = my.shadow_res;
 		if (res < 16) { res = 16; }
@@ -1642,7 +1663,8 @@ overt skeleton Renderer {
 					if (my.shadow_buf[y1 * res + x1] > thresh) { occ = occ + tx * ty; }
 				}
 			} else {
-				// box filter, radius = shadow_soft - 1 (2 -> 3x3, 3 -> 5x5)
+				// box filter, radius = shadow_soft - 1, so 2 -> 3x3 and 3 -> 5x5
+				// (1 never reaches here - it is the 2x2 bilinear tap above)
 				exists int rad = my.shadow_soft - 1;
 				if (rad > 3) { rad = 3; }
 				exists int hits = 0;
@@ -1992,6 +2014,11 @@ overt skeleton Renderer {
 
 	overt fb_flush() : void {
 		my.flush_tris();
+		// the probe has to be read here: the blit below blanks my.fb, so
+		// after this call the pixels are gone
+		if (my.probe_x >= 0 && my.probe_y >= 0) {
+			my.probe_rgb = my.pixel_at(my.probe_x, my.probe_y);
+		}
 		gfx_blit(my.fb, my.width, my.height);
 		my.fb.fill(0);
 	}
@@ -2008,9 +2035,17 @@ overt skeleton Renderer {
 	// flush_tris() so the C side never has to reach back into the object.
 	overt push_light() : void {
 		if (my.shadow_ready && (my.shadows || my.ao)) {
+			// shadows and ao share one map, but they are separate switches:
+			// ao alone needs the map and its resolution, it does not need the
+			// shadow term. Passing strength 0.0 keeps the map alive for AO
+			// and makes the shadow darkening a no-op.
+			exists float sstr = my.shadow_strength;
+			if (!my.shadows) { sstr = 0.0; }
+			exists int aon = 0;
+			if (my.ao) { aon = 1; }
 			gfx_lit_begin(my.shadow_buf, my.shadow_res, my.shadow_bias,
-				my.shadow_strength, my.shadow_soft);
-			gfx_lit_ao(1, my.ao_taps, my.ao_bias, my.ao_radius, my.ao_strength);
+				sstr, my.shadow_soft);
+			gfx_lit_ao(aon, my.ao_taps, my.ao_bias, my.ao_radius, my.ao_strength);
 		} else {
 			gfx_lit_begin(my.shadow_buf, 0, 0.0, 0.0, 0);
 			gfx_lit_ao(0, 1, 0.0, 0.0, 0.0);
