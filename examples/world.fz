@@ -9,6 +9,7 @@ use "../lib/fz3d2.fz";
 
 overt main() : void {
 	exists World w = new World(960, 600, "world");
+	w.enable_player();   // walk, jump, arrows, mouse look
 
 	w.set_sky(28, 34, 52);
 	w.set_light(0.4, 1.0, 0.3);

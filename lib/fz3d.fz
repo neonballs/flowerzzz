@@ -835,6 +835,35 @@ overt skeleton Renderer {
 	// product has to happen in view space too or the light follows the
 	// camera around.  Written by set_view_light().
 	overt Vec3 light_view;
+
+	// --- lighting model ---------------------------------------------------
+	// shade_rgb() fills these three, then the caller multiplies its base
+	// colour by them.  Fields, not a return value: a Vec3 return would
+	// allocate once per triangle per frame.
+	overt float sh_r;
+	overt float sh_g;
+	overt float sh_b;
+
+	overt Vec3 fill_dir;    // secondary light, usually opposite the key
+	overt Vec3 fill_view;   // fill_dir in view space
+	overt Vec3 up_view;     // world +Y in view space, for the hemisphere term
+
+	overt float key;        // key light strength, 0 = off
+	overt float fill;       // fill light strength, 0 = off
+	overt float spec;       // specular strength, 0 = off (flat matte look)
+	overt int   spec_pow;   // specular exponent, higher = tighter highlight
+	overt float exposure;   // multiplies the whole shade, default 1.0
+
+	// Hemisphere ambient: surfaces facing the sky take amb_sky, surfaces
+	// facing the ground take amb_ground, everything between blends.  Two
+	// colours instead of one grey is what stops shadows going dead flat -
+	// cool blue from above, warm bounce from below.
+	overt float amb_sky_r;
+	overt float amb_sky_g;
+	overt float amb_sky_b;
+	overt float amb_gnd_r;
+	overt float amb_gnd_g;
+	overt float amb_gnd_b;
 	// scratch for the textured clip path: 8 vertices of (x, y, z, u, v),
 	// input in c* and output in d*.  Fields rather than locals because
 	// assigning an array to a local copies it.
@@ -863,6 +892,24 @@ overt skeleton Renderer {
 		}
 		my.light_dir = new Vec3(0.0, 1.0, 0.0);
 		my.light_view = new Vec3(0.0, 1.0, 0.0);
+		my.fill_dir = new Vec3(0.0, 1.0, 0.0);
+		my.fill_view = new Vec3(0.0, 1.0, 0.0);
+		my.up_view = new Vec3(0.0, 1.0, 0.0);
+		my.sh_r = 1.0;
+		my.sh_g = 1.0;
+		my.sh_b = 1.0;
+		my.key = 0.72;
+		my.fill = 0.16;
+		my.spec = 0.22;
+		my.spec_pow = 20;
+		my.exposure = 1.0;
+		my.amb_sky_r = 0.30;
+		my.amb_sky_g = 0.35;
+		my.amb_sky_b = 0.45;
+		my.amb_gnd_r = 0.15;
+		my.amb_gnd_g = 0.14;
+		my.amb_gnd_b = 0.13;
+		my.set_fill(-0.6, -0.25, 0.75);
 		my.set_light(0.4, 0.8, -0.7);
 		my.cx = [];
 		my.cy = [];
@@ -908,6 +955,28 @@ overt skeleton Renderer {
 	// matrix (the translation is ignored - a direction has no position).
 	// Call it once per frame per camera, before drawing; shading reads
 	// my.light_view.  Allocates nothing.
+	// Second light.  A key light alone leaves the far side of everything at
+	// ambient, which reads as flat; a dim fill from the opposite side keeps
+	// the form readable without touching the highlight side.
+	overt set_fill(float lx, float ly, float lz) : void {
+		exists Vec3 raw = new Vec3(lx, ly, lz);
+		exists Vec3 n = vec3_norm(raw);
+		vec3_copy_into(my.fill_dir, n);
+		vec3_copy_into(my.fill_view, n);
+		free(raw);
+		free(n);
+	}
+
+	// Sets the whole lighting rig in one call.
+	//   ren.light(0.4, 0.8, -0.7, 0.72, 0.16, 0.22);
+	overt light(float lx, float ly, float lz, float key_amt, float fill_amt, float spec_amt) : void {
+		my.set_light(lx, ly, lz);
+		my.set_fill(-lx, -ly * 0.4, -lz);
+		my.key = key_amt;
+		my.fill = fill_amt;
+		my.spec = spec_amt;
+	}
+
 	overt set_view_light(Mat4 view) : void {
 		exists float lx = my.light_dir.x;
 		exists float ly = my.light_dir.y;
@@ -915,6 +984,62 @@ overt skeleton Renderer {
 		my.light_view.x = view.m[0] * lx + view.m[1] * ly + view.m[2] * lz;
 		my.light_view.y = view.m[4] * lx + view.m[5] * ly + view.m[6] * lz;
 		my.light_view.z = view.m[8] * lx + view.m[9] * ly + view.m[10] * lz;
+
+		lx = my.fill_dir.x;
+		ly = my.fill_dir.y;
+		lz = my.fill_dir.z;
+		my.fill_view.x = view.m[0] * lx + view.m[1] * ly + view.m[2] * lz;
+		my.fill_view.y = view.m[4] * lx + view.m[5] * ly + view.m[6] * lz;
+		my.fill_view.z = view.m[8] * lx + view.m[9] * ly + view.m[10] * lz;
+
+		// world +Y through the same matrix, for the hemisphere ambient
+		my.up_view.x = view.m[1];
+		my.up_view.y = view.m[5];
+		my.up_view.z = view.m[9];
+	}
+
+	// Shades one triangle's surface normal into my.sh_r / my.sh_g / my.sh_b.
+	// Hemisphere ambient + key + fill + Blinn-Phong specular, per channel, so
+	// shadows carry the sky colour and the highlight stays white rather than
+	// the surface colour.  Allocates nothing.
+	overt shade_rgb(float nx, float ny, float nz) : void {
+		// hemisphere: 1 facing straight up, 0 facing straight down
+		exists float t = (nx * my.up_view.x + ny * my.up_view.y + nz * my.up_view.z) * 0.5 + 0.5;
+		if (t < 0.0) { t = 0.0; }
+		if (t > 1.0) { t = 1.0; }
+		exists float ar = my.amb_gnd_r + (my.amb_sky_r - my.amb_gnd_r) * t;
+		exists float ag = my.amb_gnd_g + (my.amb_sky_g - my.amb_gnd_g) * t;
+		exists float ab = my.amb_gnd_b + (my.amb_sky_b - my.amb_gnd_b) * t;
+
+		exists float dl = nx * my.light_view.x + ny * my.light_view.y + nz * my.light_view.z;
+		if (dl < 0.0) { dl = 0.0; }
+		exists float df = nx * my.fill_view.x + ny * my.fill_view.y + nz * my.fill_view.z;
+		if (df < 0.0) { df = 0.0; }
+
+		exists float lit = my.key * dl + my.fill * df;
+
+		// Blinn-Phong: the view vector in view space is (0, 0, 1), so the
+		// half vector is light + view.  Only the key light makes a highlight.
+		exists float sp = 0.0;
+		if (my.spec > 0.0 && dl > 0.0) {
+			exists float hx = my.light_view.x;
+			exists float hy = my.light_view.y;
+			exists float hz = my.light_view.z + 1.0;
+			exists float hl = sqrt(hx * hx + hy * hy + hz * hz);
+			if (hl > 0.0000001) {
+				exists float nh = (nx * hx + ny * hy + nz * hz) / hl;
+				if (nh > 0.0) {
+					exists float p = 1.0;
+					exists int k = 0;
+					while (k < my.spec_pow) { p = p * nh; k = k + 1; }
+					sp = my.spec * p;
+				}
+			}
+		}
+
+		my.sh_r = (ar + lit + sp) * my.exposure;
+		my.sh_g = (ag + lit + sp) * my.exposure;
+		my.sh_b = (ab + lit + sp) * my.exposure;
 	}
 
 	overt draw_tri_2d(
@@ -1058,10 +1183,10 @@ overt skeleton Renderer {
 			return;
 		}
 
-		exists float shade = clamp(nx * my.light_view.x + ny * my.light_view.y + nz * my.light_view.z, 0.18, 1.0);
-		exists int r = to_int(to_float(base_r) * shade);
-		exists int g = to_int(to_float(base_g) * shade);
-		exists int b = to_int(to_float(base_b) * shade);
+		my.shade_rgb(nx, ny, nz);
+		exists int r = clamp(to_int(to_float(base_r) * my.sh_r), 0, 255);
+		exists int g = clamp(to_int(to_float(base_g) * my.sh_g), 0, 255);
+		exists int b = clamp(to_int(to_float(base_b) * my.sh_b), 0, 255);
 
 		// Case 1: All 3 vertices in front
 		if (in0 && in1 && in2) {
@@ -1312,10 +1437,10 @@ overt skeleton Renderer {
 		nz = nz / nlen;
 		if (nx * x0 + ny * y0 + nz * z0 >= 0.0) { return; }
 
-		exists float shade = clamp(nx * my.light_view.x + ny * my.light_view.y + nz * my.light_view.z, 0.18, 1.0);
-		exists int r = to_int(to_float(base_r) * shade);
-		exists int g = to_int(to_float(base_g) * shade);
-		exists int b = to_int(to_float(base_b) * shade);
+		my.shade_rgb(nx, ny, nz);
+		exists int r = clamp(to_int(to_float(base_r) * my.sh_r), 0, 255);
+		exists int g = clamp(to_int(to_float(base_g) * my.sh_g), 0, 255);
+		exists int b = clamp(to_int(to_float(base_b) * my.sh_b), 0, 255);
 
 		my.cx[0] = x0; my.cy[0] = y0; my.cz[0] = z0; my.cu[0] = u0; my.cv[0] = t0;
 		my.cx[1] = x1; my.cy[1] = y1; my.cz[1] = z1; my.cu[1] = u1; my.cv[1] = t1;

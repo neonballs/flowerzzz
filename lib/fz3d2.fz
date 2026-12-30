@@ -30,6 +30,15 @@
 //   * Nothing here returns a Mat4, a Vec3 or a Mesh. You never call free()
 //     on anything the library hands you, and you never call update_view().
 //   * You never touch SDL keycodes: w.held("w"), w.pressed("space").
+//   * NOTHING IS WIRED UP OUT OF THE BOX.  A fresh World has no key
+//     bindings and no gravity - the body sits still and the keys do
+//     nothing until you say so.  You write the movement:
+//         w.velocity(0.0, 0.0, 5.0);   // set the velocity
+//         while (w.tick()) { w.step(); w.show(); }
+//     or ask for the built-in first-person rig in one line:
+//         w.enable_player();           // walk + jump + arrows + mouse look
+//     or take just a piece of it: enable_controls() (keys), enable_look()
+//     (mouse), or leave auto_physics off and call w.physics() yourself.
 //   * The camera is the player. Write w.cam.x/y/z and it works. The body
 //     follows the camera, the camera follows the body, nobody gets stuck.
 //   * add_box() is one call that makes something you can SEE and BUMP INTO.
@@ -169,13 +178,21 @@ overt skeleton World {
 	overt float speed;        // walk speed, units per second
 	overt float jump_speed;   // upward kick on jump, units per second
 	overt float gravity;      // downward pull, units per second squared
+	// --- velocity ---------------------------------------------------------
+	// Horizontal velocity, units per second, in WORLD space (not relative to
+	// where you are looking).  physics() writes these from the keys and then
+	// moves the body by them, so reading them tells you how fast you are
+	// actually going, and setting them steers.  With auto_physics off they
+	// are yours alone - nothing touches them unless you call step().
+	overt float vx;
+	overt float vz;
 	overt float vy;           // vertical velocity (read it, or set it to hop)
 	overt bool on_ground;
 	overt bool fly;           // true = no gravity, space/shift move up and down
 
 	// --- controls ---------------------------------------------------------
-	overt bool controls;      // WASD + arrows, default true
-	overt bool mouse_look;    // default true, active while a button is held
+	overt bool controls;      // WASD + arrows, default FALSE - see enable_controls()
+	overt bool mouse_look;    // default FALSE, active while a button is held
 	overt bool mouse_locked;  // true = pointer captured, look with plain movement
 	overt float turn_speed;   // arrow-key turn rate, radians per second
 	overt float tilt_speed;   // Q/E roll rate, radians per second
@@ -190,7 +207,7 @@ overt skeleton World {
 	overt float mouse_sens_x;
 	overt float mouse_sens_y;
 	overt float pitch_limit;  // how far up/down you may look, radians
-	overt bool auto_physics;  // tick() calls physics() for you, default true
+	overt bool auto_physics;  // tick() calls physics() for you, default FALSE
 
 	// --- time -------------------------------------------------------------
 	overt float dt;           // seconds since the last tick
@@ -235,12 +252,18 @@ overt skeleton World {
 		my.speed = 6.0;
 		my.jump_speed = 7.0;
 		my.gravity = 20.0;
+		my.vx = 0.0;
+		my.vz = 0.0;
 		my.vy = 0.0;
 		my.on_ground = false;
 		my.fly = false;
 
-		my.controls = true;
-		my.mouse_look = true;
+		// NOTHING is wired up out of the box.  A fresh World gives you a
+		// window, a camera and a body, and the body just sits there.  You
+		// decide what the keys do - call enable_controls() for the built-in
+		// WASD/jump set, or leave it off and write your own movement.
+		my.controls = false;
+		my.mouse_look = false;
 		my.mouse_locked = false;
 		my.turn_speed = 1.8;
 		my.tilt_speed = 1.2;
@@ -248,7 +271,7 @@ overt skeleton World {
 		my.mouse_sens_x = 0.0025;
 		my.mouse_sens_y = 0.0025;
 		my.pitch_limit = 1.5;
-		my.auto_physics = true;
+		my.auto_physics = false;
 
 		my.dt = 0.016;
 		my.frames = 0;
@@ -451,8 +474,8 @@ overt skeleton World {
 		// right on the ground plane is (cos yaw, 0, -sin yaw)
 		exists float sy = sin(my.cam.yaw);
 		exists float cy = cos(my.cam.yaw);
-		exists float vx = (sy * fwd + cy * side) * my.speed;
-		exists float vz = (cy * fwd - sy * side) * my.speed;
+		my.vx = (sy * fwd + cy * side) * my.speed;
+		my.vz = (cy * fwd - sy * side) * my.speed;
 
 		if (my.fly) {
 			exists float vfy = 0.0;
@@ -460,7 +483,7 @@ overt skeleton World {
 				if (my.held("space")) { vfy = my.speed; }
 				if (my.held("shift")) { vfy = -my.speed; }
 			}
-			my.move_player(vx, vfy, vz);
+			my.move_player(my.vx, vfy, my.vz);
 			my.on_ground = false;
 			return;
 		}
@@ -475,7 +498,78 @@ overt skeleton World {
 		my.vy = my.vy - my.gravity * d;
 		if (my.vy < -60.0) { my.vy = -60.0; }
 
-		my.move_player(vx, my.vy, vz);
+		my.move_player(my.vx, my.vy, my.vz);
+	}
+
+	// =======================================================================
+	// opt-in control - nothing here is on until you ask for it
+	// =======================================================================
+
+	// Gives you the built-in walk set: WASD to move, space to jump, arrows
+	// to turn, Q/E to tilt.  Does NOT enable mouse look - that is separate.
+	overt enable_controls() : void {
+		my.controls = true;
+		my.auto_physics = true;
+	}
+
+	// Mouse look: drag with a button held, or capture the pointer and just
+	// move it (call capture_mouse(true)).
+	overt enable_look() : void {
+		my.mouse_look = true;
+	}
+
+	// The whole default first-person rig in one line: walk, jump, gravity,
+	// arrows, mouse look.  This is what World used to give you for free.
+	overt enable_player() : void {
+		my.controls = true;
+		my.mouse_look = true;
+		my.auto_physics = true;
+	}
+
+	// Takes it all back. The body stops, the keys go dead, the camera is
+	// yours to drive by hand again.
+	overt disable_all() : void {
+		my.controls = false;
+		my.mouse_look = false;
+		my.auto_physics = false;
+		my.vx = 0.0;
+		my.vy = 0.0;
+		my.vz = 0.0;
+	}
+
+	// Set the velocity in one go, world space, units per second.
+	//   w.velocity(4.0, 0.0, 0.0);   // slide +X at 4 units/s
+	//   w.velocity(0.0, 8.0, 0.0);   // launch upward
+	overt velocity(float x, float y, float z) : void {
+		my.vx = x;
+		my.vy = y;
+		my.vz = z;
+	}
+
+	// Advances the body by one frame using the current vx/vy/vz, with
+	// gravity unless fly is on, and collision.  Use this when auto_physics
+	// is off and you want the velocity model without the key bindings:
+	//   w.velocity(0.0, 0.0, 5.0);
+	//   while (w.tick()) { w.step(); w.show(); }
+	overt step() : void {
+		if (!my.fly) {
+			my.vy = my.vy - my.gravity * my.dt;
+			if (my.vy < -60.0) { my.vy = -60.0; }
+		}
+		my.move_player(my.vx, my.vy, my.vz);
+	}
+
+	// Puts the camera exactly where you want it, in one call.  Roll defaults
+	// to 0.0 when you leave it off.
+	overt place_cam(float x, float y, float z, float yaw, float pitch, float roll) : void {
+		my.cam.x = x;
+		my.cam.y = y;
+		my.cam.z = z;
+		my.cam.yaw = yaw;
+		my.cam.pitch = pitch;
+		my.cam.roll = roll;
+		my.clamp_pitch();
+		my.clamp_roll();
 	}
 
 	// =======================================================================
