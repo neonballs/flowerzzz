@@ -274,6 +274,9 @@ overt skeleton World {
 	overt int last_ms;
 	overt int last_mx;
 	overt int last_my;
+	overt float snap_x;      // body position as of the last sync
+	overt float snap_y;
+	overt float snap_z;
 
 	overt World(int w, int h, string title) {
 		my.width = w;
@@ -393,6 +396,9 @@ overt skeleton World {
 		my.player.x = my.cam.x;
 		my.player.y = my.cam.y - my.eye_height;
 		my.player.z = my.cam.z;
+		my.snap_x = my.player.x;
+		my.snap_y = my.player.y;
+		my.snap_z = my.player.z;
 	}
 
 	// After physics, copy the body back onto the camera.
@@ -400,6 +406,9 @@ overt skeleton World {
 		my.cam.x = my.player.x;
 		my.cam.y = my.player.y + my.eye_height;
 		my.cam.z = my.player.z;
+		my.snap_x = my.player.x;
+		my.snap_y = my.player.y;
+		my.snap_z = my.player.z;
 	}
 
 	// Point the camera at a world position. Pitch is clamped for you.
@@ -462,12 +471,10 @@ overt skeleton World {
 	// physics - gravity, jumping, walking into walls
 	// =======================================================================
 
-	// Moves the body by a velocity in units per SECOND and slides it along
-	// whatever it hits. Returns true if the vertical move was blocked, which
-	// is how landing is detected.
 	// Moves the body by (ax, ay, az) in world units and slides it along every
 	// collider - boxes and props alike. Axis by axis, same order as
-	// move_and_slide: X, then Z, then Y.
+	// move_and_slide: X, then Z, then Y. The camera follows the body, so a
+	// move made here survives the next tick().
 	overt slide_all(float ax, float ay, float az) : void {
 		my.player.x = my.player.x + ax;
 		forall s in my.solids { push_out_of(my.player, s); }
@@ -480,6 +487,10 @@ overt skeleton World {
 		my.player.y = my.player.y + ay;
 		forall s in my.solids { push_out_of(my.player, s); }
 		forall s in my.prop_solids { push_out_of(my.player, s); }
+
+		// the body moved - carry it back to the camera, which tick() treats
+		// as the truth at the start of every frame
+		my.sync_cam_from_player();
 	}
 
 	overt move_player(float vx, float vy, float vz) : bool {
@@ -526,8 +537,10 @@ overt skeleton World {
 		// right on the ground plane is (cos yaw, 0, -sin yaw)
 		exists float sy = sin(my.cam.yaw);
 		exists float cy = cos(my.cam.yaw);
-		my.vx = (sy * fwd + cy * side) * my.speed;
-		my.vz = (cy * fwd - sy * side) * my.speed;
+		if (my.controls) {
+			my.vx = (sy * fwd + cy * side) * my.speed;
+			my.vz = (cy * fwd - sy * side) * my.speed;
+		}
 
 		if (my.fly) {
 			exists float vfy = 0.0;
@@ -557,11 +570,12 @@ overt skeleton World {
 	// opt-in control - nothing here is on until you ask for it
 	// =======================================================================
 
-	// Gives you the built-in walk set: WASD to move, space to jump, arrows
-	// to turn, Q/E to tilt.  Does NOT enable mouse look - that is separate.
+	// Turns on the key bindings only: arrows to turn, Q/E to tilt, and the
+	// WASD/space names for you to read with held().  It does NOT turn on
+	// physics - so a World you drive yourself keeps your own velocity.
+	// Call enable_player() for the whole built-in rig (keys + physics + look).
 	overt enable_controls() : void {
 		my.controls = true;
-		my.auto_physics = true;
 	}
 
 	// Mouse look: drag with a button held, or capture the pointer and just
@@ -609,6 +623,7 @@ overt skeleton World {
 			if (my.vy < -60.0) { my.vy = -60.0; }
 		}
 		my.move_player(my.vx, my.vy, my.vz);
+		my.sync_cam_from_player();
 	}
 
 	// Puts the camera exactly where you want it, in one call.  Roll defaults
@@ -1083,8 +1098,14 @@ overt skeleton World {
 		// box numbers are the truth; hand them to the colliders
 		my.sync_solids();
 
-		// the camera is the truth; hand it to the body
-		my.sync_player_from_cam();
+		// whoever moved last frame wins: if the body was written since the
+		// last sync, carry it to the camera; otherwise the camera is the
+		// truth and it goes to the body.
+		exists bool body_moved = abs(my.player.x - my.snap_x) > 0.000001
+			|| abs(my.player.y - my.snap_y) > 0.000001
+			|| abs(my.player.z - my.snap_z) > 0.000001;
+		if (body_moved) { my.sync_cam_from_player(); }
+		else { my.sync_player_from_cam(); }
 
 		// --- look: arrows. positive pitch looks DOWN, so up subtracts.
 		if (my.controls) {
