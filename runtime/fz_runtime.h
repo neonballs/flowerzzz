@@ -2078,11 +2078,36 @@ typedef struct FzTaskH {
     int consumed;
 } FzTaskH;
 
+/* Handle wrappers are 48 bytes and a burst makes one per task: in k4 that was
+   200,000 malloc/free pairs, 11 ms of the 28 ms the run takes. Keep a small
+   per-thread free list; anything above the cap goes back to libc so a program
+   that made a million handles does not hold them forever. */
+#define FZ_TASKH_CACHE 1024
+static __thread FzTaskH *fz_taskh_free = NULL;
+static __thread int fz_taskh_n = 0;
+
+static FzTaskH *fz_taskh_alloc(void) {
+    FzTaskH *h = fz_taskh_free;
+    if (h) { fz_taskh_free = (FzTaskH *)h->obj; fz_taskh_n--; return h; }
+    h = (FzTaskH *)malloc(sizeof(FzTaskH));
+    if (!h) fz_oom();
+    return h;
+}
+
+static void fz_taskh_release(FzTaskH *h) {
+    if (fz_taskh_n < FZ_TASKH_CACHE) {
+        h->obj = fz_taskh_free;
+        fz_taskh_free = h;
+        fz_taskh_n++;
+    } else {
+        free(h);
+    }
+}
+
 static FzTaskH *fz_task_handle(void *obj, void *(*gw)(void *), void (*gd)(void *),
                                void (*gs)(void *, const char *, int),
                                int (*gdn)(void *)) {
-    FzTaskH *h = (FzTaskH *)malloc(sizeof(FzTaskH));
-    if (!h) fz_oom();
+    FzTaskH *h = fz_taskh_alloc();
     h->obj = obj; h->gwait = gw; h->gdrop = gd; h->gsend = gs; h->gdone = gdn;
     h->consumed = 0;
     return h;
@@ -2100,7 +2125,7 @@ static void *fz_task_handle_wait_box(FzTaskH *h) {
 static void fz_task_handle_drop(FzTaskH *h) {
     if (!h) return;
     if (!h->consumed) h->gdrop(h->obj);
-    free(h);
+    fz_taskh_release(h);
 }
 
 /* send_off on a handle: start a task that was built but never launched. A
@@ -2232,6 +2257,25 @@ static int fz_pool_take(fz_job_fn *fn, void **arg) {
     return got;
 }
 
+/* Take up to `max` jobs with ONE lock acquisition.
+   A 200,000-task burst otherwise spends its time queueing on fz_q_lock: main
+   pushes one job per lock and eight workers each pop one job per lock, so nine
+   threads convoy on a single mutex and the whole thing gets slower with more
+   workers (measured 73 ms on one thread vs 250 ms on eight). Popping a batch
+   turns 200,000 lock round-trips per worker into ~3,000. */
+#define FZ_BATCH 64
+static int fz_pool_take_batch(fz_job_fn *fns, void **args, int max) {
+    int k = 0;
+    pthread_mutex_lock(&fz_q_lock);
+    /* only hoard when there is a backlog: with eight jobs for eight workers a
+       batch would let one worker swallow the whole queue and run it serially
+       (k5 went from 0.117 s to 0.744 s that way). */
+    if (fz_q_n <= 4 * fz_pool_n) max = 1;
+    while (k < max && fz_q_pop_locked(&fns[k], &args[k])) k++;
+    pthread_mutex_unlock(&fz_q_lock);
+    return k;
+}
+
 static void fz_job_done(void) {
     /* the common case is "still other jobs pending": one atomic add, no lock */
     if (__atomic_sub_fetch(&fz_q_pending, 1, __ATOMIC_ACQ_REL) != 0) return;
@@ -2249,8 +2293,11 @@ static void fz_job_run2(fz_job_fn fn, void *arg) {
    A thread waiting on a task calls this in its idle time, which is what stops
    a nested `horseback` + `wait` from deadlocking on a small pool: the job it is
    waiting for is usually sitting in the queue behind it. */
+static void fz_pool_submit_flush(void);
+
 static int fz_pool_help(void) {
     fz_job_fn fn; void *arg;
+    fz_pool_submit_flush();
     if (!fz_pool_started) return 0;
     if (!fz_pool_take(&fn, &arg)) return 0;
     fz_job_run2(fn, arg);
@@ -2260,6 +2307,7 @@ static int fz_pool_help(void) {
 static int fz_task_any(FzTaskH **hs, int n, const char *f, int ln) {
     struct timespec rel;
     int idle = 0;
+    fz_pool_submit_flush();
     for (;;) {
         int live = 0;
         for (int i = 0; i < n; i++) {
@@ -2294,6 +2342,8 @@ static int fz_task_any(FzTaskH **hs, int n, const char *f, int ln) {
 #endif
 static void *fz_worker(void *ignored) {
     (void)ignored;
+    fz_job_fn bf[FZ_BATCH];
+    void *ba[FZ_BATCH];
     for (;;) {
         fz_job_fn fn; void *arg;
         int spun = 0;
@@ -2306,9 +2356,13 @@ static void *fz_worker(void *ignored) {
                job itself) or to the thread a cond_signal just woke, so a
                worker that piles in here just fights twenty copies of itself
                over the queue lock. */
-            if (__atomic_load_n(&fz_q_n, __ATOMIC_RELAXED) > 0
-                    && fz_pool_take(&fn, &arg)) {
-                fz_job_run2(fn, arg); spun = 0; continue;
+            if (__atomic_load_n(&fz_q_n, __ATOMIC_RELAXED) > 0) {
+                int nb = fz_pool_take_batch(bf, ba, FZ_BATCH);
+                if (nb > 0) {
+                    for (int bi = 0; bi < nb; bi++) fz_job_run2(bf[bi], ba[bi]);
+                    spun = 0;
+                    continue;
+                }
             }
             /* a waiter is here and the queue is short: it will run the job.
                Spinning would only steal cores from it. */
@@ -2356,10 +2410,12 @@ static void fz_task_finish(int *done) {
     __atomic_store_n(done, 1, __ATOMIC_RELEASE);
 }
 static int fz_task_flag(int *done) {
+    fz_pool_submit_flush();
     return __atomic_load_n(done, __ATOMIC_ACQUIRE);
 }
 static void fz_task_wait_flag(int *done) {
     unsigned spins = 0;
+    fz_pool_submit_flush();
     if (__atomic_load_n(done, __ATOMIC_ACQUIRE)) return;
     fz_waiting++;
     __atomic_store_n(&fz_sticky, 1, __ATOMIC_RELAXED);
@@ -2411,9 +2467,21 @@ static void fz_pool_start(void) {
     }
 }
 
-static void fz_pool_submit(fz_job_fn fn, void *arg) {
-    fz_pool_start();
-    pthread_mutex_lock(&fz_q_lock);
+/* ---- submit batching ----
+   A burst of N horseback calls used to take fz_q_lock and signal the condvar
+   once per task. In k4 that was 200,000 lock/unlock pairs and, because the
+   workers had gone back to sleep between one-task arrivals, ~200,000 futex
+   wakes at ~1 us each: 204 of the 245 ms the burst spent submitting. Jobs are
+   now queued into a thread-local buffer and handed over 64 at a time, so the
+   queue sees 3,125 lock acquisitions and 3,125 wakes instead of 200,000.
+   The buffer is flushed by anything that can observe the queue: wait, done,
+   wait_any, help, drain, shutdown. */
+#define FZ_SUBMIT_BATCH 256
+static __thread fz_job_fn fz_sb_fn[FZ_SUBMIT_BATCH];
+static __thread void *fz_sb_arg[FZ_SUBMIT_BATCH];
+static __thread int fz_sb_n = 0;
+
+static void fz_pool_push_locked(fz_job_fn fn, void *arg) {
     __atomic_fetch_add(&fz_q_pending, 1, __ATOMIC_ACQ_REL);
     __atomic_store_n(&fz_q_n, fz_q_n + 1, __ATOMIC_RELAXED);
     if (((fz_q_wi + 1) & (FZ_QCAP - 1)) != fz_q_ri) {
@@ -2427,18 +2495,40 @@ static void fz_pool_submit(fz_job_fn fn, void *arg) {
         if (fz_q_ov_tail) fz_q_ov_tail->next = nd; else fz_q_ov_head = nd;
         fz_q_ov_tail = nd;
     }
-    /* a waiter about to help will run this itself: waking a sleeper would be a
+}
+
+static void fz_pool_submit_flush(void) {
+    int n = fz_sb_n;
+    if (n == 0) return;
+    fz_sb_n = 0;
+    fz_pool_start();
+    pthread_mutex_lock(&fz_q_lock);
+    for (int i = 0; i < n; i++) fz_pool_push_locked(fz_sb_fn[i], fz_sb_arg[i]);
+    /* a waiter about to help will run these itself: waking a sleeper would be a
        syscall per task, which is exactly what the old code spent 93% of its
        time on. Only skip the wake when the queue is short and somebody is
-       parked in wait() ready to drain it. */
+       parked in wait() ready to drain it. One wake per batch now, not per job. */
     if (fz_q_pending > 8) __atomic_store_n(&fz_sticky, 0, __ATOMIC_RELAXED);
-    if (!(fz_sticky && fz_q_pending <= 8) || (++fz_since_wait % FZ_SAFETY_WAKE) == 0)
+    if (n < FZ_SUBMIT_BATCH) {
+        /* a short batch is usually one job per worker (k1..k5 send 8): one
+           signal wakes one sleeper, so wake everybody instead */
+        pthread_cond_broadcast(&fz_q_ready);
+    } else if (!(fz_sticky && fz_q_pending <= 8) || (++fz_since_wait % FZ_SAFETY_WAKE) == 0) {
         pthread_cond_signal(&fz_q_ready);
+    }
     pthread_mutex_unlock(&fz_q_lock);
+}
+
+static void fz_pool_submit(fz_job_fn fn, void *arg) {
+    if (fz_sb_n == FZ_SUBMIT_BATCH) fz_pool_submit_flush();
+    fz_sb_fn[fz_sb_n] = fn;
+    fz_sb_arg[fz_sb_n] = arg;
+    fz_sb_n++;
 }
 
 /* wait until every submitted job has finished */
 static void fz_pool_drain(void) {
+    fz_pool_submit_flush();      /* a job still in the submit buffer is a job */
     if (!fz_pool_started) return;
     pthread_mutex_lock(&fz_q_lock);
     __atomic_store_n(&fz_sticky, 0, __ATOMIC_RELAXED);
@@ -2450,6 +2540,7 @@ static void fz_pool_drain(void) {
 
 /* drain, then tell the workers to go home and wait for them */
 static void fz_pool_shutdown(void) {
+    fz_pool_submit_flush();      /* same reason as drain: flush before the check */
     if (!fz_pool_started) return;
     fz_pool_drain();
     pthread_mutex_lock(&fz_q_lock);

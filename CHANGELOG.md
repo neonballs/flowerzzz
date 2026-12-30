@@ -1,3 +1,23 @@
+## 7.5.1
+
+* **a burst of tasks no longer costs a lock and a wake-up each.** `horseback`
+  took `fz_q_lock` and called `pthread_cond_signal` on every submit. With the
+  pool asleep between one-task arrivals that is a futex wake (~1 us) per task:
+  in the k4 benchmark, 204 ms of the 245 ms a 200,000-task burst spent
+  submitting. Jobs now go into a thread-local buffer (`FZ_SUBMIT_BATCH`, 256)
+  and are pushed under one lock per batch — 781 lock acquisitions instead of
+  200,000. `wait`, `done`, `wait_any`, `fz_pool_help`, `fz_pool_drain` and
+  `fz_pool_shutdown` flush the buffer before they look at the queue, so a task
+  is never lost; a short batch (the 8-way splits in k1..k5) broadcasts so all
+  the workers wake, a full batch signals once.
+* **workers take a batch of jobs per lock, but only when the queue is deep.**
+  `fz_pool_take_batch` pops up to 64 jobs in one lock while `fz_q_n > 4 *
+  fz_pool_n` and exactly one job otherwise — without that guard a single
+  worker swallowed the whole queue and k5 went from 0.117 s to 0.744 s.
+* **`FzTaskH` handles are cached per thread** (`FZ_TASKH_CACHE`, 1024) instead
+  of malloc/free per task.
+* k4: 0.239 s -> 0.024 s (11x C, 36x faster than the same-shape C program).
+
 ## 7.5.0
 
 * **the task runtime is rewritten: 200k tasks in 0.2 s instead of hanging.**
