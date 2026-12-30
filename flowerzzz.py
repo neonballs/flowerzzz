@@ -7185,16 +7185,19 @@ class Auditor:
         if not self.scopes:
             return
         scope = self.scopes.pop()
-        for name, (ln, used, col) in scope.items():
+        for name, (ln, used, col, _cf) in scope.items():
             if name.startswith('_'):
                 continue        # a leading underscore says "on purpose"
             if not used:
+                _sv = self.curfile
+                self.curfile = _cf or _sv
                 self.note('warn', ln, self.col_of(ln, name, col),
                           "'%s' is declared but never used" % name,
                           help='delete the declaration, or use the value',
                           notes=['an `exists` with no reader still runs its '
                                  'initializer and still owns whatever it holds'],
                           label='never read', width=len(name))
+                self.curfile = _sv
 
     def walk_block(self, blk, params=(), owner=None):
         # a procedure body opens a scope of its own; a nested block opens one on
@@ -7206,7 +7209,7 @@ class Auditor:
             self.owner = owner
         self.scopes.append({})
         for p in params:
-            self.scopes[-1][p] = (blk['line'], 1, 0)
+            self.scopes[-1][p] = (blk['line'], 1, 0, self.curfile)
         dead = False
         for st in blk['body']:
             if dead:
@@ -7250,14 +7253,14 @@ class Auditor:
                                  'meant inside one procedure'],
                           label='shadows', width=len(name))
                 break
-        self.scopes[-1][name] = (line, 0, col)
+        self.scopes[-1][name] = (line, 0, col, self.curfile)
 
     def use(self, name):
         self.params.discard(name)
         for sc in reversed(self.scopes):
             if name in sc:
-                ln, _, col = sc[name]
-                sc[name] = (ln, 1, col)
+                ln, _, col, cf = sc[name]
+                sc[name] = (ln, 1, col, cf)
                 return
 
     def walk_stmt(self, n):

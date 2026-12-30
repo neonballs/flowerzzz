@@ -24,9 +24,6 @@
 // ---------------------------------------------------------------------------
 // theme
 // ---------------------------------------------------------------------------
-overt int UI_BG_R = 18;
-overt int UI_BG_G = 20;
-overt int UI_BG_B = 26;
 overt int UI_PANEL_R = 30;
 overt int UI_PANEL_G = 34;
 overt int UI_PANEL_B = 42;
