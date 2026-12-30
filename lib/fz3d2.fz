@@ -1064,6 +1064,9 @@ overt skeleton World {
 		for (exists int i = 0; i < my.props.len; i++) {
 			if (my.props[i].visible) { my.paint_prop(i); }
 		}
+		// the banded rasteriser only queues triangles; this is what turns
+		// the queue into pixels and uploads them to the window
+		my.ren.fb_flush();
 		my.cv.present();
 		if (my.frame_ms > 0) { my.cv.delay(my.frame_ms); }
 	}
