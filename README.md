@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **6.14.0**.  See `CHANGELOG.md` for what landed when.
+Current version: **7.0.2**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -146,7 +146,7 @@ The index is built from two sources:
   audit  index built from flowerzzz.py, man/fz.1, man/fzlib.7
             checked against fz.1, fzlib.7
 
-  125 builtins, 583 library procedures, 386 names in the man pages
+  163 builtins, 982 library procedures, 426 names in the man pages
 
   clean — every builtin is documented, typed right, and every row is real
 ```
@@ -1006,7 +1006,7 @@ Errors and warnings include diagnostic codes (`FZ0001`–`FZ0008`), source spans
 | `FZ0001` | syntax — missing, doubled, or out-of-order tokens |
 | `FZ0002` | names — unknown, duplicated, or invalid member access |
 | `FZ0003` | types — type mismatch or moved value misuse |
-| `FZ0004` | conformance — skeleton does not satisfy a trait |
+| `FZ0004` | declared type — a value is not the type it was declared as (usually a skeleton that does not satisfy a trait) |
 | `FZ0005` | matching — non-exhaustive `match` on a `choice` |
 | `FZ0006` | ownership — leaked or double-freed value |
 | `FZ0007` | contracts — `require` or `ensure` failed at runtime |
@@ -1493,12 +1493,12 @@ you `use "fz3d.fz"` alone, because `fz3d.fz` deliberately does not depend on
 closed, escape was pressed, or the canvas never opened. In order it does: measure
 `dt`, sync the colliders, apply look controls, run physics, clear the screen.
 Then you draw anything extra, then `show()` draws every box you added, presents,
-and sleeps `frame_ms`.
+and sleeps `frame_ms` (nothing, by default — vsync does the pacing).
 
 | field | default | what it does |
 |---|---|---|
 | `w.dt` | measured | seconds since the last tick, clamped to 0.1 |
-| `w.frame_ms` | `16` | sleep per frame; set `0` for uncapped, `33` for 30 fps |
+| `w.frame_ms` | `0` | extra sleep per frame; vsync already paces you, so `33` for a hard 30 fps |
 | `w.speed` | `6.0` | walk speed, units per second |
 | `w.jump_speed` | `7.0` | upward kick on jump |
 | `w.gravity` | `20.0` | downward pull, units per second squared |
@@ -1710,8 +1710,8 @@ The knobs are on the renderer:
 | --- | --- | --- |
 | `w.ren.shadow_res` | 512 | shadow map edge in texels |
 | `w.ren.shadow_soft` | 1 | 0 hard, 1 = bilinear 4-tap, 2 = 3x3, 3 = 5x5 |
-| `w.ren.shadow_bias` | 0.05 | depth slack, world units |
-| `w.ren.shadow_offset` | 1.5 | normal offset in texels — the acne fix |
+| `w.ren.shadow_bias` | 0.012 | depth slack, world units |
+| `w.ren.shadow_offset` | 0.0 | push the caster out along its normal, in texels |
 | `w.ren.shadow_strength` | 0.7 | how dark a full shadow gets |
 | `w.ren.ao_strength` | 0.55 | how dark occlusion gets |
 | `w.ren.ao_radius` | 1.2 | how close geometry must be to occlude |
@@ -1722,9 +1722,15 @@ The light-space projection of a triangle is linear in world space, so it is
 interpolated across the face the same way a texture coordinate is — the
 per-pixel shadow lookup is three multiply-adds, not a matrix rebuild. The bias
 is per-triangle (`shadow_bias` plus the slope of the face against the light,
-floored at one texel of depth) and the sample point is pushed along the face
-normal by `shadow_offset` texels, which is what keeps a lit face from shadowing
-itself.
+floored at one texel of depth) — that slope term is what keeps a lit face from
+shadowing itself, so `shadow_offset` is `0` by default. It is still there if a
+face keeps self-shadowing: each sample point is then pushed out along its own
+normal by `shadow_offset` texels.
+
+Soft shadows evaluate the map on a half-resolution grid and interpolate; with
+`shadow_soft = 0` the grid is skipped and the map is read per pixel in the same
+pass as the shading, so a hard shadow edge is one pixel wide instead of a 2x2
+block.
 
 The map is rebuilt in `show()` from every visible box and prop, centred on the
 scene's bounding box, so a mesh added mid-run is shadowed on the next frame with
@@ -2176,7 +2182,8 @@ ren.post_fx(0.30, 1.05, 1.02, 0.38);
 ren.fb_flush();
 ```
 
-Cost at 960×540 is about 7 ms a frame in one thread, and there is no readback.
+Cost at 960×540 is about 1 ms a frame — the composite is banded across the
+thread pool, same as the rasteriser — and there is no readback.
 If you render at 960×540 into a 1920×1080 window, post is 1/4 the work it
 would be on the window buffer, and the upscale is the GPU's problem.
 
@@ -2184,7 +2191,7 @@ would be on the window buffer, and the upscale is the GPU's problem.
 
 [`neonballs/lantern-hollow`](https://github.com/neonballs/lantern-hollow) is a
 complete textured 3D village walk written against `fz3d` — the best example to
-read after this section. It is ~700 lines of `main.fz` plus two Python
+read after this section. It is ~450 lines of `main.fz` plus two Python
 generators that write every texture (`fbm` + voronoi into `tex/*.ppm`) and mesh
 (`obj/*.obj`, outward CCW winding) from scratch, so the repo carries no binary
 assets.
@@ -2255,6 +2262,17 @@ fz game.fz --gfx --opt 3 --native --run
 the engine still renders, just slowly. `gfx_delay(0)` yields without sleeping,
 which is what you want when you are measuring, and `gfx_now()` is the clock to
 measure with.
+
+**Threads.** The rasteriser, the shadow pass and the `gfx_post_fb` composite
+are banded across a pthread pool. `w.ren.threads` is how many bands to cut;
+`0`, the default, means one per core. The pool is worth waking even for a
+handful of triangles — a 1920×1080 floor is two triangles covering two million
+pixels — so it kicks in from two queued triangles up, not from a hundred.
+
+**vsync.** The SDL renderer is created with `PRESENTVSYNC`, which is what caps
+a frame at the monitor's refresh rate. Export `FZ_VSYNC=0` to drop it and run
+uncapped; `w.frame_ms` (default `0`) is an explicit sleep on top if you would
+rather pin a fixed frame time.
 
 ---
 
@@ -2479,7 +2497,7 @@ summary, so the README is a convenience and never the source of truth:
 
 ```
 $ fz pkg list
-STANDARD LIBRARIES (29)
+STANDARD LIBRARIES (32)
   /home/you/.local/share/flowerzzz/lib
   NAME     LINES  SUMMARY
   algox    264  set and sequence operations over int[] and float[].

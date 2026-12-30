@@ -252,7 +252,7 @@ overt skeleton World {
 	// --- time -------------------------------------------------------------
 	overt float dt;           // seconds since the last tick
 	overt int frames;
-	overt int frame_ms;       // sleep per frame, default 16 (~60 fps)
+	overt int frame_ms;       // extra sleep per frame, default 0 (vsync paces)
 
 	// --- look -------------------------------------------------------------
 	overt int sky_r;

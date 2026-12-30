@@ -303,6 +303,19 @@ gfx_post_tint	void gfx_post_tint(int r, int g, int b, float amount)	tint toward 
 gfx_post_invert	void gfx_post_invert()	invert the frame
 gfx_post_pixelate	void gfx_post_pixelate(int size)	mosaic blocks of size pixels
 gfx_post_feedback	void gfx_post_feedback(float amount)	blend in the previous frame (trails)
+gfx_post_fb	void gfx_post_fb(int[], int, int, float, float, float, float)	the whole post chain in one pass: vignette, contrast, saturation, bloom
+gfx_lit_begin	void gfx_lit_begin(float[], int, float, float, int)	arm the lit pipeline: shadow map, its edge, bias, strength, softness (0 hard)
+gfx_lit_ao	void gfx_lit_ao(int, int, float, float, float)	occlusion shadows: on/off, taps, radius, strength, bias
+gfx_shadow_setup	void gfx_shadow_setup(float, float, float, float, float, float, float, float, float, float, float, float, float)	light matrix and frustum for this frame's shadow map
+gfx_shadow_fill	void gfx_shadow_fill(float[], int, float)	reset the shadow depth map to 1.0 (empty)
+gfx_shadow_add	void gfx_shadow_add(float[], int, float[], int[], int, float, float, float, float, float, float, float, float, float, float, float, float)	queue one caster triangle into the shadow map
+gfx_shadow_flush	void gfx_shadow_flush(float[], int, int)	rasterise the queued casters, banded across the thread pool
+gfx_triq_clear	void gfx_triq_clear()	empty the triangle queue
+gfx_triq_count	int gfx_triq_count()	how many triangles are queued
+gfx_triq_flat	void gfx_triq_flat(float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, int, int, int, float)	queue a flat-shaded triangle
+gfx_triq_tex	void gfx_triq_tex(float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, int[], int, int, int, int, int, int)	queue a textured triangle
+gfx_triq_flush	void gfx_triq_flush(int[], float[], int, int, int)	rasterise the queue into a framebuffer and z-buffer, banded
+gfx_tri_tex	void gfx_tri_tex(int[], float[], int, int, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, int[], int, int, int, int, int, int)	one textured triangle straight into a framebuffer
 .TE
 .PP
 Colours are 0-255 per component and alpha is honoured, so

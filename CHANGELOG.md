@@ -1,3 +1,30 @@
+## 7.0.2
+
+* **`fz3d`: shadows and AO are separate switches again.** Turning AO on no longer
+  turned shadows on. `gfx_lit_begin` now takes the strength and the softness as
+  arguments (`gfx_lit_begin(map, res, bias, strength, soft)`), so a disabled
+  shadow pass keeps the map alive for AO while shading with strength `0.0`.
+  The shadow map is fitted to the casters' bounds instead of a fixed box.
+* **`fz3d`: hard shadows are per-pixel.** `shadow_soft = 0` skips the
+  half-resolution light grid and evaluates the map in the same pass as the
+  shading, so a hard edge is one pixel wide instead of a 2×2 block, and the
+  triangles are not rasterised twice. `shadow_offset` now defaults to `0.0`
+  (the slope bias already fixes acne) and `shadow_bias` to `0.012`.
+* **rasteriser: the thread pool is actually used.** The `bands = 1` gate fired
+  below 64 queued triangles, so a 1920×1080 floor (two triangles, two million
+  pixels) ran on one core. The gate is now 2, and `FZ_BAND_MAX` is 64 so a
+  20-thread machine can use all of it. The `gfx_post_fb` composite is banded
+  too: 7 ms → 1 ms at 960×540. `FZ_VSYNC=0` drops `PRESENTVSYNC`.
+* **`fz3d2`: `frame_ms` defaults to `0`.** It was a 16 ms `SDL_Delay` on top of
+  vsync, which capped a frame at ~35 fps whatever the render cost.
+  `w.post_on` / `post_vig` / `post_contrast` / `post_sat` / `post_bloom` run the
+  `gfx_post_fb` chain inside `show()`, before `fb_flush()`.
+* **`fz3d`: barycentric stepping fixed** in the flat and textured rasterisers
+  (`d0x`/`d1x` and `d0y`/`d1y` were swapped per-pixel against per-row), which
+  was corrupting depth interpolation and the AO term.
+* **man pages: 13 gfx builtins documented** — `gfx_triq_*`, `gfx_shadow_*`,
+  `gfx_lit_*`, `gfx_post_fb`, `gfx_tri_tex`. `fz search --audit` is clean again.
+
 ## 7.0.1
 
 * **fix: a loop that never calls `gfx_key()` was completely dead.** `SDL_PumpEvents`
