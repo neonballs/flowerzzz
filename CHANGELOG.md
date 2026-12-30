@@ -17,6 +17,11 @@
 * **`FzTaskH` handles are cached per thread** (`FZ_TASKH_CACHE`, 1024) instead
   of malloc/free per task.
 * k4: 0.239 s -> 0.024 s (11x C, 36x faster than the same-shape C program).
+* **`tests/t_task_burst.fz` is the regression test**: 50,000 horseback tasks
+  into a task[], then an 8-way split, then one task left to the shutdown drain.
+  It fails if a flush is missed (a task is never run) or if the handles leak.
+  `tests/perf_burst.sh` is the timing guard for the same file (50k tasks in
+  under 30 ms; it is ~10 ms now, ~60 ms before the batching).
 
 ## 7.5.0
 

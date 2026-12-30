@@ -1,0 +1,41 @@
+// A burst of tasks, the shape the k4 benchmark measures: 50,000 horseback
+// calls queued into a task[] and waited on afterwards, then a short 8-way
+// split, then one task left to the shutdown drain.
+//
+// This is the regression test for the 7.5.1 submit batching. Jobs are held in
+// a thread-local buffer and handed to the queue 256 at a time, so:
+//   * if a flush is ever missed on wait / drain / shutdown the sum is short;
+//   * if a worker hoards a batch and starves the others the short split stalls;
+//   * if the handle free list or the slab leaks, --run reports it.
+overt work(int i) : int { return i * 3 + 1; }
+overt last() : void { println("last"); }
+
+overt main() : void {
+    exists int n = 50000;
+    exists task[] ts = [];
+    forall i in range(0, n) {
+        ts.push(horseback work(i));
+    }
+    exists int64 acc = 0;
+    forall t in ts {
+        acc = acc + to_int64(wait (t));
+    }
+    println(to_string(acc));
+    println(to_string(ts.len));
+    free(ts);
+
+    // a short batch after a long one: 8 jobs for 8 workers, all must run
+    exists task[] few = [];
+    forall j in range(0, 8) {
+        few.push(horseback work(j));
+    }
+    exists int64 acc2 = 0;
+    forall t in few {
+        acc2 = acc2 + to_int64(wait (t));
+    }
+    println(to_string(acc2));
+    free(few);
+
+    // abandoned task: the shutdown drain has to flush it before exiting
+    horseback last();
+}
