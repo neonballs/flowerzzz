@@ -2742,6 +2742,824 @@ static void fz_gfx_tri_tex(FzIntArr *fb, FzFloatArr *zb, int w, int h,
     }
 }
 
+/* ==================== deferred triangle queue ====================
+   Every triangle the scene wants drawn is pushed here instead of being
+   scan-converted on the spot.  A flush then rasterises the whole queue in
+   horizontal bands across the band pool.  Depth testing is order independent,
+   so triangles may be processed in any order and in parallel.  */
+
+typedef struct FzTri {
+    int kind;                 /* 0 = flat lit, 1 = textured */
+    int r, g, b;
+    int wrap, tw, th;
+    FzIntArr *tpx;
+    double x0, y0, iz0, x1, y1, iz1, x2, y2, iz2;
+    double p0, q0, r0, p1, q1, r1, p2, q2, r2;   /* flat: light x,y,d   tex: u,v,0 */
+    double bias;                                 /* this triangle's shadow depth slack */
+    double miny, maxy;
+} FzTri;
+
+static FzTri *fz_tq = NULL;
+static int    fz_tq_n = 0, fz_tq_cap = 0;
+
+/* lighting state, set once per frame */
+static FzFloatArr *fz_lit_map = NULL;
+static int    fz_lit_res = 0;
+static double fz_lit_bias = 0.002;
+static double fz_lit_str = 1.0;
+static int    fz_lit_soft = 1;
+static int    fz_lit_on = 0;
+static int    fz_lit_ao_on = 0;
+static int    fz_lit_ao_taps = 2;
+static double fz_lit_ao_bias = 0.02;
+static double fz_lit_ao_rad = 0.5;
+static double fz_lit_ao_str = 0.6;
+
+static void fz_gfx_lit_begin(FzFloatArr *map, int res, double bias,
+                             double strength, int soft) {
+    fz_lit_map = map;
+    fz_lit_res = res;
+    fz_lit_bias = bias;
+    fz_lit_str = strength;
+    fz_lit_soft = soft;
+    fz_lit_on = (map && map->d && res >= 16) ? 1 : 0;
+}
+
+static void fz_gfx_lit_ao(int on, int taps, double bias, double radius,
+                          double strength) {
+    fz_lit_ao_on = on;
+    fz_lit_ao_taps = taps;
+    fz_lit_ao_bias = bias;
+    fz_lit_ao_rad = radius;
+    fz_lit_ao_str = strength;
+}
+
+static int fz_lit_level(double fx, double fy, double fd, double bias) {
+    int res = fz_lit_res, ix, iy, lvl;
+    double f = 1.0;
+    const double *m;
+    if (res < 16 || !fz_lit_map || !fz_lit_map->d) return 64;
+    m = fz_lit_map->d;
+    ix = (int)fx; iy = (int)fy;
+    if (ix < 0 || ix >= res || iy < 0 || iy >= res) return 64;
+
+    if (fz_lit_on) {
+        double thresh = fd + bias;
+        double occ = 0.0;
+        if (fz_lit_soft <= 0) {
+            if (m[iy * res + ix] > thresh) occ = 1.0;
+        } else if (fz_lit_soft == 1) {
+            double gx = fx - 0.5, gy = fy - 0.5;
+            int x0 = (int)floor(gx), y0 = (int)floor(gy);
+            double tx = gx - (double)x0, ty = gy - (double)y0;
+            double wx0 = 1.0 - tx, wy0 = 1.0 - ty;
+            int x1 = x0 + 1, y1 = y0 + 1;
+            if (x0 >= 0 && x0 < res && y0 >= 0 && y0 < res)
+                if (m[y0 * res + x0] > thresh) occ += wx0 * wy0;
+            if (x1 >= 0 && x1 < res && y0 >= 0 && y0 < res)
+                if (m[y0 * res + x1] > thresh) occ += tx * wy0;
+            if (x0 >= 0 && x0 < res && y1 >= 0 && y1 < res)
+                if (m[y1 * res + x0] > thresh) occ += wx0 * ty;
+            if (x1 >= 0 && x1 < res && y1 >= 0 && y1 < res)
+                if (m[y1 * res + x1] > thresh) occ += tx * ty;
+        } else {
+            int rad = fz_lit_soft - 1, hits = 0, taps = 0, oy, ox;
+            if (rad > 3) rad = 3;
+            for (oy = -rad; oy <= rad; oy++) {
+                int sy = iy + oy;
+                if (sy < 0 || sy >= res) continue;
+                for (ox = -rad; ox <= rad; ox++) {
+                    int sx = ix + ox;
+                    if (sx < 0 || sx >= res) continue;
+                    taps++;
+                    if (m[sy * res + sx] > thresh) hits++;
+                }
+            }
+            if (taps > 0) occ = (double)hits / (double)taps;
+        }
+        f = 1.0 - fz_lit_str * occ;
+    }
+
+    if (fz_lit_ao_on) {
+        int rad = fz_lit_ao_taps, occ = 0, taps = 0, oy, ox;
+        if (rad < 1) rad = 1;
+        for (oy = -rad; oy <= rad; oy++) {
+            int sy = iy + oy;
+            if (sy < 0 || sy >= res) continue;
+            for (ox = -rad; ox <= rad; ox++) {
+                int sx = ix + ox;
+                if (sx < 0 || sx >= res) continue;
+                taps++;
+                {
+                    double near = m[sy * res + sx] - fd;
+                    if (near > fz_lit_ao_bias && near < fz_lit_ao_rad) occ++;
+                }
+            }
+        }
+        if (taps > 0)
+            f = f * (1.0 - fz_lit_ao_str * (double)occ / (double)taps);
+    }
+
+    lvl = (int)(f * 64.0);
+    if (lvl < 0) lvl = 0;
+    if (lvl > 64) lvl = 64;
+    return lvl;
+}
+
+/* ---- band pool -------------------------------------------------------- */
+
+#define FZ_BAND_MAX 16
+
+static pthread_t       fz_band_th[FZ_BAND_MAX];
+static pthread_mutex_t fz_band_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  fz_band_go = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t  fz_band_done = PTHREAD_COND_INITIALIZER;
+static int  fz_band_n = 0;
+static int  fz_band_gen = 0;
+static int  fz_band_left = 0;
+static int  fz_band_quit = 0;
+static int  fz_band_bands = 1;
+static int  fz_band_next = 0;
+static void (*fz_band_fn)(int, int) = NULL;
+
+static void *fz_band_worker(void *arg) {
+    int id = (int)(intptr_t)arg;
+    int seen = 0;
+    for (;;) {
+        void (*fn)(int, int);
+        int bands;
+        pthread_mutex_lock(&fz_band_mu);
+        while (fz_band_gen == seen && !fz_band_quit)
+            pthread_cond_wait(&fz_band_go, &fz_band_mu);
+        if (fz_band_quit) { pthread_mutex_unlock(&fz_band_mu); break; }
+        seen = fz_band_gen;
+        fn = fz_band_fn;
+        bands = fz_band_bands;
+        pthread_mutex_unlock(&fz_band_mu);
+        for (;;) {
+            int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
+            if (b >= bands) break;
+            fn(b, bands);
+        }
+        pthread_mutex_lock(&fz_band_mu);
+        fz_band_left--;
+        if (fz_band_left == 0) pthread_cond_signal(&fz_band_done);
+        pthread_mutex_unlock(&fz_band_mu);
+    }
+    return NULL;
+}
+
+static int fz_band_cpu(void) {
+    int n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) n = 1;
+    if (n > FZ_BAND_MAX) n = FZ_BAND_MAX;
+    return n;
+}
+
+/* Runs fn(band, bands) on `bands` bands across the pool.  band 0 is this
+   thread, the rest are the persistent workers. */
+static void fz_band_run(void (*fn)(int, int), int bands) {
+    int i, n;
+    if (bands <= 1) { fn(0, 1); return; }
+    if (!fz_band_n) {
+        n = fz_band_cpu() - 1;
+        if (n > FZ_BAND_MAX - 1) n = FZ_BAND_MAX - 1;
+        for (i = 0; i < n; i++) {
+            if (pthread_create(&fz_band_th[i], NULL, fz_band_worker,
+                               (void *)(intptr_t)(i + 1)) != 0) break;
+        }
+        fz_band_n = i;
+    }
+    if (bands > fz_band_n + 1) bands = fz_band_n + 1;
+    if (bands <= 1) { fn(0, 1); return; }
+    pthread_mutex_lock(&fz_band_mu);
+    fz_band_fn = fn;
+    fz_band_bands = bands;
+    fz_band_left = fz_band_n;
+    fz_band_next = 0;
+    fz_band_gen++;
+    pthread_cond_broadcast(&fz_band_go);
+    pthread_mutex_unlock(&fz_band_mu);
+    for (;;) {
+        int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
+        if (b >= bands) break;
+        fn(b, bands);
+    }
+    pthread_mutex_lock(&fz_band_mu);
+    while (fz_band_left > 0) pthread_cond_wait(&fz_band_done, &fz_band_mu);
+    pthread_mutex_unlock(&fz_band_mu);
+}
+
+/* ---- rasterisers ------------------------------------------------------ */
+
+static int  *fz_r_d = NULL;
+static double *fz_r_z = NULL;
+static int   fz_r_w = 0, fz_r_h = 0;
+
+/* Per-pixel light-space coords written by the depth pass, and the half-res
+   light grid built from them (1 byte per 2x2 block, bilinearly sampled). */
+static double *fz_r_lx = NULL, *fz_r_ly = NULL, *fz_r_ld = NULL;
+static float  *fz_r_lb = NULL;
+static unsigned char *fz_r_lg = NULL;
+static int fz_r_lgw = 0, fz_r_lgh = 0;
+static int fz_r_lx_w = 0, fz_r_lx_h = 0;
+static int fz_r_mode = 0;   /* 0 = lit per pixel, 1 = depth only, 2 = color only */
+static int fz_r_lit = 0;    /* 1 when the frame is being lit at all */
+
+/* Bilinear lookup into the half-res light grid.  The grid is one byte per
+   2x2 pixel block, so this is four reads and three lerps per pixel instead
+   of a shadow-map tap and an ambient-occlusion neighbourhood. */
+static int fz_lgrid_at(int px, int py) {
+    double gx = ((double)px + 0.5) * 0.5 - 0.5;
+    double gy = ((double)py + 0.5) * 0.5 - 0.5;
+    int x0 = (int)floor(gx), y0 = (int)floor(gy);
+    int x1 = x0 + 1, y1 = y0 + 1;
+    double tx = gx - (double)x0, ty = gy - (double)y0;
+    int a, b, c, d;
+    if (!fz_r_lg || fz_r_lgw < 1 || fz_r_lgh < 1) return 64;
+    if (x0 < 0) x0 = 0; if (x0 > fz_r_lgw - 1) x0 = fz_r_lgw - 1;
+    if (x1 < 0) x1 = 0; if (x1 > fz_r_lgw - 1) x1 = fz_r_lgw - 1;
+    if (y0 < 0) y0 = 0; if (y0 > fz_r_lgh - 1) y0 = fz_r_lgh - 1;
+    if (y1 < 0) y1 = 0; if (y1 > fz_r_lgh - 1) y1 = fz_r_lgh - 1;
+    a = fz_r_lg[y0 * fz_r_lgw + x0];
+    b = fz_r_lg[y0 * fz_r_lgw + x1];
+    c = fz_r_lg[y1 * fz_r_lgw + x0];
+    d = fz_r_lg[y1 * fz_r_lgw + x1];
+    {
+        double top = (double)a + ((double)b - (double)a) * tx;
+        double bot = (double)c + ((double)d - (double)c) * tx;
+        int v = (int)(top + (bot - top) * ty + 0.5);
+        if (v < 0) v = 0;
+        if (v > 64) v = 64;
+        return v;
+    }
+}
+
+static void fz_raster_flat(const FzTri *t, int by0, int by1) {
+    double x0 = t->x0, y0 = t->y0, x1 = t->x1, y1 = t->y1, x2 = t->x2, y2 = t->y2;
+    double area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    double inv_area, d0x, d0y, d1x, d1y, sfx, sfy, row_w0, row_w1;
+    double iz0 = t->iz0, iz1 = t->iz1, iz2 = t->iz2;
+    double ltx0, lty0, ltd0, ltx1, lty1, ltd1, ltx2, lty2, ltd2;
+    double atx0, atx1, aty0, aty1, atd0, atd1;
+    int min_x, max_x, min_y, max_y, px, py, lit;
+    int *d = fz_r_d;
+    double *z = fz_r_z;
+    int w = fz_r_w;
+
+    if (fabs(area) < 0.0001) return;
+    inv_area = 1.0 / area;
+
+    min_x = (int)floor(x0 < x1 ? (x2 < x0 ? x2 : x0) : (x2 < x1 ? x2 : x1));
+    max_x = (int)ceil(x0 > x1 ? (x2 > x0 ? x2 : x0) : (x2 > x1 ? x2 : x1));
+    min_y = (int)floor(y0 < y1 ? (y2 < y0 ? y2 : y0) : (y2 < y1 ? y2 : y1));
+    max_y = (int)ceil(y0 > y1 ? (y2 > y0 ? y2 : y0) : (y2 > y1 ? y2 : y1));
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x > w - 1) max_x = w - 1;
+    if (max_y > fz_r_h - 1) max_y = fz_r_h - 1;
+    if (min_y < by0) min_y = by0;
+    if (max_y >= by1) max_y = by1 - 1;
+    if (min_x > max_x || min_y > max_y) return;
+
+    d0x = (y1 - y2) * inv_area;
+    d0y = (x2 - x1) * inv_area;
+    d1x = (y2 - y0) * inv_area;
+    d1y = (x0 - x2) * inv_area;
+    sfx = (double)min_x + 0.5;
+    sfy = (double)min_y + 0.5;
+    row_w0 = ((x1 - sfx) * (y2 - sfy) - (y1 - sfy) * (x2 - sfx)) * inv_area;
+    row_w1 = ((x2 - sfx) * (y0 - sfy) - (y2 - sfy) * (x0 - sfx)) * inv_area;
+
+    lit = fz_r_lit;
+    ltx0 = t->p0 * iz0; ltx1 = t->p1 * iz1; ltx2 = t->p2 * iz2;
+    lty0 = t->q0 * iz0; lty1 = t->q1 * iz1; lty2 = t->q2 * iz2;
+    ltd0 = t->r0 * iz0; ltd1 = t->r1 * iz1; ltd2 = t->r2 * iz2;
+    atx0 = ltx0 - ltx2; atx1 = ltx1 - ltx2;
+    aty0 = lty0 - lty2; aty1 = lty1 - lty2;
+    atd0 = ltd0 - ltd2; atd1 = ltd1 - ltd2;
+
+    for (py = min_y; py <= max_y; py++) {
+        double w0 = row_w0, w1 = row_w1;
+        int row_off = py * w;
+        for (px = min_x; px <= max_x; px++) {
+            double w2 = 1.0 - w0 - w1;
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+                double iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                if (iz > 0.0) {
+                    double depth = 1.0 / iz;
+                    int idx = row_off + px;
+                    if (fz_r_mode == 1) {
+                        /* depth only: the nearest surface also leaves behind
+                           its light-space coords for the light grid */
+                        if (depth < z[idx]) {
+                            z[idx] = depth;
+                            if (lit) {
+                                fz_r_lx[idx] = (ltx2 + w0 * atx0 + w1 * atx1) * depth;
+                                fz_r_ly[idx] = (lty2 + w0 * aty0 + w1 * aty1) * depth;
+                                fz_r_ld[idx] = (ltd2 + w0 * atd0 + w1 * atd1) * depth;
+                                fz_r_lb[idx] = (float)t->bias;
+                            }
+                        }
+                    } else if (fz_r_mode == 2) {
+                        /* color only: the zbuf is final, so a fragment belongs
+                           to the visible surface when its depth matches */
+                        if (depth <= z[idx] * (1.0 + 1e-9) + 1e-9) {
+                            int lvl = fz_lgrid_at(px, py);
+                            if (lvl >= 64) {
+                                d[idx] = (int)(0xFF000000u | ((unsigned)t->r << 16) |
+                                               ((unsigned)t->g << 8) | (unsigned)t->b);
+                            } else if (lvl > 0) {
+                                double f = (double)lvl * (1.0 / 64.0);
+                                int rr = (int)((double)t->r * f);
+                                int gg = (int)((double)t->g * f);
+                                int bb = (int)((double)t->b * f);
+                                if (rr < 0) rr = 0; if (rr > 255) rr = 255;
+                                if (gg < 0) gg = 0; if (gg > 255) gg = 255;
+                                if (bb < 0) bb = 0; if (bb > 255) bb = 255;
+                                d[idx] = (int)(0xFF000000u | ((unsigned)rr << 16) |
+                                               ((unsigned)gg << 8) | (unsigned)bb);
+                            } else {
+                                d[idx] = (int)0xFF000000u;
+                            }
+                        }
+                    } else if (depth < z[idx]) {
+                        z[idx] = depth;
+                        if (lit) {
+                            int lvl = fz_lit_level((ltx2 + w0 * atx0 + w1 * atx1) * depth,
+                                                   (lty2 + w0 * aty0 + w1 * aty1) * depth,
+                                                   (ltd2 + w0 * atd0 + w1 * atd1) * depth,
+                                                   t->bias);
+                            double f = (double)lvl * (1.0 / 64.0);
+                            int rr = (int)((double)t->r * f);
+                            int gg = (int)((double)t->g * f);
+                            int bb = (int)((double)t->b * f);
+                            if (rr < 0) rr = 0; if (rr > 255) rr = 255;
+                            if (gg < 0) gg = 0; if (gg > 255) gg = 255;
+                            if (bb < 0) bb = 0; if (bb > 255) bb = 255;
+                            d[idx] = (int)(0xFF000000u | ((unsigned)rr << 16) |
+                                           ((unsigned)gg << 8) | (unsigned)bb);
+                        } else {
+                            d[idx] = (int)(0xFF000000u | ((unsigned)t->r << 16) |
+                                           ((unsigned)t->g << 8) | (unsigned)t->b);
+                        }
+                    }
+                }
+            }
+            w0 += d0y; w1 += d1y;
+        }
+        row_w0 += d0x; row_w1 += d1x;
+    }
+}
+
+static void fz_raster_tex(const FzTri *t, int by0, int by1) {
+    double x0 = t->x0, y0 = t->y0, x1 = t->x1, y1 = t->y1, x2 = t->x2, y2 = t->y2;
+    double iz0 = t->iz0, iz1 = t->iz1, iz2 = t->iz2;
+    double uz0 = t->p0, uz1 = t->p1, uz2 = t->p2;
+    double vz0 = t->q0, vz1 = t->q1, vz2 = t->q2;
+    double area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    double inv_area, d0x, d0y, d1x, d1y, sfx, sfy, row_w0, row_w1;
+    int min_x, max_x, min_y, max_y, px, py;
+    int *d = fz_r_d, *tp = t->tpx ? t->tpx->d : NULL;
+    double *z = fz_r_z;
+    int w = fz_r_w, tw = t->tw, th = t->th, wrap = t->wrap;
+
+    if (!tp) return;
+    if (fabs(area) < 0.0001) return;
+    inv_area = 1.0 / area;
+
+    min_x = (int)floor(x0 < x1 ? (x2 < x0 ? x2 : x0) : (x2 < x1 ? x2 : x1));
+    max_x = (int)ceil(x0 > x1 ? (x2 > x0 ? x2 : x0) : (x2 > x1 ? x2 : x1));
+    min_y = (int)floor(y0 < y1 ? (y2 < y0 ? y2 : y0) : (y2 < y1 ? y2 : y1));
+    max_y = (int)ceil(y0 > y1 ? (y2 > y0 ? y2 : y0) : (y2 > y1 ? y2 : y1));
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x > w - 1) max_x = w - 1;
+    if (max_y > fz_r_h - 1) max_y = fz_r_h - 1;
+    if (min_y < by0) min_y = by0;
+    if (max_y >= by1) max_y = by1 - 1;
+    if (min_x > max_x || min_y > max_y) return;
+
+    d0x = (y1 - y2) * inv_area;
+    d0y = (x2 - x1) * inv_area;
+    d1x = (y2 - y0) * inv_area;
+    d1y = (x0 - x2) * inv_area;
+    sfx = (double)min_x + 0.5;
+    sfy = (double)min_y + 0.5;
+    row_w0 = ((x1 - sfx) * (y2 - sfy) - (y1 - sfy) * (x2 - sfx)) * inv_area;
+    row_w1 = ((x2 - sfx) * (y0 - sfy) - (y2 - sfy) * (x0 - sfx)) * inv_area;
+
+    for (py = min_y; py <= max_y; py++) {
+        double w0 = row_w0, w1 = row_w1;
+        int row_off = py * w;
+        for (px = min_x; px <= max_x; px++) {
+            double w2 = 1.0 - w0 - w1;
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+                double iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                if (iz > 0.0) {
+                    double depth = 1.0 / iz;
+                    int idx = row_off + px;
+                    if (fz_r_mode == 1) {
+                        if (depth < z[idx]) z[idx] = depth;
+                    } else if (fz_r_mode == 2) {
+                        if (depth <= z[idx] * (1.0 + 1e-9) + 1e-9) {
+                            double u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
+                            double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
+                            int tx, ty, c;
+                            if (wrap == 0) { u -= floor(u); v -= floor(v); }
+                            else {
+                                if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
+                                if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                            }
+                            tx = (int)(u * (double)tw);
+                            ty = (int)(v * (double)th);
+                            if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
+                            if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
+                            c = tp[ty * tw + tx];
+                            if (c) {
+                                int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+                                cr = cr * t->r / 255;
+                                cg = cg * t->g / 255;
+                                cb = cb * t->b / 255;
+                                d[idx] = (int)(0xFF000000u | ((unsigned)cr << 16) |
+                                               ((unsigned)cg << 8) | (unsigned)cb);
+                            }
+                        }
+                    } else if (depth < z[idx]) {
+                        double u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
+                        double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
+                        int tx, ty, c;
+                        z[idx] = depth;
+                        if (wrap == 0) { u -= floor(u); v -= floor(v); }
+                        else {
+                            if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
+                            if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                        }
+                        tx = (int)(u * (double)tw);
+                        ty = (int)(v * (double)th);
+                        if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
+                        if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
+                        c = tp[ty * tw + tx];
+                        if (c) {
+                            int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+                            cr = cr * t->r / 255;
+                            cg = cg * t->g / 255;
+                            cb = cb * t->b / 255;
+                            d[idx] = (int)(0xFF000000u | ((unsigned)cr << 16) |
+                                           ((unsigned)cg << 8) | (unsigned)cb);
+                        }
+                    }
+                }
+            }
+            w0 += d0y; w1 += d1y;
+        }
+        row_w0 += d0x; row_w1 += d1x;
+    }
+}
+
+static void fz_triq_band(int band, int bands) {
+    int y0 = band * fz_r_h / bands;
+    int y1 = (band + 1) * fz_r_h / bands;
+    int i;
+    if (y0 >= y1) return;
+    for (i = 0; i < fz_tq_n; i++) {
+        FzTri *t = &fz_tq[i];
+        if (t->maxy < (double)y0 || t->miny >= (double)y1) continue;
+        if (t->kind == 0) fz_raster_flat(t, y0, y1);
+        else fz_raster_tex(t, y0, y1);
+    }
+}
+
+/* One band of the light grid: one evaluation per 2x2 pixel block. */
+static void fz_lgrid_band(int band, int bands) {
+    int y0 = band * fz_r_lgh / bands;
+    int y1 = (band + 1) * fz_r_lgh / bands;
+    int gx, gy;
+    if (y0 >= y1) return;
+    for (gy = y0; gy < y1; gy++) {
+        int py = gy * 2 + 1;
+        if (py >= fz_r_h) py = fz_r_h - 1;
+        for (gx = 0; gx < fz_r_lgw; gx++) {
+            int px = gx * 2 + 1;
+            int idx;
+            if (px >= fz_r_w) px = fz_r_w - 1;
+            idx = py * fz_r_w + px;
+            if (fz_r_z[idx] > 1e6) {
+                fz_r_lg[gy * fz_r_lgw + gx] = 64;
+            } else {
+                fz_r_lg[gy * fz_r_lgw + gx] =
+                    (unsigned char)fz_lit_level(fz_r_lx[idx], fz_r_ly[idx],
+                                                fz_r_ld[idx], (double)fz_r_lb[idx]);
+            }
+        }
+    }
+}
+
+static FzTri *fz_tq_push(void) {
+    if (fz_tq_n >= fz_tq_cap) {
+        int nc = fz_tq_cap ? fz_tq_cap * 2 : 1024;
+        FzTri *p = (FzTri *)realloc(fz_tq, (size_t)nc * sizeof(FzTri));
+        if (!p) return NULL;
+        fz_tq = p;
+        fz_tq_cap = nc;
+    }
+    return &fz_tq[fz_tq_n++];
+}
+
+static void fz_gfx_triq_flat(double x0, double y0, double z0,
+                             double x1, double y1, double z1,
+                             double x2, double y2, double z2,
+                             double lx0, double ly0, double ld0,
+                             double lx1, double ly1, double ld1,
+                             double lx2, double ly2, double ld2,
+                             int r, int g, int b, double bias) {
+    FzTri *t = fz_tq_push();
+    double ly, hy;
+    if (!t) return;
+    t->bias = bias;
+    t->kind = 0;
+    t->r = r; t->g = g; t->b = b;
+    t->wrap = 0; t->tw = 0; t->th = 0; t->tpx = NULL;
+    t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1; t->x2 = x2; t->y2 = y2;
+    t->iz0 = z0 != 0.0 ? 1.0 / z0 : 0.0;
+    t->iz1 = z1 != 0.0 ? 1.0 / z1 : 0.0;
+    t->iz2 = z2 != 0.0 ? 1.0 / z2 : 0.0;
+    t->p0 = lx0; t->q0 = ly0; t->r0 = ld0;
+    t->p1 = lx1; t->q1 = ly1; t->r1 = ld1;
+    t->p2 = lx2; t->q2 = ly2; t->r2 = ld2;
+    ly = y0 < y1 ? (y2 < y0 ? y2 : y0) : (y2 < y1 ? y2 : y1);
+    hy = y0 > y1 ? (y2 > y0 ? y2 : y0) : (y2 > y1 ? y2 : y1);
+    t->miny = ly; t->maxy = hy;
+}
+
+static void fz_gfx_triq_tex(double x0, double y0, double iz0, double u0, double v0,
+                            double x1, double y1, double iz1, double u1, double v1,
+                            double x2, double y2, double iz2, double u2, double v2,
+                            FzIntArr *tpx, int tw, int th, int wrap,
+                            int r, int g, int b) {
+    FzTri *t = fz_tq_push();
+    double ly, hy;
+    if (!t) return;
+    t->kind = 1;
+    t->r = r; t->g = g; t->b = b;
+    t->tpx = tpx; t->tw = tw; t->th = th; t->wrap = wrap;
+    t->bias = 0.0;
+    t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1; t->x2 = x2; t->y2 = y2;
+    t->iz0 = iz0; t->iz1 = iz1; t->iz2 = iz2;
+    t->p0 = u0; t->q0 = v0; t->r0 = 0.0;
+    t->p1 = u1; t->q1 = v1; t->r1 = 0.0;
+    t->p2 = u2; t->q2 = v2; t->r2 = 0.0;
+    ly = y0 < y1 ? (y2 < y0 ? y2 : y0) : (y2 < y1 ? y2 : y1);
+    hy = y0 > y1 ? (y2 > y0 ? y2 : y0) : (y2 > y1 ? y2 : y1);
+    t->miny = ly; t->maxy = hy;
+}
+
+
+/* ---- shadow map pass -------------------------------------------------
+   Same maths as World.shadow_add, done in C so the per-triangle setup and
+   the edge walk are not paid for in generated code.  The basis is set once
+   per frame by shadow_setup(); shadow_add() then rasterises a whole mesh. */
+
+static double fz_sh_lx, fz_sh_ly, fz_sh_lz;
+static double fz_sh_rx, fz_sh_ry, fz_sh_rz;
+static double fz_sh_ux, fz_sh_uy, fz_sh_uz;
+static double fz_sh_cx, fz_sh_cy, fz_sh_cz, fz_sh_inv;
+
+static void fz_gfx_shadow_setup(double lx, double ly, double lz,
+                                double rx, double ry, double rz,
+                                double ux, double uy, double uz,
+                                double cx, double cy, double cz,
+                                double inv) {
+    fz_sh_lx = lx; fz_sh_ly = ly; fz_sh_lz = lz;
+    fz_sh_rx = rx; fz_sh_ry = ry; fz_sh_rz = rz;
+    fz_sh_ux = ux; fz_sh_uy = uy; fz_sh_uz = uz;
+    fz_sh_cx = cx; fz_sh_cy = cy; fz_sh_cz = cz;
+    fz_sh_inv = inv;
+}
+
+static void fz_gfx_shadow_fill(FzFloatArr *buf, int n, double v) {
+    int i;
+    if (!buf || !buf->d) return;
+    if (n > buf->len) n = buf->len;
+    for (i = 0; i < n; i++) buf->d[i] = v;
+}
+
+/* The shadow pass is queued the same way the colour pass is: shadow_add()
+   only transforms the triangle into light space and pushes it, then
+   shadow_flush() rasterises the whole queue in horizontal bands across the
+   worker pool.  Nearest-to-light wins, so bands cannot disagree. */
+
+typedef struct FzShTri {
+    double x[3], y[3], d[3];
+    double minx, maxx, miny, maxy;
+    double a0, b0, c0, a1, b1, c1, dd0, dd1;
+    int min_x, max_x, min_y, max_y;
+    int degenerate;
+} FzShTri;
+
+static FzShTri *fz_sq = NULL;
+static int fz_sq_n = 0, fz_sq_cap = 0;
+static FzFloatArr *fz_sh_buf = NULL;
+static int fz_sh_res = 0;
+
+static FzShTri *fz_sq_push(void) {
+    if (fz_sq_n >= fz_sq_cap) {
+        int nc = fz_sq_cap ? fz_sq_cap * 2 : 256;
+        FzShTri *p = (FzShTri *)realloc(fz_sq, (size_t)nc * sizeof(FzShTri));
+        if (!p) return NULL;
+        fz_sq = p;
+        fz_sq_cap = nc;
+    }
+    return &fz_sq[fz_sq_n++];
+}
+
+static void fz_gfx_shadow_add(FzFloatArr *buf, int res,
+                              FzFloatArr *verts, FzIntArr *tris, int tri_count,
+                              double m0, double m1, double m2, double m3,
+                              double m4, double m5, double m6, double m7,
+                              double m8, double m9, double m10, double m11) {
+    double fres, inv, cx, cy, cz;
+    double lx, ly, lz, rx, ry, rz, ux, uy, uz;
+    int t;
+    if (!buf || !buf->d || !verts || !verts->d || !tris || !tris->d) return;
+    if (res < 16) res = 16;
+    if (buf->len < res * res) return;
+    fz_sh_buf = buf;
+    fz_sh_res = res;
+    fres = (double)res;
+    inv = fz_sh_inv; cx = fz_sh_cx; cy = fz_sh_cy; cz = fz_sh_cz;
+    lx = fz_sh_lx; ly = fz_sh_ly; lz = fz_sh_lz;
+    rx = fz_sh_rx; ry = fz_sh_ry; rz = fz_sh_rz;
+    ux = fz_sh_ux; uy = fz_sh_uy; uz = fz_sh_uz;
+
+    for (t = 0; t < tri_count; t++) {
+        FzShTri *q;
+        int k, i0, i1, i2;
+        double area, inv_area;
+        double fminx, fmaxx, fminy, fmaxy;
+        if (t * 3 + 2 >= tris->len) break;
+        i0 = tris->d[t * 3] * 3;
+        i1 = tris->d[t * 3 + 1] * 3;
+        i2 = tris->d[t * 3 + 2] * 3;
+        if (i0 + 2 >= verts->len || i1 + 2 >= verts->len || i2 + 2 >= verts->len) break;
+        q = fz_sq_push();
+        if (!q) return;
+        for (k = 0; k < 3; k++) {
+            int i = k == 0 ? i0 : (k == 1 ? i1 : i2);
+            double vx = verts->d[i], vy = verts->d[i + 1], vz = verts->d[i + 2];
+            double dx = m0 * vx + m1 * vy + m2 * vz + m3 - cx;
+            double dy = m4 * vx + m5 * vy + m6 * vz + m7 - cy;
+            double dz = m8 * vx + m9 * vy + m10 * vz + m11 - cz;
+            q->x[k] = ((dx * rx + dy * ry + dz * rz) * inv * 0.5 + 0.5) * fres;
+            q->y[k] = ((dx * ux + dy * uy + dz * uz) * inv * 0.5 + 0.5) * fres;
+            q->d[k] = dx * lx + dy * ly + dz * lz;
+        }
+        area = (q->x[1] - q->x[0]) * (q->y[2] - q->y[0]) -
+               (q->x[2] - q->x[0]) * (q->y[1] - q->y[0]);
+        if (area > -0.000001 && area < 0.000001) { q->degenerate = 1; continue; }
+        q->degenerate = 0;
+        inv_area = 1.0 / area;
+        fminx = q->x[0] < q->x[1] ? (q->x[2] < q->x[0] ? q->x[2] : q->x[0])
+                                  : (q->x[2] < q->x[1] ? q->x[2] : q->x[1]);
+        fmaxx = q->x[0] > q->x[1] ? (q->x[2] > q->x[0] ? q->x[2] : q->x[0])
+                                  : (q->x[2] > q->x[1] ? q->x[2] : q->x[1]);
+        fminy = q->y[0] < q->y[1] ? (q->y[2] < q->y[0] ? q->y[2] : q->y[0])
+                                  : (q->y[2] < q->y[1] ? q->y[2] : q->y[1]);
+        fmaxy = q->y[0] > q->y[1] ? (q->y[2] > q->y[0] ? q->y[2] : q->y[0])
+                                  : (q->y[2] > q->y[1] ? q->y[2] : q->y[1]);
+        q->min_x = (int)fminx - 1; q->max_x = (int)fmaxx + 1;
+        q->min_y = (int)fminy - 1; q->max_y = (int)fmaxy + 1;
+        if (q->min_x < 0) q->min_x = 0;
+        if (q->min_y < 0) q->min_y = 0;
+        if (q->max_x >= res) q->max_x = res - 1;
+        if (q->max_y >= res) q->max_y = res - 1;
+        if (q->min_x > q->max_x || q->min_y > q->max_y) { q->degenerate = 1; continue; }
+
+        q->a0 = (q->y[1] - q->y[2]) * inv_area;
+        q->b0 = (q->x[2] - q->x[1]) * inv_area;
+        q->c0 = (q->x[1] * q->y[2] - q->x[2] * q->y[1]) * inv_area;
+        q->a1 = (q->y[2] - q->y[0]) * inv_area;
+        q->b1 = (q->x[0] - q->x[2]) * inv_area;
+        q->c1 = (q->x[2] * q->y[0] - q->x[0] * q->y[2]) * inv_area;
+        q->dd0 = q->d[0] - q->d[2];
+        q->dd1 = q->d[1] - q->d[2];
+        q->minx = (double)q->min_x; q->maxx = (double)q->max_x;
+        q->miny = (double)q->min_y; q->maxy = (double)q->max_y;
+    }
+}
+
+static void fz_shadow_band(int band, int bands) {
+    int res = fz_sh_res, i;
+    int y0 = band * res / bands;
+    int y1 = (band + 1) * res / bands;
+    double *b = fz_sh_buf->d;
+    if (y0 >= y1) return;
+    for (i = 0; i < fz_sq_n; i++) {
+        FzShTri *q = &fz_sq[i];
+        int px, py, r0, r1;
+        double fy, row_w0, row_w1;
+        if (q->degenerate) continue;
+        if (q->max_y < y0 || q->min_y >= y1) continue;
+        r0 = q->min_y < y0 ? y0 : q->min_y;
+        r1 = q->max_y >= y1 ? y1 - 1 : q->max_y;
+        fy = (double)r0 + 0.5;
+        row_w0 = q->c0 + q->b0 * fy + q->a0 * ((double)q->min_x + 0.5);
+        row_w1 = q->c1 + q->b1 * fy + q->a1 * ((double)q->min_x + 0.5);
+        for (py = r0; py <= r1; py++) {
+            double w0 = row_w0, w1 = row_w1;
+            int row = py * res;
+            for (px = q->min_x; px <= q->max_x; px++) {
+                if (w0 >= 0.0 && w1 >= 0.0 && w0 + w1 <= 1.0) {
+                    double dv = q->d[2] + w0 * q->dd0 + w1 * q->dd1;
+                    int idx = row + px;
+                    if (dv > b[idx]) b[idx] = dv;
+                }
+                w0 += q->a0; w1 += q->a1;
+            }
+            row_w0 += q->b0; row_w1 += q->b1;
+        }
+    }
+}
+
+static void fz_gfx_shadow_flush(FzFloatArr *buf, int res, int threads) {
+    int bands;
+    if (!buf || !buf->d || fz_sq_n <= 0) { fz_sq_n = 0; return; }
+    if (res < 16) res = 16;
+    if (buf->len < res * res) { fz_sq_n = 0; return; }
+    fz_sh_buf = buf;
+    fz_sh_res = res;
+    bands = threads > 0 ? threads : fz_band_cpu();
+    if (bands < 1) bands = 1;
+    if (fz_sq_n < 64) bands = 1;
+    else {
+        bands *= 4;
+        if (bands > res) bands = res;
+    }
+    fz_band_run(fz_shadow_band, bands);
+    fz_sq_n = 0;
+}
+
+static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int threads) {
+    int bands;
+    if (fz_tq_n <= 0) return;
+    if (!fb || !zb || !fb->d || !zb->d) { fz_tq_n = 0; return; }
+    if (fb->len < w * h || zb->len < w * h) { fz_tq_n = 0; return; }
+    fz_r_d = fb->d;
+    fz_r_z = zb->d;
+    fz_r_w = w;
+    fz_r_h = h;
+    bands = threads > 0 ? threads : fz_band_cpu();
+    if (bands < 1) bands = 1;
+    if (fz_tq_n < 64) bands = 1;      /* not worth waking the pool */
+    else {
+        /* four bands per worker so a scene that is dense at the bottom of
+           the screen and empty at the top still balances out */
+        bands *= 4;
+        if (bands > h) bands = h;
+    }
+
+    fz_r_lit = fz_lit_on || fz_lit_ao_on;
+    if (!fz_r_lit) {
+        /* nothing to light: one pass, depth and color together */
+        fz_r_mode = 0;
+        fz_band_run(fz_triq_band, bands);
+        fz_tq_n = 0;
+        return;
+    }
+
+    /* ---- lit frame: depth pass, half-res light grid, color pass ---- */
+    if (!fz_r_lx || fz_r_lx_w != w || fz_r_lx_h != h) {
+        free(fz_r_lx); free(fz_r_ly); free(fz_r_ld); free(fz_r_lb);
+        fz_r_lx = (double *)malloc((size_t)w * h * sizeof(double));
+        fz_r_ly = (double *)malloc((size_t)w * h * sizeof(double));
+        fz_r_ld = (double *)malloc((size_t)w * h * sizeof(double));
+        fz_r_lb = (float *)malloc((size_t)w * h * sizeof(float));
+        fz_r_lx_w = w; fz_r_lx_h = h;
+    }
+    if (!fz_r_lx || !fz_r_ly || !fz_r_ld || !fz_r_lb) { fz_tq_n = 0; return; }
+    fz_r_lgw = (w + 1) / 2;
+    fz_r_lgh = (h + 1) / 2;
+    if (!fz_r_lg) {
+        fz_r_lg = (unsigned char *)malloc((size_t)fz_r_lgw * fz_r_lgh);
+    } else {
+        unsigned char *p = (unsigned char *)realloc(fz_r_lg,
+                            (size_t)fz_r_lgw * fz_r_lgh);
+        if (p) fz_r_lg = p;
+    }
+    if (!fz_r_lg) { fz_tq_n = 0; return; }
+
+    fz_r_mode = 1;
+    fz_band_run(fz_triq_band, bands);
+    fz_band_run(fz_lgrid_band, bands);
+    fz_r_mode = 2;
+    fz_band_run(fz_triq_band, bands);
+    fz_r_mode = 0;
+    fz_tq_n = 0;
+}
+
+static int fz_gfx_triq_count(void) { return fz_tq_n; }
+static void fz_gfx_triq_clear(void) { fz_tq_n = 0; }
+
 static void fz_gfx_blit(FzIntArr *px, int w, int h) {
     SDL_Rect dst;
     size_t n, i;
