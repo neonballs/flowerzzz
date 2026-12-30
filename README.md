@@ -13,6 +13,7 @@ fz examples/dog.fz --check        # compile to C and type-check, no gcc
 fz examples/dog.fz --asan --run   # build with address/UB sanitisers
 fz examples/dog.fz --gfx --run    # link SDL2 and enable graphics builtins
 fz gfxview                        # open the 3D box editor (examples/editor.fz)
+                                  #   wasd/qe fly, tab mouse-look, 1/2/3 tools, o/l save/load
 fz examples/dog.fz --tcc --run    # link with TinyCC: ~14x faster, no -O
 fz examples/dog.fz --tokens       # dump the token stream
 fz examples/dog.fz --ast          # dump the parse tree
@@ -1453,17 +1454,19 @@ core and worth remembering next to a 35 ms GPU run.
 ## 3D in one object: `fz3d2`
 
 `fz3d2` is the short way to do 3D in flowerzzz. One `World` owns the window,
-the renderer, the camera, the player, the colliders and the clock. You build a
-scene by calling verbs, then run one loop:
+the renderer, the camera, the clock and the geometry — boxes, meshes, props,
+and one collider entry per box and prop that you are free to test against. You
+build a scene by calling verbs, then run one loop:
 
 ```java
 use "fz3d2.fz";   // found in the installed lib dir, no path needed
 
 overt main() : void {
     exists World w = new World(960, 600, "world");
+    w.enable_look();                                      // the mouse turns the camera
     w.set_sky(28, 34, 52);
 
-    w.add_floor(40.0, 70, 74, 86);                        // solid ground, top at y=0
+    w.add_floor(40.0, 70, 74, 86);                        // a floor, top at y=0
     w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90); // a crate
     w.add_wall(0.0, 10.0, 20.0, 3.0, 120, 130, 150);
 
@@ -1478,10 +1481,17 @@ overt main() : void {
 fz world.fz --gfx --run
 ```
 
-That is a walkable 3D room. **W A S D** walks, **arrows** look, a **mouse button
-held** looks with the mouse, **space** jumps, **escape** quits — gravity, ground
-collision, wall sliding and jumping are already wired. No matrix was multiplied
-and no keycode was typed. `examples/world.fz` is this program with a moving box.
+That is a 3D room: a floor, four walls, a few crates, a lit sky and a camera you
+can look around with. **Drag with the mouse** to turn the view, **escape** quits.
+No matrix was multiplied and no keycode was typed. `examples/world.fz` is this
+program with a moving box.
+
+There is **no player body, no gravity and no built-in walk** in `fz3d2` — those
+were removed. `World` keeps a collider (`Entity3D`) in step with every box and
+prop for you, in `w.solids` / `w.prop_solids`, but nothing in the library moves
+a body or resolves a hit. Driving the camera, and deciding what you bump into,
+is the caller's job; `fz3d.fz` has `push_out_of()` and `move_and_slide()` for
+the collision half of it.
 
 `use "fz3d2.fz"` pulls in `gfx.fz` and `fz3d.fz` itself, so it is the only line
 you need — the "there is no skeleton called 'Canvas'" error is what happens when
@@ -1492,28 +1502,35 @@ you `use "fz3d.fz"` alone, because `fz3d.fz` deliberately does not depend on
 
 `tick()` starts the frame and returns a real `bool` — `false` when the window
 closed, escape was pressed, or the canvas never opened. In order it does: measure
-`dt`, sync the colliders, apply look controls, run physics, clear the screen.
+`dt`, sync the colliders, apply mouse-look if it is on, clear the screen.
 Then you draw anything extra, then `show()` draws every box you added, presents,
 and sleeps `frame_ms` (nothing, by default — vsync does the pacing).
 
 | field | default | what it does |
 |---|---|---|
 | `w.dt` | measured | seconds since the last tick, clamped to 0.1 |
+| `w.elapsed` | measured | seconds since the World was built |
+| `w.frames` | counted | frames since the World was built |
 | `w.frame_ms` | `0` | extra sleep per frame; vsync already paces you, so `33` for a hard 30 fps |
-| `w.speed` | `6.0` | walk speed, units per second |
-| `w.jump_speed` | `7.0` | upward kick on jump |
-| `w.gravity` | `20.0` | downward pull, units per second squared |
-| `w.eye_height` | `1.6` | camera height above the body centre |
-| `w.fly` | `false` | true = no gravity; space and shift move up and down |
-| `w.controls` | `true` | false = you drive the camera yourself |
-| `w.mouse_look` | `true` | mouse look while a button is held |
-| `w.auto_physics` | `true` | false = `tick()` skips `physics()` so you can write your own |
-| `w.on_ground`, `w.vy` | | read them; set `vy` to launch the player |
+| `w.mouse_look` | `false` | true = the mouse turns the camera — see `enable_look()` |
+| `w.mouse_locked` | `false` | true = the pointer is captured |
+| `w.mouse_sens_x`, `w.mouse_sens_y` | `0.0025` | radians per pixel; negative inverts |
+| `w.pitch_limit` | `1.5` | how far up or down the camera may look, radians |
+| `w.roll_limit` | `0.6` | roll is clamped to +-this, radians |
+| `w.shadows`, `w.ao` | `true` | shadow map and ambient occlusion passes |
+| `w.post_on` | `false` | full-frame grade; `post_vig`, `post_contrast`, `post_sat`, `post_bloom` tune it |
+
+There are no movement fields any more — no `speed`, `gravity`, `fly`,
+`eye_height`, `on_ground`, `vy` or `auto_physics`. The camera is the only thing
+`fz3d2` moves for you, and only when mouse-look is on.
 
 ### Building the world
 
 Every `add_*` returns the index of the thing in `w.boxes`, so you can reach back
-in and change it. **A box is drawn by `show()` and collides with the body.**
+in and change it. **A box is drawn by `show()` and gets a collider entry of the
+same index in `w.solids`.** Nothing tests it for you — it is there for your own
+collision code, and `solid = false` parks that entry far below the world so a
+test against it never hits.
 
 | call | notes |
 |---|---|
@@ -1525,7 +1542,7 @@ in and change it. **A box is drawn by `show()` and collides with the body.**
 exists int crate = w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90);
 w.boxes[crate].y = 3.0;             // move it; the collider follows on the next tick
 w.boxes[crate].visible = false;     // hide it (still solid)
-w.boxes[crate].solid = false;       // walk through it (still drawn)
+w.boxes[crate].solid = false;       // no collider (still drawn)
 w.boxes[crate].r = 255;             // recolour it; the mesh cache rebuilds
 ```
 
@@ -1534,7 +1551,7 @@ because the cube mesh runs `-1..1` and the draw scale is half the size. There is
 no half-extent to remember anywhere in the API.
 
 Boxes are plain numbers, and `tick()` copies them onto a parallel collider array
-every frame, so the picture and the physics cannot drift apart. That also means
+every frame, so the picture and the colliders cannot drift apart. That also means
 `w.boxes[id].solid = false` parks the collider at `y = -100000` rather than
 removing it — indices never shift, so an id you saved stays good forever.
 
@@ -1563,8 +1580,8 @@ w.props[id].y    = 2.0;        // move it; the collider follows
 
 A mesh is **geometry, not a thing in the world**: load it once, place it as many
 times as you like. Props are **not solid** until `set_prop_box()` gives them a
-collider — then the body bumps into them and slides along them exactly like a
-box. `w.props[id].solid = false` turns the collider off without hiding the model,
+collider — a `Prop` with `solid = true` and its own entry in `w.prop_solids`,
+the same deal as a box: a collider for your own code, nothing more. `w.props[id].solid = false` turns the collider off without hiding the model,
 and `w.props[id].visible = false` hides it without turning the collider off.
 
 `add_mesh_fit` and `add_model` normalise the file: centred on the origin, longest
@@ -1574,7 +1591,7 @@ file was authored in — then a prop's `scale` of `1.0` is the size you asked fo
 
 ```java
 exists int house = w.add_model("assets/house.obj", 0.0, 0.0, 8.0, 3.0, 200, 200, 210);
-w.set_prop_box(house, 1.5, 1.5, 1.5);   // now you can walk into it
+w.set_prop_box(house, 1.5, 1.5, 1.5);   // now it has a collider (half extents)
 
 while (w.tick()) {
     w.draw_mesh(crate, 0.0, 1.0, 2.0, 0.5, 0.7);   // a floating coin, per frame
@@ -1592,17 +1609,21 @@ so one mesh is one colour; load the file again for a different colour.
 |---|---|
 | `w.move_box(id, dx, dy, dz)` / `w.place_box(id, x, y, z)` | move a box by a delta or straight to a point |
 | `w.move_prop(id, dx, dy, dz)` | move a prop by a delta |
-| `w.overlaps_player(x, y, z, hw, hh, hd)` | is the body inside this box of space? **half** extents — triggers, pickups, doors |
-| `w.dist_to_player(x, y, z)` | straight-line distance from the body to a point |
 | `w.set_sky_hex(0x203040)` | `set_sky()` from one hex number |
 | `w.elapsed` | seconds since the World was built |
-| `w.slide_all(ax, ay, az)` | move the body a raw delta and slide along every collider, boxes and props alike |
+| `w.sync_solids()` | copy every box and prop onto its collider now; `tick()` does it too |
+| `w.teleport(x, y, z)` | put the camera at a point |
 
 ```java
-if (w.overlaps_player(4.0, 1.0, 8.0, 0.5, 1.0, 0.5)) {
-    w.set_sky_hex(0x88aa33);          // you walked into the trigger
+if (w.cam.y < 0.5) {
+    w.teleport(0.0, 5.0, 0.0);        // fell off the floor: put the camera back
 }
 ```
+
+There are no `*_player` helpers (`overlaps_player`, `dist_to_player`,
+`slide_all`) — with no body to measure from, those went out with the player.
+Write your own against `w.solids` / `w.prop_solids`; `fz3d.fz` has
+`push_out_of()` for the box-vs-box part.
 
 ### Drawing
 
@@ -1647,54 +1668,59 @@ Names are `"a"`..`"z"`, `"0"`..`"9"`, `"space"`, `"escape"`, `"enter"`, `"tab"`,
 it does not know answers `false` instead of crashing, and `key_code("w")` gives
 you the SDL number (`119`) if you want to hand it to the raw builtins.
 
-### The camera is the player
+### The camera
 
 `w.cam` is a normal `Camera3D` and its `x`, `y`, `z`, `yaw`, `pitch` are yours to
-write. The body rides underneath it at `eye_height`, so moving the camera moves
-the player.
+write. There is nothing underneath it — no body, no feet — so wherever you put
+the camera is where you are looking from.
 
 ```java
-w.teleport(0.0, 5.0, -5.0);      // eye position, not feet
-w.look_at(0.0, 1.0, 0.0);        // pitch clamped for you
+w.teleport(0.0, 5.0, -5.0);      // camera position
+w.look_at(0.0, 1.0, 0.0);        // point it at a spot; pitch clamped for you
+w.place_cam(0.0, 10.0, -16.0, 0.0, 0.45, 0.0);   // x, y, z, yaw, pitch, roll
 w.cam.yaw = w.cam.yaw + 0.5;     // spin
 w.clamp_pitch();                 // keep pitch inside +-pitch_limit (default 1.5 rad)
+w.set_roll(0.1);                 // roll, clamped to +-roll_limit
+w.set_fov(70.0);                 // 1..179; 60-75 normal, 100 fisheye
 ```
 
 **Positive pitch looks down.** `forward.y` is `-sin(pitch)`, so looking up
-*subtracts* from pitch — the arrow keys here already do it right, and this is the
-one sign you will get wrong if you drive `w.cam.pitch` yourself.
+*subtracts* from pitch — this is the one sign you will get wrong if you drive
+`w.cam.pitch` yourself.
 
 ### Nothing is wired up until you ask
 
-A fresh `World` has no key bindings and no gravity. The body sits there and the
-keys do nothing — you write the movement, or you turn on the built-in rig:
+A fresh `World` moves nothing. The camera sits where it was built, the keys do
+nothing, and mouse-look is off — `w.mouse_look` is `false` by default. There is
+no WASD walk, no jump, no gravity and no player rig to switch on.
+
+The one thing you can switch on is looking:
 
 ```java
-w.enable_controls();   // WASD + space to jump + arrows + Q/E tilt
-w.enable_look();       // mouse look (drag, or w.capture_mouse(true))
-w.enable_player();     // both of the above in one line
-w.disable_all();       // take it back
+w.enable_look();          // mouse-look on, and the pointer captured
+w.capture_mouse(true);    // just capture the pointer (or false to release)
+w.mouse_is_captured();    // read it back
 ```
 
-You own the velocity. `w.vx`, `w.vy`, `w.vz` are world-space units per second,
-written by the built-in walk and read by you:
+With `mouse_look` on, `tick()` turns the camera from raw mouse travel
+(`mouse_sens_x` / `mouse_sens_y` radians per pixel, `pitch_limit` and
+`roll_limit` clamping it). While the pointer is captured the cursor is frozen, so
+the obvious way to drive a game is `tab`-style toggling:
 
 ```java
-w.velocity(4.0, 0.0, 0.0);        // slide +X at 4 u/s
-w.velocity(0.0, 8.0, 0.0);        // launch upward
-w.step();                         // one frame of gravity + collision + move
-w.place_cam(x, y, z, yaw, pitch, roll);
+if (w.pressed("tab")) { w.capture_mouse(!w.mouse_locked); }
 ```
 
-A hand-rolled loop is then just:
+Movement is yours to write. Read `w.held("w")`, multiply by `w.dt`, add to
+`w.cam.x` / `w.cam.z`:
 
 ```java
-w.velocity(0.0, 0.0, 5.0);
-while (w.tick()) { w.step(); w.show(); }
+exists float d = 0.0;
+if (w.held("w")) { d = d + 6.0; }
+if (w.held("s")) { d = d - 6.0; }
+w.cam.x = w.cam.x + sin(w.cam.yaw) * d * w.dt;
+w.cam.z = w.cam.z + cos(w.cam.yaw) * d * w.dt;
 ```
-
-`auto_physics` off (the default) means nothing touches the velocity but you;
-`enable_controls()` turns it on so `tick()` walks for you.
 
 ### Shadows
 
@@ -2492,7 +2518,7 @@ gfx.fz        Canvas skeleton over the built-in SDL2 primitives (needs --gfx)
 gpux.fz       element-wise GPU helpers over blacksmith (metal_of / forge / thaw)
 nnx.fz        tiny neural network: neurons, layers, backprop
 fz3d.fz       3D engine in one file: rasterizer, textures, camera, collision, HUD, .obj/.stl (needs --gfx)
-fz3d2.fz      the friendly layer over fz3d: one World = window + camera + player + physics + boxes + meshes
+fz3d2.fz      the friendly layer over fz3d: one World = window + camera + clock + boxes + meshes (+ colliders)
 audiox.fz     audio: oscillators, ADSR, low/high-pass, echo, mixing, 16-bit WAV read/write
 fzparticles.fz particle system for fz3d: emit/burst/cone, gravity+drag, additive glow (needs --gfx)
 ```

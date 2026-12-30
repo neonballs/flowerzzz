@@ -1,8 +1,9 @@
-// world - a small walkable room, built entirely out of fz3d2 verbs.
+// world - a small 3D room, built entirely out of fz3d2 verbs.
 //
 //   fz world.fz --gfx --run
 //
-// drag with the mouse to look around, escape quits.
+// drag with the mouse to look around, escape quits. nothing walks:
+// the camera is the only thing that moves, and only the mouse moves it.
 // Nothing in here mentions a matrix, a keycode, or free().
 
 use "../lib/fz3d2.fz";
@@ -18,11 +19,12 @@ overt main() : void {
 	w.add_floor(40.0, 70, 74, 86);
 	w.add_wall(0.0, 10.0, 20.0, 3.0, 120, 130, 150);
 
-	// a crate you can stand on, and a taller pillar
+	// a crate and a taller pillar - drawn, and given colliders, but
+	// nothing in fz3d2 will stop you walking through them
 	w.add_box(0.0, 0.5, 2.0, 1.0, 1.0, 1.0, 200, 90, 90);
 	w.add_box(2.5, 1.0, 4.0, 1.5, 2.0, 1.5, 90, 200, 120);
 
-	// a box that moves: drawn every frame, never solid
+	// a box that moves: its collider follows it every frame
 	exists int mover = w.add_box(-2.5, 0.5, 3.0, 0.8, 0.8, 0.8, 250, 210, 70);
 
 	exists float t = 0.0;

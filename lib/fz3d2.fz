@@ -11,7 +11,7 @@
 //       exists World w = new World(960, 600, "world");
 //       w.add_floor(40.0, 60, 62, 72);          // visible + solid ground
 //       w.add_box(0.0, 0.5, 3.0, 1.0, 1.0, 1.0, 200, 90, 90);
-//       while (w.tick()) {                      // input, physics, clear
+//       while (w.tick()) {                      // dt, colliders, look, clear
 //           w.show();                           // draw, present, sleep
 //       }
 //       w.close();
@@ -28,7 +28,8 @@
 //     on anything the library hands you, and you never call update_view().
 //   * You never touch SDL keycodes: w.held("w"), w.pressed("space").
 //   * THERE IS NO PLAYER.  No body, no velocity, no gravity, no jump, no
-//     WASD, no key bindings.  A World is a window, a camera and a clock.
+//     WASD, no key bindings.  A World is a window, a camera, a clock and
+//     the geometry.
 //     Move the camera yourself: write w.cam.x/y/z, or place_cam().
 //   * The one thing that moves on its own is the camera, and only when you
 //     ask for it: w.enable_look() makes the mouse turn the view.
@@ -37,7 +38,7 @@
 //   * A box is plain numbers. Move it by writing them:
 //       w.boxes[id].y = 3.0;
 //     The collider is re-synced from the numbers every frame, so you can
-//     never get the picture and the physics out of step.
+//     never get the picture and the colliders out of step.
 //
 // The one loop shape that is always right:
 //   while (w.tick()) { w.show(); }
