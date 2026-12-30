@@ -21,7 +21,7 @@
   into a task[], then an 8-way split, then one task left to the shutdown drain.
   It fails if a flush is missed (a task is never run) or if the handles leak.
   `tests/perf_burst.sh` is the timing guard for the same file (50k tasks in
-  under 30 ms; it is ~10 ms now, ~60 ms before the batching).
+  under 30 ms; measured 15 ms now, ~60 ms before the batching).
 
 ## 7.5.0
 
