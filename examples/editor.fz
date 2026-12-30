@@ -1,0 +1,533 @@
+// editor.fz - a proper little level editor for fz3d2.
+//
+//   cd examples && ../fz editor.fz --gfx --run
+//
+// CAMERA
+//   w a s d        fly          q / e   down / up
+//   shift          fast         tab     toggle mouse-look (cursor captured)
+//
+// TOOLS
+//   1  place    left click drops a box where the ray lands
+//   2  select   left click picks, left drag moves it
+//   3  delete   left click removes a box
+//   g / f      grow / shrink the brush (and the selected box)
+//   c          cycle colour of the selected box (or the brush)
+//   backspace  delete the selected box
+//   z / y      undo / redo
+//   o          save to level.txt + level.fz
+//   l          load from level.txt
+//
+// NO LEAKS: every allocation is created once before the loop, or freed in the
+// same statement that makes it. Nothing `new`s per frame.
+
+use "fz3d2.fz";
+
+// ---------------------------------------------------------------------------
+// the level: parallel arrays, one index per box
+// ---------------------------------------------------------------------------
+overt float[] bx = [];
+overt float[] by = [];
+overt float[] bz = [];
+overt float[] bsx = [];
+overt float[] bsy = [];
+overt float[] bsz = [];
+overt int[]   br = [];
+overt int[]   bg = [];
+overt int[]   bb = [];
+
+// undo / redo: a flat float[] snapshot of the whole level, 9 floats a box
+overt skeleton Snap {
+	overt float[] d;
+	overt Snap(float[] src) { my.d = src; }
+}
+
+overt Snap[]  undo = [];
+overt Snap[]  redo = [];
+overt float[] pack = [];
+overt int     UNDO_MAX = 64;
+
+// ---------------------------------------------------------------------------
+// ray state - top-level floats so nothing is allocated per frame
+// ---------------------------------------------------------------------------
+overt float rdx = 0.0;
+overt float rdy = 0.0;
+overt float rdz = 0.0;
+
+overt aim(World w, float mxs, float mys, float sw, float sh) : void {
+	exists float th = tan(rad(35.0));
+	exists float nx = (2.0 * mxs / sw - 1.0) * th * (sw / sh);
+	exists float ny = (1.0 - 2.0 * mys / sh) * th;
+
+	exists float sy = sin(w.cam.yaw);
+	exists float cy = cos(w.cam.yaw);
+	exists float sp = sin(w.cam.pitch);
+	exists float cp = cos(w.cam.pitch);
+
+	exists float fx = sy * cp;
+	exists float fy = -sp;
+	exists float fz = cy * cp;
+	exists float ux = sy * sp;
+	exists float uy = cp;
+	exists float uz = cy * sp;
+
+	exists float dx = fx + cy * nx + ux * ny;
+	exists float dy = fy + uy * ny;
+	exists float dz = fz - sy * nx + uz * ny;
+	exists float ln = sqrt(dx * dx + dy * dy + dz * dz);
+	rdx = dx / ln;
+	rdy = dy / ln;
+	rdz = dz / ln;
+}
+
+// slab test: returns entry t >= 0, or -1.0 for a miss
+overt ray_box(float ox, float oy, float oz,
+              float cx, float cy, float cz,
+              float hx, float hy, float hz) : float {
+	exists float tmin = -100000.0;
+	exists float tmax =  100000.0;
+
+	exists float ax = rdx;
+	if (ax < 0.0) { ax = -ax; }
+	if (ax < 0.000001) {
+		if (ox < cx - hx || ox > cx + hx) { return -1.0; }
+	} else {
+		exists float t1 = (cx - hx - ox) / rdx;
+		exists float t2 = (cx + hx - ox) / rdx;
+		if (t1 > t2) { exists float sw = t1; t1 = t2; t2 = sw; }
+		if (t1 > tmin) { tmin = t1; }
+		if (t2 < tmax) { tmax = t2; }
+	}
+
+	exists float ay = rdy;
+	if (ay < 0.0) { ay = -ay; }
+	if (ay < 0.000001) {
+		if (oy < cy - hy || oy > cy + hy) { return -1.0; }
+	} else {
+		exists float t1 = (cy - hy - oy) / rdy;
+		exists float t2 = (cy + hy - oy) / rdy;
+		if (t1 > t2) { exists float sw = t1; t1 = t2; t2 = sw; }
+		if (t1 > tmin) { tmin = t1; }
+		if (t2 < tmax) { tmax = t2; }
+	}
+
+	exists float az = rdz;
+	if (az < 0.0) { az = -az; }
+	if (az < 0.000001) {
+		if (oz < cz - hz || oz > cz + hz) { return -1.0; }
+	} else {
+		exists float t1 = (cz - hz - oz) / rdz;
+		exists float t2 = (cz + hz - oz) / rdz;
+		if (t1 > t2) { exists float sw = t1; t1 = t2; t2 = sw; }
+		if (t1 > tmin) { tmin = t1; }
+		if (t2 < tmax) { tmax = t2; }
+	}
+
+	if (tmax < tmin) { return -1.0; }
+	if (tmin < 0.0) { return -1.0; }
+	return tmin;
+}
+
+// ---------------------------------------------------------------------------
+// snapshots
+// ---------------------------------------------------------------------------
+overt pack_cur() : void {
+	while (pack.len > 0) { pack.pop(); }
+	for (exists int i = 0; i < bx.len; i = i + 1) {
+		pack.push(bx[i]);  pack.push(by[i]);  pack.push(bz[i]);
+		pack.push(bsx[i]); pack.push(bsy[i]); pack.push(bsz[i]);
+		pack.push(to_float(br[i]));
+		pack.push(to_float(bg[i]));
+		pack.push(to_float(bb[i]));
+	}
+}
+
+overt clear_level() : void {
+	while (bx.len > 0) {
+		bx.pop(); by.pop(); bz.pop();
+		bsx.pop(); bsy.pop(); bsz.pop();
+		br.pop(); bg.pop(); bb.pop();
+	}
+}
+
+overt load_from(Snap s) : void {
+	clear_level();
+	exists int n = s.d.len / 9;
+	for (exists int i = 0; i < n; i = i + 1) {
+		exists int k = i * 9;
+		bx.push(s.d[k + 0]);  by.push(s.d[k + 1]);  bz.push(s.d[k + 2]);
+		bsx.push(s.d[k + 3]); bsy.push(s.d[k + 4]); bsz.push(s.d[k + 5]);
+		br.push(to_int(s.d[k + 6]));
+		bg.push(to_int(s.d[k + 7]));
+		bb.push(to_int(s.d[k + 8]));
+	}
+}
+
+overt push_undo() : void {
+	pack_cur();
+	exists Snap s = new Snap(pack);
+	undo.push(s);
+	if (undo.len > UNDO_MAX) {
+		exists Snap old = undo.pop();
+		free(old);
+	}
+	while (redo.len > 0) {
+		exists Snap r = redo.pop();
+		free(r);
+	}
+}
+
+overt do_undo() : void {
+	if (undo.len == 0) { return; }
+	pack_cur();
+	exists Snap cur = new Snap(pack);
+	redo.push(cur);
+	exists Snap s = undo.pop();
+	load_from(s);
+	free(s);
+}
+
+overt do_redo() : void {
+	if (redo.len == 0) { return; }
+	pack_cur();
+	exists Snap cur = new Snap(pack);
+	undo.push(cur);
+	exists Snap s = redo.pop();
+	load_from(s);
+	free(s);
+}
+
+// ---------------------------------------------------------------------------
+// palette + hud helpers
+// ---------------------------------------------------------------------------
+overt int[] PAL = [
+	200,  90,  90,
+	 90, 160, 200,
+	 90, 190, 130,
+	220, 180,  80,
+	160, 110, 210,
+	230, 140,  70,
+	120, 120, 130,
+	240, 240, 240
+];
+
+overt string[] DIG = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+// draws an integer with the builtin bitmap font, no string allocation
+overt draw_num(World w, int n, int x, int y, int sc, int r, int g, int b) : int {
+	if (n == 0) {
+		w.text("0", x, y, sc, r, g, b);
+		return x + 7 * sc;
+	}
+	if (n < 0) {
+		w.text("-", x, y, sc, r, g, b);
+		x = x + 7 * sc;
+	}
+	exists int m = n;
+	if (m < 0) { m = -m; }
+	exists int[] digs = [];
+	while (m > 0) {
+		digs.push(m % 10);
+		m = m / 10;
+	}
+	for (exists int i = digs.len - 1; i >= 0; i = i - 1) {
+		w.text(DIG[digs[i]], x, y, sc, r, g, b);
+		x = x + 7 * sc;
+	}
+	free(digs);
+	return x;
+}
+
+// ---------------------------------------------------------------------------
+// save / load  (geometry is stored doubled, so it is integer-exact)
+// ---------------------------------------------------------------------------
+overt string OUT = "";
+
+overt put_half(float v) : void {
+	exists int i2 = to_int(v * 2.0);
+	exists int sgn = 1;
+	if (i2 < 0) { sgn = -1; i2 = -i2; }
+	exists string t = to_string(sgn * (i2 / 2));
+	OUT += t;
+	free(t);
+	if (i2 % 2 == 1) { OUT += ".5"; } else { OUT += ".0"; }
+}
+
+overt put_int(int v) : void {
+	exists string t = to_string(v);
+	OUT += t;
+	free(t);
+}
+
+overt save_level() : void {
+	// ---- level.txt : nine doubled integers a line, integer-exact ----------
+	free(OUT);
+	OUT = "";
+	for (exists int i = 0; i < bx.len; i = i + 1) {
+		put_int(to_int(bx[i] * 2.0));  OUT += " ";
+		put_int(to_int(by[i] * 2.0));  OUT += " ";
+		put_int(to_int(bz[i] * 2.0));  OUT += " ";
+		put_int(to_int(bsx[i] * 2.0)); OUT += " ";
+		put_int(to_int(bsy[i] * 2.0)); OUT += " ";
+		put_int(to_int(bsz[i] * 2.0)); OUT += " ";
+		put_int(br[i]); OUT += " ";
+		put_int(bg[i]); OUT += " ";
+		put_int(bb[i]); OUT += "\n";
+	}
+	write_file("level.txt", OUT);
+
+	// ---- level.fz : paste-ready add_box lines ------------------------------
+	free(OUT);
+	OUT = "// generated by editor.fz\n";
+	for (exists int i = 0; i < bx.len; i = i + 1) {
+		OUT += "    w.add_box(";
+		put_half(bx[i]);  OUT += ", ";
+		put_half(by[i]);  OUT += ", ";
+		put_half(bz[i]);  OUT += ", ";
+		put_half(bsx[i]); OUT += ", ";
+		put_half(bsy[i]); OUT += ", ";
+		put_half(bsz[i]); OUT += ", ";
+		put_int(br[i]); OUT += ", ";
+		put_int(bg[i]); OUT += ", ";
+		put_int(bb[i]); OUT += ");\n";
+	}
+	write_file("level.fz", OUT);
+	free(OUT);
+	OUT = "";
+}
+
+overt load_level() : void {
+	exists string txt = read_file("level.txt");
+	exists string[] lines = split(txt, "\n");
+	clear_level();
+	for (exists int i = 0; i < lines.len; i = i + 1) {
+		exists string[] tk = split(lines[i], " ");
+		if (tk.len >= 9) {
+			bx.push(to_float(to_int(tk[0])) * 0.5);
+			by.push(to_float(to_int(tk[1])) * 0.5);
+			bz.push(to_float(to_int(tk[2])) * 0.5);
+			bsx.push(to_float(to_int(tk[3])) * 0.5);
+			bsy.push(to_float(to_int(tk[4])) * 0.5);
+			bsz.push(to_float(to_int(tk[5])) * 0.5);
+			br.push(to_int(tk[6]));
+			bg.push(to_int(tk[7]));
+			bb.push(to_int(tk[8]));
+		}
+		free(tk);
+	}
+	free(lines);
+	free(txt);
+}
+
+// ---------------------------------------------------------------------------
+// snap
+// ---------------------------------------------------------------------------
+overt bool  snap_on = true;
+overt float GRID = 0.5;
+
+overt snapf(float v) : float {
+	if (!snap_on) { return v; }
+	return to_float(floor(v / GRID + 0.5)) * GRID;
+}
+
+overt remove_box(int i) : void {
+	if (i < 0 || i >= bx.len) { return; }
+	exists int last = bx.len - 1;
+	bx[i] = bx[last];  by[i] = by[last];  bz[i] = bz[last];
+	bsx[i] = bsx[last]; bsy[i] = bsy[last]; bsz[i] = bsz[last];
+	br[i] = br[last];  bg[i] = bg[last];  bb[i] = bb[last];
+	bx.pop(); by.pop(); bz.pop();
+	bsx.pop(); bsy.pop(); bsz.pop();
+	br.pop(); bg.pop(); bb.pop();
+}
+
+overt main() : void {
+	exists World w = new World(1280, 720, "flowerzzz editor");
+	w.add_floor(120.0, 55, 58, 68);
+	w.place_cam(0.0, 10.0, -16.0, 0.0, 0.45, 0.0);
+	w.set_fov(70.0);
+	w.enable_look();
+
+	exists int   tool = 1;
+	exists bool  look = false;
+	exists float brush = 1.0;
+	exists int   sel = -1;
+	exists int   col = 0;
+	exists bool  prev_left = false;
+	exists bool  dragging = false;
+	exists float drag_ox = 0.0;
+	exists float drag_oz = 0.0;
+	exists int   placed = 0;
+
+	while (w.tick()) {
+		exists float sw = to_float(w.cv.width());
+		exists float sh = to_float(w.cv.height());
+		exists float dt = w.dt;
+
+		// ---------------- camera -------------------------------------------
+		exists float spd = 10.0;
+		if (w.held("shift")) { spd = 32.0; }
+		exists float syw = sin(w.cam.yaw);
+		exists float cyw = cos(w.cam.yaw);
+		if (w.held("w")) { w.cam.x = w.cam.x + syw * spd * dt; w.cam.z = w.cam.z + cyw * spd * dt; }
+		if (w.held("s")) { w.cam.x = w.cam.x - syw * spd * dt; w.cam.z = w.cam.z - cyw * spd * dt; }
+		if (w.held("a")) { w.cam.x = w.cam.x - cyw * spd * dt; w.cam.z = w.cam.z + syw * spd * dt; }
+		if (w.held("d")) { w.cam.x = w.cam.x + cyw * spd * dt; w.cam.z = w.cam.z - syw * spd * dt; }
+		if (w.held("e")) { w.cam.y = w.cam.y + spd * dt; }
+		if (w.held("q")) { w.cam.y = w.cam.y - spd * dt; }
+		if (w.cam.y < 0.4) { w.cam.y = 0.4; }
+
+		if (w.pressed("tab")) {
+			look = !look;
+			w.capture_mouse(look);
+		}
+
+		// ---------------- tools / keys -------------------------------------
+		if (w.pressed("1")) { tool = 1; }
+		if (w.pressed("2")) { tool = 2; }
+		if (w.pressed("3")) { tool = 3; }
+		if (w.pressed("n")) { snap_on = !snap_on; }
+
+		if (w.pressed("g")) {
+			brush = brush * 1.5;
+			if (brush > 12.0) { brush = 12.0; }
+			if (sel >= 0) {
+				push_undo();
+				bsx[sel] = brush; bsy[sel] = brush; bsz[sel] = brush;
+				by[sel] = brush * 0.5;
+			}
+		}
+		if (w.pressed("f")) {
+			brush = brush / 1.5;
+			if (brush < 0.25) { brush = 0.25; }
+			if (sel >= 0) {
+				push_undo();
+				bsx[sel] = brush; bsy[sel] = brush; bsz[sel] = brush;
+				by[sel] = brush * 0.5;
+			}
+		}
+		if (w.pressed("c")) {
+			col = (col + 1) % 8;
+			if (sel >= 0) {
+				push_undo();
+				br[sel] = PAL[col * 3 + 0];
+				bg[sel] = PAL[col * 3 + 1];
+				bb[sel] = PAL[col * 3 + 2];
+			}
+		}
+		if (w.pressed("backspace") && sel >= 0) {
+			push_undo();
+			remove_box(sel);
+			sel = -1;
+		}
+		if (w.pressed("z")) { do_undo(); if (sel >= bx.len) { sel = -1; } }
+		if (w.pressed("y")) { do_redo(); if (sel >= bx.len) { sel = -1; } }
+		if (w.pressed("o")) { save_level(); }
+		if (w.pressed("l")) { push_undo(); load_level(); sel = -1; }
+
+		// ---------------- ray ----------------------------------------------
+		exists float mxs = to_float(w.cv.mouse_x());
+		exists float mys = to_float(w.cv.mouse_y());
+		aim(w, mxs, mys, sw, sh);
+
+		exists float tbest = -1.0;
+		exists int   bidx = -1;
+		if (rdy < -0.0001) { tbest = -w.cam.y / rdy; }
+		for (exists int i = 0; i < bx.len; i = i + 1) {
+			exists float t = ray_box(w.cam.x, w.cam.y, w.cam.z,
+			                         bx[i], by[i], bz[i],
+			                         bsx[i] * 0.5, bsy[i] * 0.5, bsz[i] * 0.5);
+			if (t >= 0.0 && (tbest < 0.0 || t < tbest)) { tbest = t; bidx = i; }
+		}
+		exists bool  has_hit = false;
+		exists float hx = 0.0;
+		exists float hy = 0.0;
+		exists float hz = 0.0;
+		if (tbest >= 0.0) {
+			has_hit = true;
+			hx = w.cam.x + rdx * tbest;
+			hy = w.cam.y + rdy * tbest;
+			hz = w.cam.z + rdz * tbest;
+		}
+
+		// ---------------- mouse --------------------------------------------
+		exists bool left = w.mouse_left();
+		exists bool down_edge = left && !prev_left;
+
+		if (!look) {
+			if (down_edge) {
+				if (tool == 1 && has_hit) {
+					exists float gy = brush * 0.5;
+					if (bidx >= 0) { gy = by[bidx] + bsy[bidx] * 0.5 + brush * 0.5; }
+					push_undo();
+					bx.push(snapf(hx)); by.push(gy); bz.push(snapf(hz));
+					bsx.push(brush); bsy.push(brush); bsz.push(brush);
+					br.push(PAL[col * 3 + 0]);
+					bg.push(PAL[col * 3 + 1]);
+					bb.push(PAL[col * 3 + 2]);
+					placed = placed + 1;
+					sel = bx.len - 1;
+				} else if (tool == 2) {
+					sel = bidx;
+					if (sel >= 0) {
+						push_undo();
+						dragging = true;
+						drag_ox = bx[sel] - hx;
+						drag_oz = bz[sel] - hz;
+					}
+				} else if (tool == 3 && bidx >= 0) {
+					push_undo();
+					remove_box(bidx);
+					sel = -1;
+				}
+			}
+			if (dragging && left && sel >= 0 && sel < bx.len && rdy < -0.0001) {
+				exists float t2 = (by[sel] - w.cam.y) / rdy;
+				bx[sel] = snapf(w.cam.x + rdx * t2 + drag_ox);
+				bz[sel] = snapf(w.cam.z + rdz * t2 + drag_oz);
+			}
+			if (!left) { dragging = false; }
+		}
+		prev_left = left;
+
+		// ---------------- draw ---------------------------------------------
+		for (exists int i = 0; i < bx.len; i = i + 1) {
+			w.draw_box(bx[i], by[i], bz[i], bsx[i], bsy[i], bsz[i], br[i], bg[i], bb[i]);
+		}
+		if (sel >= 0 && sel < bx.len) {
+			w.draw_box(bx[sel], by[sel], bz[sel],
+			           bsx[sel] + 0.06, bsy[sel] + 0.06, bsz[sel] + 0.06,
+			           255, 255, 255);
+		}
+		if (tool == 1 && has_hit && !look) {
+			exists float gy = brush * 0.5;
+			if (bidx >= 0) { gy = by[bidx] + bsy[bidx] * 0.5 + brush * 0.5; }
+			w.draw_box(snapf(hx), gy, snapf(hz), brush, brush, brush, 255, 255, 255);
+		}
+
+		// ---------------- hud ----------------------------------------------
+		w.rect(0, 0, 300, 96, 16, 16, 20);
+		w.text("1 place  2 select  3 delete", 8, 8, 2, 210, 210, 220);
+		w.text("g/f size  c colour  n snap", 8, 26, 2, 210, 210, 220);
+		w.text("z undo  y redo  o save  l load", 8, 44, 2, 210, 210, 220);
+		w.text("tab mouse-look  wasd fly", 8, 62, 2, 150, 150, 170);
+		exists int px = 8;
+		w.text("boxes ", px, 80, 2, 120, 200, 255);
+		px = draw_num(w, bx.len, px + 42, 80, 2, 120, 200, 255);
+		w.text("brush ", px + 12, 80, 2, 255, 190, 120);
+		draw_num(w, to_int(brush * 10.0), px + 54, 80, 2, 255, 190, 120);
+		if (look) { w.text("LOOK", 4, to_int(sh) - 24, 2, 255, 90, 90); }
+
+		w.show();
+	}
+	w.close();
+
+	// one-time teardown of the editor's own tables
+	free(bx); free(by); free(bz);
+	free(bsx); free(bsy); free(bsz);
+	free(br); free(bg); free(bb);
+	free(PAL); free(DIG);
+	while (undo.len > 0) { exists Snap u = undo.pop(); free(u); }
+	while (redo.len > 0) { exists Snap r2 = redo.pop(); free(r2); }
+	free(undo); free(redo); free(pack);
+	free(OUT);
+}

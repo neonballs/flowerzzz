@@ -17,6 +17,25 @@ find_py() {
     return 1
 }
 
+# `fz gfxview` opens the 3D box editor (examples/editor.fz). It is a gfx
+# program, so it runs the window itself instead of compiling to a binary.
+if [ "$1" = "gfxview" ]; then
+    shift
+    for cand in \
+        "$here/examples/editor.fz" \
+        "$here/../share/flowerzzz/examples/editor.fz" \
+        "$here/../lib/flowerzzz/examples/editor.fz"
+    do
+        if [ -f "$cand" ]; then
+            py=$(find_py) || break
+            exec python3 "$py" "$cand" --gfx --run "$@"
+        fi
+    done
+    echo "fz gfxview: cannot locate examples/editor.fz near $here" >&2
+    echo "fz gfxview: reinstall with 'make install' or run from the source tree" >&2
+    exit 1
+fi
+
 # `fz pkg` manages user libraries. Same sibling-script rule as `fz search`.
 if [ "$1" = "pkg" ]; then
     shift

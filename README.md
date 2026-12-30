@@ -12,6 +12,7 @@ fz examples/dog.fz --emit-c       # write the C file only, do not invoke gcc
 fz examples/dog.fz --check        # compile to C and type-check, no gcc
 fz examples/dog.fz --asan --run   # build with address/UB sanitisers
 fz examples/dog.fz --gfx --run    # link SDL2 and enable graphics builtins
+fz gfxview                        # open the 3D box editor (examples/editor.fz)
 fz examples/dog.fz --tcc --run    # link with TinyCC: ~14x faster, no -O
 fz examples/dog.fz --tokens       # dump the token stream
 fz examples/dog.fz --ast          # dump the parse tree

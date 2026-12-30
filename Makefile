@@ -64,9 +64,12 @@ install:
 	gzip -f $(DESTDIR)$(MANDIR)/fz.1 $(DESTDIR)$(MANDIR7)/fzlib.7
 	install -d $(DESTDIR)$(DATADIR)/lib
 	install -m 0644 lib/*.fz              $(DESTDIR)$(DATADIR)/lib/
+	install -d $(DESTDIR)$(DATADIR)/examples
+	install -m 0644 examples/editor.fz    $(DESTDIR)$(DATADIR)/examples/editor.fz
 	@if [ -f editor/fzide ]; then install -m 0755 editor/fzide $(DESTDIR)$(BINDIR)/fzide; fi
 	@echo "done. 'fz --version' should print $(VERSION)"
 	@echo "libraries installed to $(DATADIR)/lib, found by 'use' automatically"
+	@echo "'fz gfxview' opens the 3D box editor"
 	@if [ -f editor/fzide ]; then echo "'fzide' installed to $(BINDIR) - a modal editor for .fz files"; fi
 	@echo "'fz search' indexes $(shell $(PYTHON) -c "import json;print(len(json.load(open('index.json'))['entries']))" 2>/dev/null || echo many) builtins and library procedures"
 
