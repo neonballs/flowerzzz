@@ -1663,6 +1663,83 @@ w.clamp_pitch();                 // keep pitch inside +-pitch_limit (default 1.5
 *subtracts* from pitch — the arrow keys here already do it right, and this is the
 one sign you will get wrong if you drive `w.cam.pitch` yourself.
 
+### Nothing is wired up until you ask
+
+A fresh `World` has no key bindings and no gravity. The body sits there and the
+keys do nothing — you write the movement, or you turn on the built-in rig:
+
+```java
+w.enable_controls();   // WASD + space to jump + arrows + Q/E tilt
+w.enable_look();       // mouse look (drag, or w.capture_mouse(true))
+w.enable_player();     // both of the above in one line
+w.disable_all();       // take it back
+```
+
+You own the velocity. `w.vx`, `w.vy`, `w.vz` are world-space units per second,
+written by the built-in walk and read by you:
+
+```java
+w.velocity(4.0, 0.0, 0.0);        // slide +X at 4 u/s
+w.velocity(0.0, 8.0, 0.0);        // launch upward
+w.step();                         // one frame of gravity + collision + move
+w.place_cam(x, y, z, yaw, pitch, roll);
+```
+
+A hand-rolled loop is then just:
+
+```java
+w.velocity(0.0, 0.0, 5.0);
+while (w.tick()) { w.step(); w.show(); }
+```
+
+`auto_physics` off (the default) means nothing touches the velocity but you;
+`enable_controls()` turns it on so `tick()` walks for you.
+
+### Shadows
+
+Two independent switches, both off:
+
+```java
+w.shadows = true;   // geometry blocks the key light: a box darkens the floor
+w.ao = true;        // occlusion shadows: ambient darkens where surfaces crowd
+```
+
+The knobs are on the renderer:
+
+| field | default | what |
+| --- | --- | --- |
+| `w.ren.shadow_res` | 512 | shadow map edge in texels |
+| `w.ren.shadow_soft` | 0 | 0 hard, 1 = 3x3 PCF, 2 = 5x5 |
+| `w.ren.shadow_bias` | 0.05 | depth slack, world units |
+| `w.ren.shadow_strength` | 0.75 | how dark a full shadow gets |
+| `w.ren.ao_strength` | 0.55 | how dark occlusion gets |
+| `w.ren.ao_radius` | 1.2 | how close geometry must be to occlude |
+| `w.ren.ao_bias` | 0.25 | slack so a sloped floor does not shadow itself |
+
+The map is rebuilt in `show()` from every visible box and prop, centred on the
+scene's bounding box, so a mesh added mid-run is shadowed on the next frame with
+nothing to call. Building it by hand is the low-level API: `shadow_begin(cx, cy,
+cz, radius)`, `shadow_add(mesh, model)`, `shadow_end()`, then `shadow_at(wx, wy,
+wz)` and `ao_at(wx, wy, wz)` return 1.0 = lit, 0.0 = dark for any world point.
+
+### Lighting
+
+`Renderer.shade_rgb` does hemisphere ambient (cool sky above, warm bounce below),
+a key light, a fill light from the opposite side, and Blinn-Phong specular:
+
+| field | default | what |
+| --- | --- | --- |
+| `w.ren.key` | 0.72 | key light strength |
+| `w.ren.fill` | 0.16 | fill light strength |
+| `w.ren.spec` | 0.22 | specular strength, 0 = pure matte |
+| `w.ren.spec_pow` | 20 | highlight tightness |
+| `w.ren.exposure` | 1.0 | multiplies the whole shade |
+| `w.ren.amb_sky_*` | 0.30 0.35 0.45 | ambient from above |
+| `w.ren.amb_gnd_*` | 0.15 0.14 0.13 | ambient from below |
+
+Or set the whole rig at once with `w.ren.light(lx, ly, lz, key, fill, spec)` and
+`w.ren.set_fill(x, y, z)`.
+
 ### The one thing to know about this library
 
 You never call `update_view()`, never build a matrix, and never `free()` anything

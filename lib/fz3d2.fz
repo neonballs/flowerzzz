@@ -190,6 +190,18 @@ overt skeleton World {
 	overt bool on_ground;
 	overt bool fly;           // true = no gravity, space/shift move up and down
 
+	// --- shadows ----------------------------------------------------------
+	// Both off by default; both cost real time per frame.
+	//   w.shadows = true;   geometry blocks the key light - a box throws a
+	//                       shadow on the floor and on other boxes
+	//   w.ao      = true;   occlusion shadows - ambient darkens where
+	//                       surfaces crowd together, so a box grounds
+	//                       itself instead of looking pasted on
+	// The knobs live on the renderer: w.ren.shadow_soft, shadow_strength,
+	// shadow_bias, shadow_res, ao_strength, ao_radius, ao_taps.
+	overt bool shadows;
+	overt bool ao;
+
 	// --- controls ---------------------------------------------------------
 	overt bool controls;      // WASD + arrows, default FALSE - see enable_controls()
 	overt bool mouse_look;    // default FALSE, active while a button is held
@@ -262,6 +274,9 @@ overt skeleton World {
 		// window, a camera and a body, and the body just sits there.  You
 		// decide what the keys do - call enable_controls() for the built-in
 		// WASD/jump set, or leave it off and write your own movement.
+		my.shadows = false;
+		my.ao = false;
+
 		my.controls = false;
 		my.mouse_look = false;
 		my.mouse_locked = false;
@@ -804,22 +819,101 @@ overt skeleton World {
 	// drawing
 	// =======================================================================
 
-	// Draws the scratch entity with the cube mesh for one colour, building
-	// and caching that mesh on first sight. Nothing is returned, so there is
-	// no owned Mesh to free and no way to double-free the pool.
-	overt paint_mesh(int r, int g, int b) : void {
+	// Index into mesh_pool of the cached unit cube for one colour, built on
+	// first sight.  An index, not the Mesh: returning the Mesh would hand
+	// ownership to the caller and the pool's copy would be freed under it.
+	overt mesh_index(int r, int g, int b) : int {
 		exists int key = r * 65536 + g * 256 + b;
 		for (exists int i = 0; i < my.mesh_rgb.len; i++) {
-			if (my.mesh_rgb[i] == key) {
-				my.scratch_e.draw(my.ren, my.mesh_pool[i], my.cam);
-				return;
-			}
+			if (my.mesh_rgb[i] == key) { return i; }
 		}
 		exists Mesh m = make_cube();
 		m.tint(r, g, b);
 		my.mesh_pool.push(m);
 		my.mesh_rgb.push(key);
-		my.scratch_e.draw(my.ren, m, my.cam);
+		return my.mesh_pool.len - 1;
+	}
+
+	overt paint_mesh(int r, int g, int b) : void {
+		// the index has to be computed first: the bounds check on the array
+		// happens before the subscript expression is evaluated
+		exists int mi = my.mesh_index(r, g, b);
+		my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
+	}
+
+	// Renders the scene depth from the light's point of view.  Called by
+	// show() whenever shadows or ao are on; you never call it yourself.
+	overt build_shadow_map() : void {
+		// bounds of everything visible, plus the camera, so nothing that can
+		// appear on screen falls outside the map
+		exists float minx = my.cam.x;
+		exists float maxx = my.cam.x;
+		exists float miny = my.cam.y;
+		exists float maxy = my.cam.y;
+		exists float minz = my.cam.z;
+		exists float maxz = my.cam.z;
+		for (exists int i = 0; i < my.boxes.len; i++) {
+			if (!my.boxes[i].visible) { continue; }
+			exists float hw = my.boxes[i].w * 0.5;
+			exists float hh = my.boxes[i].h * 0.5;
+			exists float hd = my.boxes[i].d * 0.5;
+			minx = min(minx, my.boxes[i].x - hw);
+			maxx = max(maxx, my.boxes[i].x + hw);
+			miny = min(miny, my.boxes[i].y - hh);
+			maxy = max(maxy, my.boxes[i].y + hh);
+			minz = min(minz, my.boxes[i].z - hd);
+			maxz = max(maxz, my.boxes[i].z + hd);
+		}
+		for (exists int i = 0; i < my.props.len; i++) {
+			if (!my.props[i].visible) { continue; }
+			exists float r = my.props[i].scale * 2.0;
+			minx = min(minx, my.props[i].x - r);
+			maxx = max(maxx, my.props[i].x + r);
+			miny = min(miny, my.props[i].y - r);
+			maxy = max(maxy, my.props[i].y + r);
+			minz = min(minz, my.props[i].z - r);
+			maxz = max(maxz, my.props[i].z + r);
+		}
+
+		exists float cx = (minx + maxx) * 0.5;
+		exists float cy = (miny + maxy) * 0.5;
+		exists float cz = (minz + maxz) * 0.5;
+		exists float radius = max(maxx - minx, max(maxy - miny, maxz - minz)) * 0.5;
+		if (radius < 1.0) { radius = 1.0; }
+
+		my.ren.shadow_begin(cx, cy, cz, radius);
+
+		for (exists int i = 0; i < my.boxes.len; i++) {
+			if (!my.boxes[i].visible) { continue; }
+			my.scratch_e.x = my.boxes[i].x;
+			my.scratch_e.y = my.boxes[i].y;
+			my.scratch_e.z = my.boxes[i].z;
+			my.scratch_e.sx = my.boxes[i].w * 0.5;
+			my.scratch_e.sy = my.boxes[i].h * 0.5;
+			my.scratch_e.sz = my.boxes[i].d * 0.5;
+			my.scratch_e.rx = 0.0;
+			my.scratch_e.ry = 0.0;
+			my.scratch_e.rz = 0.0;
+			my.scratch_e.update_matrix();
+			exists int mi = my.mesh_index(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b);
+			my.ren.shadow_add(my.mesh_pool[mi], my.scratch_e.mat);
+		}
+		for (exists int i = 0; i < my.props.len; i++) {
+			if (!my.props[i].visible) { continue; }
+			my.scratch_e.x = my.props[i].x;
+			my.scratch_e.y = my.props[i].y;
+			my.scratch_e.z = my.props[i].z;
+			my.scratch_e.rx = my.props[i].rx;
+			my.scratch_e.ry = my.props[i].ry;
+			my.scratch_e.rz = my.props[i].rz;
+			my.scratch_e.sx = my.props[i].scale;
+			my.scratch_e.sy = my.props[i].scale;
+			my.scratch_e.sz = my.props[i].scale;
+			my.scratch_e.update_matrix();
+			my.ren.shadow_add(my.meshes[my.props[i].mesh], my.scratch_e.mat);
+		}
+
+		my.ren.shadow_end();
 	}
 
 	// Draws box number i of the world. Indexed, never bound, so no copy.
@@ -960,6 +1054,10 @@ overt skeleton World {
 	// End of frame: draw everything you added with add_box(), then hand the
 	// picture to the window and sleep. Draw anything else BEFORE calling this.
 	overt show() : void {
+		my.ren.shadows = my.shadows;
+		my.ren.ao = my.ao;
+		if (my.shadows || my.ao) { my.build_shadow_map(); }
+
 		for (exists int i = 0; i < my.boxes.len; i++) {
 			if (my.boxes[i].visible) { my.paint_box(i); }
 		}

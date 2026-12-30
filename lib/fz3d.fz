@@ -864,6 +864,46 @@ overt skeleton Renderer {
 	overt float amb_gnd_r;
 	overt float amb_gnd_g;
 	overt float amb_gnd_b;
+
+	// --- shadows ----------------------------------------------------------
+	// A shadow map: the scene's depth rendered from the light's point of
+	// view, sampled per pixel.  Two independent switches:
+	//   shadows  - geometry blocks the key light (a box darkens the floor)
+	//   ao       - occlusion shadows: ambient darkens where surfaces are
+	//              crowded together, so a box grounds itself with a soft
+	//              contact shadow instead of floating
+	// Both are OFF by default.  A shadow pass has to be built each frame
+	// before drawing - shadow_begin / shadow_add / shadow_end.
+	overt bool shadows;
+	overt bool ao;
+	overt int  shadow_res;        // shadow map edge, default 512
+	overt int  shadow_soft;       // 0 hard, 1 = 3x3 PCF, 2 = 5x5 PCF
+	overt float shadow_bias;      // depth slack, in world units
+	overt float shadow_strength;  // 0..1, how dark a full shadow gets
+	overt float ao_strength;      // 0..1
+	overt float ao_radius;        // how far away geometry still occludes
+	overt float ao_bias;          // depth slack for the occlusion test - the
+	                              // surface must not occlude itself, and a
+	                              // sloped floor reads as nearer on one side
+	                              // of the kernel than the other
+	overt int  ao_taps;           // occlusion kernel radius in texels
+
+	overt float[] shadow_buf;     // res*res, depth toward the light
+	overt bool shadow_ready;
+	overt float sh_cx;            // shadow map centre, world space
+	overt float sh_cy;
+	overt float sh_cz;
+	overt float sh_inv;           // 1 / radius, world -> -1..1
+	overt float sh_lx;            // light basis, unit vectors
+	overt float sh_ly;
+	overt float sh_lz;
+	overt float sh_rx;
+	overt float sh_ry;
+	overt float sh_rz;
+	overt float sh_ux;
+	overt float sh_uy;
+	overt float sh_uz;
+	overt Mat4 inv_view;          // view -> world, for per-pixel shadow lookups
 	// scratch for the textured clip path: 8 vertices of (x, y, z, u, v),
 	// input in c* and output in d*.  Fields rather than locals because
 	// assigning an array to a local copies it.
@@ -909,6 +949,19 @@ overt skeleton Renderer {
 		my.amb_gnd_r = 0.15;
 		my.amb_gnd_g = 0.14;
 		my.amb_gnd_b = 0.13;
+		my.shadows = false;
+		my.ao = false;
+		my.shadow_res = 512;
+		my.shadow_soft = 0;
+		my.shadow_bias = 0.05;
+		my.shadow_strength = 0.75;
+		my.ao_strength = 0.55;
+		my.ao_radius = 1.2;
+		my.ao_bias = 0.25;
+		my.ao_taps = 2;
+		my.shadow_ready = false;
+		my.shadow_buf = [];
+		my.inv_view = new Mat4();
 		my.set_fill(-0.6, -0.25, 0.75);
 		my.set_light(0.4, 0.8, -0.7);
 		my.cx = [];
@@ -996,7 +1049,31 @@ overt skeleton Renderer {
 		my.up_view.x = view.m[1];
 		my.up_view.y = view.m[5];
 		my.up_view.z = view.m[9];
+
+		// and the inverse, for turning a pixel back into a world position
+		// when sampling the shadow map.  The view matrix is a rigid
+		// transform, so the inverse is R^T with a negated R^T * t.
+		exists float t0 = view.m[3];
+		exists float t1 = view.m[7];
+		exists float t2 = view.m[11];
+		my.inv_view.m[0] = view.m[0];
+		my.inv_view.m[1] = view.m[4];
+		my.inv_view.m[2] = view.m[8];
+		my.inv_view.m[3] = -(view.m[0] * t0 + view.m[4] * t1 + view.m[8] * t2);
+		my.inv_view.m[4] = view.m[1];
+		my.inv_view.m[5] = view.m[5];
+		my.inv_view.m[6] = view.m[9];
+		my.inv_view.m[7] = -(view.m[1] * t0 + view.m[5] * t1 + view.m[9] * t2);
+		my.inv_view.m[8] = view.m[2];
+		my.inv_view.m[9] = view.m[6];
+		my.inv_view.m[10] = view.m[10];
+		my.inv_view.m[11] = -(view.m[2] * t0 + view.m[6] * t1 + view.m[10] * t2);
+		my.inv_view.m[12] = 0.0;
+		my.inv_view.m[13] = 0.0;
+		my.inv_view.m[14] = 0.0;
+		my.inv_view.m[15] = 1.0;
 	}
+
 
 	// Shades one triangle's surface normal into my.sh_r / my.sh_g / my.sh_b.
 	// Hemisphere ambient + key + fill + Blinn-Phong specular, per channel, so
@@ -1081,15 +1158,23 @@ overt skeleton Renderer {
 		exists float row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
 		exists float row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
 
+		// Shadows are sampled per pixel, so a span is only one gfx_line when
+		// the light level stays put across it; when it changes the span is
+		// split.  With shadows off every pixel is level 16 and this collapses
+		// to the old single call per span.
+		exists bool lit_pass = my.shadow_ready && (my.shadows || my.ao);
+
 		for (exists int py = min_y; py <= max_y; py++) {
 			exists float w0 = row_w0;
 			exists float w1 = row_w1;
 			exists int row_off = py * w;
 			exists int span_start = -1;
+			exists int span_level = 16;
 
 			for (exists int px = min_x; px <= max_x; px++) {
 				exists float w2 = 1.0 - w0 - w1;
 				exists bool drew = false;
+				exists int level = 16;
 
 				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
 					exists float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
@@ -1099,15 +1184,24 @@ overt skeleton Renderer {
 						if (depth < my.zbuf[idx]) {
 							my.zbuf[idx] = depth;
 							drew = true;
-							if (span_start < 0) {
-								span_start = px;
+							if (lit_pass) {
+								level = my.light_level(px, py, depth);
 							}
 						}
 					}
 				}
 
-				if (!drew && span_start >= 0) {
-					gfx_line(span_start, py, px - 1, py, r, g, b, 255);
+				if (drew) {
+					if (span_start < 0) {
+						span_start = px;
+						span_level = level;
+					} else if (level != span_level) {
+						my.shade_run(span_start, px - 1, py, span_level, r, g, b);
+						span_start = px;
+						span_level = level;
+					}
+				} else if (span_start >= 0) {
+					my.shade_run(span_start, px - 1, py, span_level, r, g, b);
 					span_start = -1;
 				}
 
@@ -1116,7 +1210,7 @@ overt skeleton Renderer {
 			}
 
 			if (span_start >= 0) {
-				gfx_line(span_start, py, max_x, py, r, g, b, 255);
+				my.shade_run(span_start, max_x, py, span_level, r, g, b);
 			}
 
 			row_w0 = row_w0 + dx0;
@@ -1248,6 +1342,309 @@ overt skeleton Renderer {
 			free(p21);
 			return;
 		}
+	}
+
+	// =======================================================================
+	// shadow pass - three calls per frame, before you draw anything
+	// =======================================================================
+	//   ren.shadow_begin(cx, cy, cz, radius);   // centre + half-size of the
+	//   ren.shadow_add(mesh, model);            // scene, then every mesh
+	//   ren.shadow_end();
+
+	overt shadow_begin(float cx, float cy, float cz, float radius) : void {
+		exists float lx = my.light_dir.x;
+		exists float ly = my.light_dir.y;
+		exists float lz = my.light_dir.z;
+		exists float ll = sqrt(lx * lx + ly * ly + lz * lz);
+		if (ll < 0.000001) { return; }
+		lx = lx / ll;
+		ly = ly / ll;
+		lz = lz / ll;
+
+		// right = normalize(cross(world up, L)); falls back to +X when the
+		// light is straight overhead and the cross product collapses
+		exists float rx = lz;
+		exists float ry = 0.0;
+		exists float rz = -lx;
+		exists float rl = sqrt(rx * rx + ry * ry + rz * rz);
+		if (rl < 0.000001) {
+			rx = 1.0;
+			ry = 0.0;
+			rz = 0.0;
+			rl = 1.0;
+		}
+		rx = rx / rl;
+		ry = ry / rl;
+		rz = rz / rl;
+
+		// up = cross(L, right)
+		exists float ux = ly * rz - lz * ry;
+		exists float uy = lz * rx - lx * rz;
+		exists float uz = lx * ry - ly * rx;
+
+		my.sh_lx = lx;
+		my.sh_ly = ly;
+		my.sh_lz = lz;
+		my.sh_rx = rx;
+		my.sh_ry = ry;
+		my.sh_rz = rz;
+		my.sh_ux = ux;
+		my.sh_uy = uy;
+		my.sh_uz = uz;
+		my.sh_cx = cx;
+		my.sh_cy = cy;
+		my.sh_cz = cz;
+		if (radius < 0.5) { radius = 0.5; }
+		my.sh_inv = 1.0 / radius;
+
+		exists int res = my.shadow_res;
+		if (res < 16) { res = 16; }
+		exists int n = res * res;
+		if (my.shadow_buf.len != n) {
+			my.shadow_buf = [];
+			exists int i = 0;
+			while (i < n) { my.shadow_buf.push(-1000000.0); i = i + 1; }
+		}
+		exists int j = 0;
+		while (j < n) { my.shadow_buf[j] = -1000000.0; j = j + 1; }
+		my.shadow_ready = false;
+	}
+
+	// Rasterizes one mesh's depth as seen from the light.  Give it the same
+	// model matrix you are about to draw the mesh with.
+	overt shadow_add(Mesh mesh, Mat4 model) : void {
+		exists int res = my.shadow_res;
+		if (res < 16) { res = 16; }
+		exists float fres = to_float(res);
+		exists int tri_count = mesh.tris.len / 3;
+
+		exists float m0 = model.m[0];
+		exists float m1 = model.m[1];
+		exists float m2 = model.m[2];
+		exists float m3 = model.m[3];
+		exists float m4 = model.m[4];
+		exists float m5 = model.m[5];
+		exists float m6 = model.m[6];
+		exists float m7 = model.m[7];
+		exists float m8 = model.m[8];
+		exists float m9 = model.m[9];
+		exists float m10 = model.m[10];
+		exists float m11 = model.m[11];
+
+		exists float lx = my.sh_lx;
+		exists float ly = my.sh_ly;
+		exists float lz = my.sh_lz;
+		exists float rx = my.sh_rx;
+		exists float ry = my.sh_ry;
+		exists float rz = my.sh_rz;
+		exists float ux = my.sh_ux;
+		exists float uy = my.sh_uy;
+		exists float uz = my.sh_uz;
+		exists float cx = my.sh_cx;
+		exists float cy = my.sh_cy;
+		exists float cz = my.sh_cz;
+		exists float inv = my.sh_inv;
+
+		for (exists int t = 0; t < tri_count; t++) {
+			exists int i0 = mesh.tris[t * 3] * 3;
+			exists int i1 = mesh.tris[t * 3 + 1] * 3;
+			exists int i2 = mesh.tris[t * 3 + 2] * 3;
+
+			exists float vx = mesh.verts[i0];
+			exists float vy = mesh.verts[i0 + 1];
+			exists float vz = mesh.verts[i0 + 2];
+			exists float dx = m0 * vx + m1 * vy + m2 * vz + m3 - cx;
+			exists float dy = m4 * vx + m5 * vy + m6 * vz + m7 - cy;
+			exists float dz = m8 * vx + m9 * vy + m10 * vz + m11 - cz;
+			exists float x0 = ((dx * rx + dy * ry + dz * rz) * inv * 0.5 + 0.5) * fres;
+			exists float y0 = ((dx * ux + dy * uy + dz * uz) * inv * 0.5 + 0.5) * fres;
+			exists float d0 = dx * lx + dy * ly + dz * lz;
+
+			vx = mesh.verts[i1];
+			vy = mesh.verts[i1 + 1];
+			vz = mesh.verts[i1 + 2];
+			dx = m0 * vx + m1 * vy + m2 * vz + m3 - cx;
+			dy = m4 * vx + m5 * vy + m6 * vz + m7 - cy;
+			dz = m8 * vx + m9 * vy + m10 * vz + m11 - cz;
+			exists float x1 = ((dx * rx + dy * ry + dz * rz) * inv * 0.5 + 0.5) * fres;
+			exists float y1 = ((dx * ux + dy * uy + dz * uz) * inv * 0.5 + 0.5) * fres;
+			exists float d1 = dx * lx + dy * ly + dz * lz;
+
+			vx = mesh.verts[i2];
+			vy = mesh.verts[i2 + 1];
+			vz = mesh.verts[i2 + 2];
+			dx = m0 * vx + m1 * vy + m2 * vz + m3 - cx;
+			dy = m4 * vx + m5 * vy + m6 * vz + m7 - cy;
+			dz = m8 * vx + m9 * vy + m10 * vz + m11 - cz;
+			exists float x2 = ((dx * rx + dy * ry + dz * rz) * inv * 0.5 + 0.5) * fres;
+			exists float y2 = ((dx * ux + dy * uy + dz * uz) * inv * 0.5 + 0.5) * fres;
+			exists float d2 = dx * lx + dy * ly + dz * lz;
+
+			exists float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+			if (area > -0.000001 && area < 0.000001) { continue; }
+			exists float inv_area = 1.0 / area;
+
+			exists float fminx = min(x0, min(x1, x2));
+			exists float fmaxx = max(x0, max(x1, x2));
+			exists float fminy = min(y0, min(y1, y2));
+			exists float fmaxy = max(y0, max(y1, y2));
+			exists int min_x = to_int(fminx) - 1;
+			exists int max_x = to_int(fmaxx) + 1;
+			exists int min_y = to_int(fminy) - 1;
+			exists int max_y = to_int(fmaxy) + 1;
+			if (min_x < 0) { min_x = 0; }
+			if (min_y < 0) { min_y = 0; }
+			if (max_x >= res) { max_x = res - 1; }
+			if (max_y >= res) { max_y = res - 1; }
+			if (min_x > max_x || min_y > max_y) { continue; }
+
+			for (exists int py = min_y; py <= max_y; py++) {
+				exists float fy = to_float(py) + 0.5;
+				exists int row = py * res;
+				for (exists int px = min_x; px <= max_x; px++) {
+					exists float fx = to_float(px) + 0.5;
+					exists float w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv_area;
+					if (w0 < 0.0) { continue; }
+					exists float w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv_area;
+					if (w1 < 0.0) { continue; }
+					exists float w2 = 1.0 - w0 - w1;
+					if (w2 < 0.0) { continue; }
+					exists float d = w0 * d0 + w1 * d1 + w2 * d2;
+					exists int idx = row + px;
+					// keep the surface nearest the light: largest d
+					if (d > my.shadow_buf[idx]) { my.shadow_buf[idx] = d; }
+				}
+			}
+		}
+	}
+
+	overt shadow_end() : void {
+		my.shadow_ready = my.shadow_buf.len == my.shadow_res * my.shadow_res;
+	}
+
+	// How much light reaches a world-space point: 1.0 lit, 0.0 in shadow.
+	// Averages a (2*shadow_soft+1)^2 block of shadow-map texels, so
+	// shadow_soft = 1 gives a soft edge and 2 a very soft one.
+	overt shadow_at(float wx, float wy, float wz) : float {
+		exists int res = my.shadow_res;
+		if (res < 16) { res = 16; }
+		exists float dx = wx - my.sh_cx;
+		exists float dy = wy - my.sh_cy;
+		exists float dz = wz - my.sh_cz;
+		exists float su = (dx * my.sh_rx + dy * my.sh_ry + dz * my.sh_rz) * my.sh_inv;
+		exists float sv = (dx * my.sh_ux + dy * my.sh_uy + dz * my.sh_uz) * my.sh_inv;
+		if (su < -1.0 || su > 1.0 || sv < -1.0 || sv > 1.0) { return 1.0; }
+		exists float sd = dx * my.sh_lx + dy * my.sh_ly + dz * my.sh_lz;
+
+		exists float fres = to_float(res);
+		exists int ix = to_int((su * 0.5 + 0.5) * fres);
+		exists int iy = to_int((sv * 0.5 + 0.5) * fres);
+		exists int rad = my.shadow_soft;
+		if (rad < 0) { rad = 0; }
+		if (rad > 3) { rad = 3; }
+
+		exists int hits = 0;
+		exists int taps = 0;
+		for (exists int oy = -rad; oy <= rad; oy++) {
+			exists int sy = iy + oy;
+			if (sy < 0 || sy >= res) { continue; }
+			exists int row = sy * res;
+			for (exists int ox = -rad; ox <= rad; ox++) {
+				exists int sx = ix + ox;
+				if (sx < 0 || sx >= res) { continue; }
+				taps = taps + 1;
+				if (my.shadow_buf[row + sx] > sd + my.shadow_bias) { hits = hits + 1; }
+			}
+		}
+		if (taps < 1) { return 1.0; }
+		return 1.0 - to_float(hits) / to_float(taps);
+	}
+
+	// Occlusion (contact) term: 0.0 = nothing near, 1.0 = buried in geometry.
+	// Samples a small kernel around the point and counts texels whose stored
+	// depth is in FRONT of it but only by less than ao_radius - i.e. things
+	// close enough to block the ambient sky, not distant objects.
+	overt ao_at(float wx, float wy, float wz) : float {
+		exists int res = my.shadow_res;
+		if (res < 16) { res = 16; }
+		exists float dx = wx - my.sh_cx;
+		exists float dy = wy - my.sh_cy;
+		exists float dz = wz - my.sh_cz;
+		exists float su = (dx * my.sh_rx + dy * my.sh_ry + dz * my.sh_rz) * my.sh_inv;
+		exists float sv = (dx * my.sh_ux + dy * my.sh_uy + dz * my.sh_uz) * my.sh_inv;
+		if (su < -1.0 || su > 1.0 || sv < -1.0 || sv > 1.0) { return 0.0; }
+		exists float sd = dx * my.sh_lx + dy * my.sh_ly + dz * my.sh_lz;
+
+		exists float fres = to_float(res);
+		exists int ix = to_int((su * 0.5 + 0.5) * fres);
+		exists int iy = to_int((sv * 0.5 + 0.5) * fres);
+		exists int rad = my.ao_taps;
+		if (rad < 1) { rad = 1; }
+
+		exists int occ = 0;
+		exists int taps = 0;
+		for (exists int oy = -rad; oy <= rad; oy++) {
+			exists int sy = iy + oy;
+			if (sy < 0 || sy >= res) { continue; }
+			exists int row = sy * res;
+			for (exists int ox = -rad; ox <= rad; ox++) {
+				exists int sx = ix + ox;
+				if (sx < 0 || sx >= res) { continue; }
+				taps = taps + 1;
+				exists float near = my.shadow_buf[row + sx] - sd;
+				if (near > my.ao_bias && near < my.ao_radius) { occ = occ + 1; }
+			}
+		}
+		if (taps < 1) { return 0.0; }
+		return to_float(occ) / to_float(taps);
+	}
+
+	// Per-pixel light factor for screen pixel (px, py) at view-space depth:
+	// 16 = fully lit, 0 = fully dark.  Rebuilds the world position from the
+	// screen position and depth, then samples the shadow map there.
+	overt light_level(int px, int py, float depth) : int {
+		exists float half_w = to_float(my.width) * 0.5;
+		exists float half_h = to_float(my.height) * 0.5;
+		exists float aspect = to_float(my.width) / to_float(my.height);
+		exists float pf = my.fov / aspect;
+		exists float sx = to_float(px) + 0.5;
+		exists float sy = to_float(py) + 0.5;
+		exists float vx = (sx / half_w - 1.0) * depth / pf;
+		exists float vy = (1.0 - sy / half_h) * depth / my.fov;
+
+		exists float wx = my.inv_view.m[0] * vx + my.inv_view.m[1] * vy + my.inv_view.m[2] * depth + my.inv_view.m[3];
+		exists float wy = my.inv_view.m[4] * vx + my.inv_view.m[5] * vy + my.inv_view.m[6] * depth + my.inv_view.m[7];
+		exists float wz = my.inv_view.m[8] * vx + my.inv_view.m[9] * vy + my.inv_view.m[10] * depth + my.inv_view.m[11];
+
+		exists float f = 1.0;
+		if (my.shadows) {
+			exists float sh = my.shadow_at(wx, wy, wz);
+			f = 1.0 - my.shadow_strength * (1.0 - sh);
+		}
+		if (my.ao) {
+			exists float o = my.ao_at(wx, wy, wz);
+			f = f * (1.0 - my.ao_strength * o);
+		}
+		exists int lvl = to_int(f * 16.0);
+		if (lvl < 0) { lvl = 0; }
+		if (lvl > 16) { lvl = 16; }
+		return lvl;
+	}
+
+	// One horizontal run of pixels at a quantised light level.  Level 16 is
+	// untouched, so the unlit path is just this with 16.
+	overt shade_run(int x0, int x1, int y, int level, int r, int g, int b) : void {
+		if (x1 < x0) { return; }
+		exists int rr = r;
+		exists int gg = g;
+		exists int bb = b;
+		if (level < 16) {
+			exists float f = to_float(level) / 16.0;
+			rr = clamp(to_int(to_float(r) * f), 0, 255);
+			gg = clamp(to_int(to_float(g) * f), 0, 255);
+			bb = clamp(to_int(to_float(b) * f), 0, 255);
+		}
+		gfx_line(x0, y, x1, y, rr, gg, bb, 255);
 	}
 
 	// Renders using pre-transformed view-space vertex buffer [x, y, z, ...]

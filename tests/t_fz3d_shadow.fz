@@ -1,0 +1,44 @@
+use "fz3d2.fz";
+// Shadow map + occlusion term: a box on a floor must darken the floor under
+// it and leave the open floor alone, and both switches must be off by default.
+overt main() : void {
+	exists World w = new World(320, 200, "shadow");
+	if (!w.alive) { println("NO WINDOW"); return; }
+	w.add_floor(40.0, 70, 74, 86);
+	w.add_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 200, 90, 60);
+	w.teleport(0.0, 1.7, 10.0);
+
+	// off by default, and nothing is built
+	println(to_string(w.shadows) + " " + to_string(w.ao));
+	w.tick();
+	w.show();
+	println(to_string(w.ren.shadow_ready));
+
+	// on: the floor under the box is dark, the open floor is not
+	w.shadows = true;
+	w.tick();
+	w.show();
+	println(to_string(w.ren.shadow_ready));
+	println(to_string(to_int(w.ren.shadow_at(-0.2, 0.02, 0.35))));
+	println(to_string(to_int(w.ren.shadow_at(15.0, 0.02, 15.0))));
+	println(to_string(to_int(w.ren.shadow_at(0.0, 4.02, 0.0))));
+
+	// occlusion: fires at the base on the shadow side, silent out in the open
+	w.ao = true;
+	w.tick();
+	w.show();
+	exists float near_base = w.ren.ao_at(0.81, 0.02, 0.81);
+	exists float open = w.ren.ao_at(8.0, 0.02, 0.0);
+	if (near_base > 0.3) { println("ao near"); } else { println("ao near MISSING"); }
+	if (open < 0.05) { println("ao open clean"); } else { println("ao open DIRTY"); }
+
+	// both off again: the renderer flags follow the world on the next frame
+	w.shadows = false;
+	w.ao = false;
+	w.tick();
+	w.show();
+	println(to_string(w.ren.shadows) + " " + to_string(w.ren.ao));
+	w.close();
+	free(w);
+	println("done");
+}
