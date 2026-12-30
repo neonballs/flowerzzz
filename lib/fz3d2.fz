@@ -327,7 +327,7 @@ overt skeleton World {
 
 		my.dt = 0.016;
 		my.frames = 0;
-		my.frame_ms = 16;
+		my.frame_ms = 0;
 
 		my.sky_r = 12;
 		my.sky_g = 15;

@@ -2368,7 +2368,14 @@ static int fz_gfx_begin(int w, int h, FzString *title) {
     }
     /* try the GPU, fall back to software — KMSDRM and offscreen often only
        offer the software path, and a slow frame beats no frame. */
-    fz_gfx_ren = SDL_CreateRenderer(fz_gfx_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    {
+        /* FZ_VSYNC=0 drops PRESENTVSYNC (uncapped / no vblank stall).
+           Default stays vsynced so a frame cannot tear or spin the CPU. */
+        const char *vs = getenv("FZ_VSYNC");
+        int vflag = SDL_RENDERER_ACCELERATED;
+        if (!vs || atoi(vs) != 0) vflag |= SDL_RENDERER_PRESENTVSYNC;
+        fz_gfx_ren = SDL_CreateRenderer(fz_gfx_win, -1, vflag);
+    }
     if (!fz_gfx_ren) fz_gfx_ren = SDL_CreateRenderer(fz_gfx_win, -1, SDL_RENDERER_SOFTWARE);
     if (!fz_gfx_ren) {
         fprintf(stderr, "fz: gfx: SDL_CreateRenderer failed: %s\n", SDL_GetError());
@@ -2523,6 +2530,86 @@ static float *fz_pfb_bl  = NULL;
 static float *fz_pfb_tmp = NULL;
 static int    fz_pfb_cap = 0;
 
+static int fz_band_cpu(void);
+static void fz_band_run(void (*fn)(int, int), int bands);
+
+/* ---- parallel composite pass -------------------------------------------
+   fz_gfx_post_fb's final pass touches every pixel of the internal frame
+   (2M at 1080p) and used to run on one core.  Same maths, banded across the
+   pthread pool. */
+static int *fz_pfb_d;
+static int fz_pfb_w, fz_pfb_h, fz_pfb_sw, fz_pfb_sh;
+static const float *fz_pfb_blp;
+static float fz_pfb_cx, fz_pfb_cy, fz_pfb_invr2;
+static float fz_pfb_cf, fz_pfb_sf, fz_pfb_vg, fz_pfb_bm;
+
+static void fz_pfb_comp_band(int band, int bands) {
+    int w = fz_pfb_w, h = fz_pfb_h, sw = fz_pfb_sw, sh = fz_pfb_sh;
+    int *d = fz_pfb_d;
+    const float *bl = fz_pfb_blp;
+    float cx = fz_pfb_cx, cy = fz_pfb_cy, invr2 = fz_pfb_invr2;
+    float cf = fz_pfb_cf, sf = fz_pfb_sf, vg = fz_pfb_vg, bm = fz_pfb_bm;
+    int y = band * h / bands, y_end = (band + 1) * h / bands, x;
+    if (y >= y_end) return;
+    for (; y < y_end; y++) {
+            float sy2 = ((float)y + 0.5f) * 0.25f - 0.5f;
+            int y0 = (int)floorf(sy2), y1;
+            float ty = sy2 - (float)y0;
+            float dyv = (float)y - cy, dy2 = dyv * dyv;
+            y1 = y0 + 1;
+            if (y0 < 0) y0 = 0;
+            if (y1 < 0) y1 = 0;
+            if (y0 >= sh) y0 = sh - 1;
+            if (y1 >= sh) y1 = sh - 1;
+            for (x = 0; x < w; x++) {
+                float sx2 = ((float)x + 0.5f) * 0.25f - 0.5f;
+                int x0 = (int)floorf(sx2), x1, i00, i10, i01, i11, c, idx;
+                float tx = sx2 - (float)x0;
+                float w00, w10, w01, w11, br, bg, bb, r, g, b, kk, l, dxv;
+                x1 = x0 + 1;
+                if (x0 < 0) x0 = 0;
+                if (x1 < 0) x1 = 0;
+                if (x0 >= sw) x0 = sw - 1;
+                if (x1 >= sw) x1 = sw - 1;
+                idx = y * w + x;
+                c = d[idx];
+                if (c == 0) continue;
+                i00 = (y0 * sw + x0) * 3;
+                i10 = (y0 * sw + x1) * 3;
+                i01 = (y1 * sw + x0) * 3;
+                i11 = (y1 * sw + x1) * 3;
+                w00 = (1.0f - tx) * (1.0f - ty);
+                w10 = tx * (1.0f - ty);
+                w01 = (1.0f - tx) * ty;
+                w11 = tx * ty;
+                br = bl[i00] * w00 + bl[i10] * w10 + bl[i01] * w01 + bl[i11] * w11;
+                bg = bl[i00+1] * w00 + bl[i10+1] * w10 + bl[i01+1] * w01 + bl[i11+1] * w11;
+                bb = bl[i00+2] * w00 + bl[i10+2] * w10 + bl[i01+2] * w01 + bl[i11+2] * w11;
+                r = (float)((c >> 16) & 255);
+                g = (float)((c >> 8) & 255);
+                b = (float)(c & 255);
+                r += br * bm; g += bg * bm; b += bb * bm;
+                dxv = (float)x - cx;
+                kk = 1.0f - vg * (dxv * dxv + dy2) * invr2;
+                if (kk < 0.0f) kk = 0.0f;
+                r *= kk; g *= kk; b *= kk;
+                r = (r - 128.0f) * cf + 128.0f;
+                g = (g - 128.0f) * cf + 128.0f;
+                b = (b - 128.0f) * cf + 128.0f;
+                l = r * 0.299f + g * 0.587f + b * 0.114f;
+                r = l + (r - l) * sf;
+                g = l + (g - l) * sf;
+                b = l + (b - l) * sf;
+                if (r < 0.0f) r = 0.0f; if (r > 255.0f) r = 255.0f;
+                if (g < 0.0f) g = 0.0f; if (g > 255.0f) g = 255.0f;
+                if (b < 0.0f) b = 0.0f; if (b > 255.0f) b = 255.0f;
+                d[idx] = (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16)
+                                          | ((unsigned)(int)(g + 0.5f) << 8)
+                                          | (unsigned)(int)(b + 0.5f));
+            }
+        }
+}
+
 static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
                            double vig, double contrast, double sat, double bloom) {
     int sw, sh, n3, x, y, i, k;
@@ -2592,68 +2679,18 @@ static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
         memcpy(bl, tmp, (size_t)n3 * sizeof(float));
     }
 
-    /* composite: bloom + vignette + contrast + saturation in one pass */
+    fz_pfb_d = d; fz_pfb_w = w; fz_pfb_h = h; fz_pfb_sw = sw; fz_pfb_sh = sh;
+    fz_pfb_blp = bl;
+    fz_pfb_cx = (float)w * 0.5f;
+    fz_pfb_cy = (float)h * 0.5f;
+    fz_pfb_invr2 = 1.0f / (fz_pfb_cx * fz_pfb_cx + fz_pfb_cy * fz_pfb_cy);
+    fz_pfb_cf = (float)contrast; fz_pfb_sf = (float)sat;
+    fz_pfb_vg = (float)vig;      fz_pfb_bm = (float)bloom;
     {
-        float cx = (float)w * 0.5f, cy = (float)h * 0.5f;
-        float invr2 = 1.0f / (cx * cx + cy * cy);
-        float cf = (float)contrast, sf = (float)sat, vg = (float)vig, bm = (float)bloom;
-        for (y = 0; y < h; y++) {
-            float sy2 = ((float)y + 0.5f) * 0.25f - 0.5f;
-            int y0 = (int)floorf(sy2), y1;
-            float ty = sy2 - (float)y0;
-            float dyv = (float)y - cy, dy2 = dyv * dyv;
-            y1 = y0 + 1;
-            if (y0 < 0) y0 = 0;
-            if (y1 < 0) y1 = 0;
-            if (y0 >= sh) y0 = sh - 1;
-            if (y1 >= sh) y1 = sh - 1;
-            for (x = 0; x < w; x++) {
-                float sx2 = ((float)x + 0.5f) * 0.25f - 0.5f;
-                int x0 = (int)floorf(sx2), x1, i00, i10, i01, i11, c, idx;
-                float tx = sx2 - (float)x0;
-                float w00, w10, w01, w11, br, bg, bb, r, g, b, kk, l, dxv;
-                x1 = x0 + 1;
-                if (x0 < 0) x0 = 0;
-                if (x1 < 0) x1 = 0;
-                if (x0 >= sw) x0 = sw - 1;
-                if (x1 >= sw) x1 = sw - 1;
-                idx = y * w + x;
-                c = d[idx];
-                if (c == 0) continue;
-                i00 = (y0 * sw + x0) * 3;
-                i10 = (y0 * sw + x1) * 3;
-                i01 = (y1 * sw + x0) * 3;
-                i11 = (y1 * sw + x1) * 3;
-                w00 = (1.0f - tx) * (1.0f - ty);
-                w10 = tx * (1.0f - ty);
-                w01 = (1.0f - tx) * ty;
-                w11 = tx * ty;
-                br = bl[i00] * w00 + bl[i10] * w10 + bl[i01] * w01 + bl[i11] * w11;
-                bg = bl[i00+1] * w00 + bl[i10+1] * w10 + bl[i01+1] * w01 + bl[i11+1] * w11;
-                bb = bl[i00+2] * w00 + bl[i10+2] * w10 + bl[i01+2] * w01 + bl[i11+2] * w11;
-                r = (float)((c >> 16) & 255);
-                g = (float)((c >> 8) & 255);
-                b = (float)(c & 255);
-                r += br * bm; g += bg * bm; b += bb * bm;
-                dxv = (float)x - cx;
-                kk = 1.0f - vg * (dxv * dxv + dy2) * invr2;
-                if (kk < 0.0f) kk = 0.0f;
-                r *= kk; g *= kk; b *= kk;
-                r = (r - 128.0f) * cf + 128.0f;
-                g = (g - 128.0f) * cf + 128.0f;
-                b = (b - 128.0f) * cf + 128.0f;
-                l = r * 0.299f + g * 0.587f + b * 0.114f;
-                r = l + (r - l) * sf;
-                g = l + (g - l) * sf;
-                b = l + (b - l) * sf;
-                if (r < 0.0f) r = 0.0f; if (r > 255.0f) r = 255.0f;
-                if (g < 0.0f) g = 0.0f; if (g > 255.0f) g = 255.0f;
-                if (b < 0.0f) b = 0.0f; if (b > 255.0f) b = 255.0f;
-                d[idx] = (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16)
-                                          | ((unsigned)(int)(g + 0.5f) << 8)
-                                          | (unsigned)(int)(b + 0.5f));
-            }
-        }
+        int nb = fz_band_cpu() * 4;
+        if (nb > h) nb = h;
+        if (nb < 1) nb = 1;
+        fz_band_run(fz_pfb_comp_band, nb);
     }
 }
 
@@ -2878,7 +2915,7 @@ static int fz_lit_level(double fx, double fy, double fd, double bias) {
 
 /* ---- band pool -------------------------------------------------------- */
 
-#define FZ_BAND_MAX 16
+#define FZ_BAND_MAX 64
 
 static pthread_t       fz_band_th[FZ_BAND_MAX];
 static pthread_mutex_t fz_band_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -3500,7 +3537,7 @@ static void fz_gfx_shadow_flush(FzFloatArr *buf, int res, int threads) {
     fz_sh_res = res;
     bands = threads > 0 ? threads : fz_band_cpu();
     if (bands < 1) bands = 1;
-    if (fz_sq_n < 64) bands = 1;
+    if (fz_sq_n < 2) bands = 1;
     else {
         bands *= 4;
         if (bands > res) bands = res;
@@ -3520,7 +3557,7 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
     fz_r_h = h;
     bands = threads > 0 ? threads : fz_band_cpu();
     if (bands < 1) bands = 1;
-    if (fz_tq_n < 64) bands = 1;      /* not worth waking the pool */
+    if (fz_tq_n < 2) bands = 1;       /* a 2-tri floor still fills 2M pixels */
     else {
         /* four bands per worker so a scene that is dense at the bottom of
            the screen and empty at the top still balances out */
@@ -3531,6 +3568,16 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
     fz_r_lit = fz_lit_on || fz_lit_ao_on;
     if (!fz_r_lit) {
         /* nothing to light: one pass, depth and color together */
+        fz_r_mode = 0;
+        fz_band_run(fz_triq_band, bands);
+        fz_tq_n = 0;
+        return;
+    }
+
+    if (fz_lit_soft <= 0) {
+        /* hard shadows: evaluate the light map per pixel in ONE pass.  The
+           half-res grid + bilinear upsample rounds and shifts crisp shadow
+           corners by 1-2 px, and a 2x2 block of a hard edge is a blur. */
         fz_r_mode = 0;
         fz_band_run(fz_triq_band, bands);
         fz_tq_n = 0;

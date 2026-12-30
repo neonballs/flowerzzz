@@ -985,8 +985,8 @@ overt skeleton Renderer {
 		my.probe_y = -1;
 		my.probe_rgb = -1;
 		my.shadow_soft = 1;
-		my.shadow_bias = 0.05;
-		my.shadow_offset = 1.5;
+		my.shadow_bias = 0.012;
+		my.shadow_offset = 0.0;
 		my.sh_texel = 0.1;
 		my.sh_bias = 0.05;
 		my.sh_nx = 0.0;
