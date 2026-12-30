@@ -773,7 +773,7 @@ Generators: `tex_checker`, `tex_stripes`, `tex_bricks`, `tex_noise`,
 ## fz3d2 — 3D in one object
 
 `fz3d2.fz` is the layer over `fz3d`. One `World` owns the window, the renderer,
-the camera, the player, the colliders and the clock. It `use`s `gfx.fz` and
+the camera, the colliders and the clock. It `use`s `gfx.fz` and
 `fz3d.fz` itself, so it is the only line you need.
 
 ```fz
@@ -787,26 +787,29 @@ w.close();
 free(w);
 ```
 
-WASD walks, arrows look, a held mouse button looks with the mouse, space jumps,
-escape quits. `tick()` returns a `bool`; it measures `dt`, syncs the colliders,
-applies look controls, runs physics and clears. `show()` draws every box you
-added, presents, and sleeps `frame_ms`.
+There is no player. No body, no velocity, no gravity, no jump, no WASD, no key
+bindings — a `World` is a window, a camera and a clock, and you move the camera
+yourself by writing `w.cam.x/y/z` or calling `place_cam(...)`. Escape quits.
+The one thing that moves on its own is the view, and only after
+`w.enable_look()`: then a held mouse button (or `capture_mouse(true)` for
+pointer capture) turns the camera. `tick()` returns a `bool`; it measures `dt`,
+syncs the colliders, applies mouse look and clears. `show()` draws every box
+you added, presents, and sleeps `frame_ms`.
 
 | field | default | meaning |
 |---|---|---|
-| `speed` / `jump_speed` / `gravity` | 6 / 7 / 20 | units per second, per second, per second squared |
-| `eye_height` | 1.6 | camera height above the body centre |
-| `fly` | false | no gravity; space and shift move up and down |
-| `controls` / `mouse_look` | true | false lets you drive the camera yourself |
-| `auto_physics` | true | false = `tick()` skips `physics()` so you can write your own |
-| `frame_ms` | 16 | sleep per frame; 0 = uncapped |
-| `on_ground`, `vy` | | read them, or set `vy` to launch the player |
+| `mouse_look` | false | true = the mouse turns the camera; set by `enable_look()` |
+| `mouse_locked` | false | true = pointer captured, look with plain movement |
+| `mouse_sens_x` / `mouse_sens_y` | 0.0025 | radians per pixel, signed (negate to invert) |
+| `frame_ms` | 0 | sleep per frame; 0 = vsync-paced |
 
 World building: `add_box(x, y, z, w, h, d, r, g, b)` (centred, FULL size),
 `add_floor(size, r, g, b)`, `add_wall(x, z, w, h, r, g, b)`. Each returns an
 index into `w.boxes`; boxes are plain numbers, so `w.boxes[id].y = 3.0` moves it
 and the collider follows on the next tick, `visible = false` hides it,
-`solid = false` lets the body walk through it.
+`solid = false` parks its collider out of reach. Colliders are plain
+`Entity3D`s in `w.solids` / `w.prop_solids`; nothing in fz3d2 reads them, they
+are there for your own collision (`push_out_of` from `fz3d.fz`).
 
 Drawing: `draw_box` / `draw_box_yaw` (one box for this frame, not in the world,
 no allocation), `text`, `rect`, `set_sky`, `set_light`, `set_fov`. Input:

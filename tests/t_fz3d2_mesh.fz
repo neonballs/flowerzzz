@@ -41,7 +41,7 @@ overt main() : void {
 	exists int model_id = w.add_model("tests/assets/crate.obj", 0.0, 0.5, 4.0, 1.0, 120, 160, 220);
 	println(to_string(model_id) + " " + to_string(w.props.len) + " " + to_string(w.props[model_id].scale));
 
-	// --- colliders: make the model solid and stand on it --------------------
+	// --- colliders: make the model solid; its box tracks the prop -----------
 	w.set_prop_box(model_id, 0.5, 0.5, 0.5);
 	println(to_string(w.props[model_id].solid) + " " + to_string(w.props[model_id].hw));
 	w.teleport(0.0, 3.0, 4.0);
@@ -51,8 +51,7 @@ overt main() : void {
 		n++;
 		if (n >= 60) { break; }
 	}
-	// landed on top of the prop: 0.5 half height + 0.4 player half height
-	println(to_string(w.on_ground) + " " + to_string(w.player.y));
+	println(to_string(n) + " " + to_string(w.cam.y));
 
 	// solid = false turns the collider off without hiding the model
 	w.props[model_id].solid = false;
@@ -60,12 +59,9 @@ overt main() : void {
 	println(to_string(w.prop_solids[model_id].y));
 	w.props[model_id].solid = true;
 
-	// --- per-frame draw, trigger box, distance, hex sky, elapsed -----------
+	// --- per-frame draw, hex sky, elapsed -----------------------------------
 	w.draw_mesh(crate, 0.0, 1.0, 2.0, 0.5, 0.7);
 	w.draw_mesh(-1, 0.0, 0.0, 0.0, 1.0, 0.0);
-	println(to_string(w.overlaps_player(0.0, 1.0, 4.0, 1.0, 1.0, 1.0)));
-	println(to_string(w.overlaps_player(99.0, 1.0, 4.0, 1.0, 1.0, 1.0)));
-	println(to_string(w.dist_to_player(0.0, w.player.y, 4.0)));
 
 	exists int id = w.add_box(1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 10, 200, 30);
 	w.move_box(id, 1.0, 0.0, 0.0);

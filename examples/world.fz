@@ -2,14 +2,14 @@
 //
 //   fz world.fz --gfx --run
 //
-// W A S D walk, arrows or mouse look, space jumps, escape quits.
+// drag with the mouse to look around, escape quits.
 // Nothing in here mentions a matrix, a keycode, or free().
 
 use "../lib/fz3d2.fz";
 
 overt main() : void {
 	exists World w = new World(960, 600, "world");
-	w.enable_player();   // walk, jump, arrows, mouse look
+	w.enable_look();     // the mouse turns the camera, and nothing else moves
 
 	w.set_sky(28, 34, 52);
 	w.set_light(0.4, 1.0, 0.3);

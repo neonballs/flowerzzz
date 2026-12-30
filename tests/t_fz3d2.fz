@@ -1,4 +1,4 @@
-// t_fz3d2 - fz3d2 headless: key names, world building, physics, drawing.
+// t_fz3d2 - fz3d2 headless: key names, world building, camera, drawing.
 // Runs with SDL_VIDEODRIVER=offscreen, fixed frame count, no input needed.
 
 use "../lib/fz3d2.fz";
@@ -28,9 +28,8 @@ overt main() : void {
 	// the box is plain numbers; the collider is half the full size
 	println(to_string(w.boxes[box_id].w) + " " + to_string(w.solids[box_id].half_w));
 
-	// --- physics: drop the player and watch it land ------------------------
+	// --- no player: nothing moves the camera but you ------------------------
 	w.teleport(0.0, 5.0, -5.0);
-	println(to_string(w.cam.y) + " " + to_string(w.player.y) + " " + to_string(w.on_ground));
 
 	exists int n = 0;
 	while (w.tick()) {
@@ -38,8 +37,7 @@ overt main() : void {
 		n++;
 		if (n >= 60) { break; }
 	}
-	println(to_string(n) + " " + to_string(w.on_ground));
-	println(to_string(w.player.y) + " " + to_string(w.cam.y));
+	println(to_string(n) + " " + to_string(w.cam.y));
 
 	// --- moving a box by writing its numbers moves the collider too --------
 	w.boxes[box_id].y = 4.0;
