@@ -314,10 +314,11 @@ overt skeleton World {
 	}
 
 	// True only on the frame the key went down. Use this for toggles.
+	// Does not consume the event: several keys can be tested in one frame.
 	overt pressed(string name) : bool {
 		exists int c = key_code(name);
 		if (c < 0) { return false; }
-		return gfx_key() == c;
+		return gfx_key_pressed(c) != 0;
 	}
 
 	overt mouse_down() : bool { return gfx_mouse_btn() != 0; }

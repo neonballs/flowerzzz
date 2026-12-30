@@ -4130,10 +4130,22 @@ static void fz_gfx_delay(int ms) {
 
 /* Drain the event queue. Returns 0 for "nothing", -1 for "the user asked to
    quit" (window closed or ESC), otherwise the SDL keycode of a key-down. */
-static int fz_gfx_key(void) {
+/* The event queue is drained ONCE per frame into this list.  gfx_key() used to
+   drain it on every call, so the first caller in a frame (tick() checking
+   escape) swallowed every keydown and pressed() was dead for the rest of the
+   frame.  Now every keydown of the frame is kept and any of them can be
+   queried with gfx_key_pressed(). */
+#define FZ_KEYQ 16
+static int fz_gfx_keyq[FZ_KEYQ];
+static int fz_gfx_keyq_n = 0;
+static int fz_gfx_keyq_frame = -1;
+
+static void fz_gfx_keyq_fill(void) {
     SDL_Event e;
-    int key = 0;
-    if (!fz_gfx_live) return 0;
+    if (fz_gfx_keyq_frame == fz_gfx_frames) return;
+    fz_gfx_keyq_frame = fz_gfx_frames;
+    fz_gfx_keyq_n = 0;
+    if (!fz_gfx_live) return;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) { fz_gfx_quit = 1; }
         else if (e.type == SDL_MOUSEBUTTONDOWN) {
@@ -4144,11 +4156,27 @@ static int fz_gfx_key(void) {
         }
         else if (e.type == SDL_KEYDOWN) {
             if (e.key.keysym.sym == SDLK_ESCAPE) fz_gfx_quit = 1;
-            else if (!key) key = (int)e.key.keysym.sym;
+            else if (fz_gfx_keyq_n < FZ_KEYQ) { fz_gfx_keyq[fz_gfx_keyq_n++] = (int)e.key.keysym.sym; }
         }
     }
+}
+
+static int fz_gfx_key(void) {
+    fz_gfx_keyq_fill();
     if (fz_gfx_quit) return -1;
-    return key;
+    if (fz_gfx_keyq_n > 0) return fz_gfx_keyq[0];
+    return 0;
+}
+
+/* 1 if `code` went down this frame.  Unlike gfx_key() this does not consume
+   anything, so several keys can be tested in one frame. */
+static int fz_gfx_key_pressed(int code) {
+    int i;
+    fz_gfx_keyq_fill();
+    for (i = 0; i < fz_gfx_keyq_n; i++) {
+        if (fz_gfx_keyq[i] == code) return 1;
+    }
+    return 0;
 }
 
 /* 1 if a quit has been requested at any point */

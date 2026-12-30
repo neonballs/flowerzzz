@@ -2032,6 +2032,7 @@ STDLIB = {
     'gfx_now':     {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_now()'},
     'gfx_delay':   {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_delay(%s)'},
     'gfx_key':     {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_key()'},
+    'gfx_key_pressed': {'args': [('int',)], 'ret': ('int',), 'tmpl': 'fz_gfx_key_pressed(%s)'},
     'gfx_quit':    {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_should_quit()'},
     'gfx_width':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_width()'},
     'gfx_height':  {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_height()'},

@@ -561,6 +561,13 @@ overt main() : void {
 		// ---------------- interface ----------------------------------------
 		ui_begin(w);
 
+		// the keys changed the locals above; hand them to the sidebar first,
+		// or it would redraw and write the old values back over them
+		E_TOOL = tool;
+		E_SW = size_w;
+		E_SH = size_h;
+		E_COL = col;
+		E_SNAP = snap_on;
 		sidebar(w);
 		tool = E_TOOL;
 		size_w = E_SW;
