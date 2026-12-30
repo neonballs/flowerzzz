@@ -1,25 +1,31 @@
 // wait_any says which task came back first, not which was sent first
-overt spin(int n) : int {
-	exists int k = 0;
-	exists int acc = 0;
-	while (k < n) { k = k + 1; acc = acc + (random(0, 2) % 2); }
-	return acc;
+//
+// Order comes from sleep, not from a race: a busy-wait gate starves the other
+// thread on the GIL, and two spins of similar length can finish either way on
+// a loaded box. sleep releases the interpreter, so slow (500ms) always lands
+// after fast (20ms) whether the machine is idle or running twenty tests.
+overt slow() : int {
+	sleep(500);
+	return 11;
 }
 
-exists task slow = spin(20000000);
-exists task fast = spin(200000);
-send_off(slow);
-send_off(fast);
-println("scalar " + to_string(wait_any(slow, fast)));
-wait (slow);
-wait (fast);
+overt fast() : int {
+	sleep(20);
+	return 22;
+}
+
+exists task s1 = slow();
+exists task f1 = fast();
+send_off(s1);
+send_off(f1);
+println("scalar " + to_string(wait_any(s1, f1)));
+println("values " + to_string(wait(s1)) + " " + to_string(wait(f1)));
 
 exists task[] ts = [];
-ts.push(task spin(20000000));
-ts.push(task spin(200000));
+ts.push(task slow());
+ts.push(task fast());
 forall t in ts { send_off(t); }
 println("array " + to_string(wait_any(ts)));
-wait (ts[0]);
-wait (ts[1]);
+println("values " + to_string(wait(ts[0])) + " " + to_string(wait(ts[1])));
 println(to_string(wait_any(ts)));
 free(ts);

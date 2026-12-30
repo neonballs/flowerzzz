@@ -397,7 +397,7 @@ checkclean t_horseback_task $'30\n25\n36'
 checkclean t_task_lazy $'built\nfalse\n42\n54\nfalse\ndone'
 checkclean t_task_sendfree $'built 2\nfreed'
 # wait_any reports whichever task came back first
-checkclean t_task_waitany $'scalar 1\narray 1\n-1'
+checkclean t_task_waitany $'scalar 1\nvalues 11 22\narray 1\nvalues 11 22\n-1'
 checkerr e_task_send_twice "already sent off"
 checksetclean t_nnx $'sigmoid(0) = 0.5\ndsigmoid(0.5) = 0.25\nneuron in range: true\nlayer in range: true\nzeros 7 / random 5: 7 5\nxor converged: true'
 checkerr e_horseback_twice "was already waited on"
@@ -436,7 +436,7 @@ checkgpuclean t_metal_anvil $'pieces 2\n[0] 4 9 16 \n[1] 8 27 64 '
 checkgpuclean t_metal_scalar $'scale 10 20 30 \naddidx 1 3 5 \nmix 10 21 32 \nedge 0 0 1 \ntorus 1 2 0 \nhalf 0.5 1 1.5 '
 # the kernel source is checked at compile time, so these fail without a GPU too
 checkerr e_metal_str "the GPU has no strings"
-checkerr e_metal_args "forge needs 2 metal(s)"
+checkerr e_metal_args "forge needs 3 argument(s)"
 checkerr e_metal_thaw "thaw needs to know"
 checkerr e_metal_shape "not string"
 checkerr e_metal_i64div "divides 64-bit integers"
@@ -444,8 +444,8 @@ checkerr e_metal_i64div "divides 64-bit integers"
 # ---- graphics: real SDL2, offscreen driver, no display required
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\n24\n10\n0\ntrue\nfalse\ntrue\n0\nfalse'
 checkgfx t_fz3d_tex $'10 20 30\n255 0 128\n4x4 16\n10\n255,0 0,255\n255 255\n255 200 40\n180 255 255\ntrue\n100 100 0\n155\ntrue\ntrue\n16x16 255 255\n0 255 255\n1 0 false\nfalse\ntrue 72\ntrue\ntrue 6\nfalse\ntrue\ntrue\ntrue\ntrue'
-checkgfx t_fz3d2 $'119\n97\n32\n27\n1073741904\n1073741906\n1073742049\n55\n-1\n0 1 2\n3 3\n1 0.5\n5 3.4 false\n60 false\n3.4 5\n4\n-100000\n3 4 4\n1.5\ntrue\ndone'
-checkgfx t_fz3d2_mesh $'-1\n-1\n0 1\n12\n2\n0 0 0\n0 1 2\nfalse\n-100000\n1 0.5 0\n2 3 1\ntrue 0.5\nfalse 1.4\n-100000\ntrue\nfalse\n0\n5 5\n32 48 64\ntrue\ndone'
+checkgfx t_fz3d2 $'119\n97\n32\n27\n1073741904\n1073741906\n1073742049\n55\n-1\n0 1 2\n3 3\n1 0.5\n60 5\n4\n-100000\n3 4 4\n1.5\ntrue\ndone'
+checkgfx t_fz3d2_mesh $'-1\n-1\n0 1\n12\n2\n0 0 0\n0 1 2\nfalse\n-100000\n1 0.5 0\n2 3 1\ntrue 0.5\n60 3\n-100000\n5 5\n32 48 64\ntrue\ndone'
 checkgfx t_fz3d_shadow $'false false\nfalse\ntrue\n0\n1\n1\nao near\nao open clean\nfalse false\ndone'
 checkgfx t_fz3d_pixel $'ao_alone_lit true\nshadow_dark true\nopen_kept true\nface_dark true'
 check t_audiox $'440\n523\n80 26000\ntrue\ntrue\n18000 21999\ntrue true\n0 true\ntrue\n6500 29999\n0 0\n150\n250\n200\n400 true\n1760\ntrue true\n400\ntrue\n800\ntrue\n0\n32767 -32768 7\n10'

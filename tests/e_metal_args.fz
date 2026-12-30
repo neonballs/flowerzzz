@@ -1,9 +1,10 @@
-overt pair(int a, int b) : int {
-        return a + b;
+overt pair(int a, int b, int c) : int {
+        return a + b + c;
 }
 
 exists int[] x = [1, 2, 3];
 exists metal m = metal_of(x);
+// one metal for a three-parameter kernel: neither 3 nor 2 arguments
 exists metal r = forge(pair, m);
 free(r);
 free(m);
