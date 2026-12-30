@@ -891,6 +891,14 @@ overt skeleton World {
 	// End of frame: draw everything you added with add_box(), then hand the
 	// picture to the window and sleep. Draw anything else BEFORE calling this.
 	overt show() : void {
+		my.flush3d();
+		my.present();
+	}
+
+	// Everything show() does up to the blit, and no present. Use it to draw
+	// 2D on TOP of the 3D: flush3d(), then your rects and text, then
+	// present(). Anything drawn before the blit is painted over by it.
+	overt flush3d() : void {
 		my.ren.shadows = my.shadows;
 		my.ren.ao = my.ao;
 		if (my.shadows || my.ao) { my.build_shadow_map(); }
@@ -901,10 +909,6 @@ overt skeleton World {
 		for (exists int i = 0; i < my.props.len; i++) {
 			if (my.props[i].visible) { my.paint_prop(i); }
 		}
-		// the banded rasteriser only queues triangles; this is what turns
-		// the queue into pixels and uploads them to the window
-		// the probe is sampled inside fb_flush(), which is the only moment the
-		// pixels exist - the blit blanks the buffer on its way out
 		my.ren.probe_x = my.probe_x;
 		my.ren.probe_y = my.probe_y;
 		if (my.post_on) {
@@ -912,6 +916,10 @@ overt skeleton World {
 		}
 		my.ren.fb_flush();
 		my.probe_rgb = my.ren.probe_rgb;
+	}
+
+	// Blit the frame to the window. Call after flush3d() and after your 2D.
+	overt present() : void {
 		my.cv.present();
 		if (my.frame_ms > 0) { my.cv.delay(my.frame_ms); }
 	}

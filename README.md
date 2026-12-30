@@ -1779,6 +1779,10 @@ Everything below is the machinery `fz3d2` is built on: the raw builtins, the
   software rasterizer with a z-buffer and near-plane clipping, a camera, an
   entity layer with AABB collision, a 5x7 bitmap HUD, and `.obj`/`.stl` model
   loading.
+- **`lib/fzui.fz`** — an immediate-mode 2D interface drawn on top of the 3D:
+  panels, headers, buttons, toggles, sliders, swatches, tooltips. Call it
+  between `w.flush3d()` and `w.present()`, or the blit paints over it.
+  `examples/editor.fz` (`fz gfxview`) is the worked example.
 
 Everything below was compiled against v7.0.0.
 

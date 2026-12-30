@@ -2348,6 +2348,8 @@ static int           fz_gfx_live = 0;
 static int           fz_gfx_quit = 0;
 static uint64_t      fz_gfx_t0   = 0;
 static int           fz_gfx_w    = 0;
+static int           fz_gfx_frames = 0;
+static int           fz_gfx_lmb_frame = -1;
 static int           fz_gfx_h    = 0;
 
 /* returns 1 on success, 0 on failure. calling twice is a no-op success. */
@@ -4091,6 +4093,7 @@ static void fz_gfx_rel_sync(void) {
 
 static void fz_gfx_present(void) {
     SDL_Event peek;
+    fz_gfx_frames++;
     if (fz_gfx_ren) SDL_RenderPresent(fz_gfx_ren);
     fz_gfx_rel_fresh = 0;
     /* Pump here, because a loop that only calls present() and delay() would
@@ -4133,6 +4136,12 @@ static int fz_gfx_key(void) {
     if (!fz_gfx_live) return 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) { fz_gfx_quit = 1; }
+        else if (e.type == SDL_MOUSEBUTTONDOWN) {
+            /* SDL_GetMouseState is a snapshot: a press and release that both
+               land between two frames read as "up" and the click vanishes.
+               Remember the press for the frame it arrived in. */
+            if (e.button.button == SDL_BUTTON_LEFT) { fz_gfx_lmb_frame = fz_gfx_frames; }
+        }
         else if (e.type == SDL_KEYDOWN) {
             if (e.key.keysym.sym == SDLK_ESCAPE) fz_gfx_quit = 1;
             else if (!key) key = (int)e.key.keysym.sym;
@@ -4145,29 +4154,46 @@ static int fz_gfx_key(void) {
 /* 1 if a quit has been requested at any point */
 static int fz_gfx_should_quit(void) { return fz_gfx_quit; }
 
-/* window size, queried live so a resize is visible to the game */
+/* The LOGICAL canvas size - the space gfx_rect, gfx_text and the mouse all
+   work in.  The window can be resized; SDL_RenderSetLogicalSize letterboxes
+   the canvas inside it and everything is scaled for you, so this stays the
+   size the program asked for. */
 static int fz_gfx_width(void) {
-    int w = 0, h = 0;
-    if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &w, &h);
-    return w;
+    if (fz_gfx_w > 0) return fz_gfx_w;
+    return 0;
 }
 static int fz_gfx_height(void) {
-    int w = 0, h = 0;
-    if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &w, &h);
-    return h;
+    if (fz_gfx_h > 0) return fz_gfx_h;
+    return 0;
 }
 
 /* Mouse position in logical canvas coordinates (0,0 = top-left, matching
    gfx_rect), not raw window pixels. */
 static void fz_gfx_mouse(int *ox, int *oy) {
-    int wx = 0, wy = 0;
+    int wx = 0, wy = 0, ww = 0, wh = 0;
+    float s = 1.0f, vx = 0.0f, vy = 0.0f;
     float lx = 0.0f, ly = 0.0f;
     if (ox) *ox = 0;
     if (oy) *oy = 0;
     if (!fz_gfx_live) return;
     SDL_GetMouseState(&wx, &wy);
-    lx = (float)wx; ly = (float)wy;
-    if (fz_gfx_ren) SDL_RenderWindowToLogical(fz_gfx_ren, wx, wy, &lx, &ly);
+    /* SDL_RenderWindowToLogical maps the window linearly onto the logical
+       size and ignores the letterbox SDL_RenderSetLogicalSize puts around
+       the logical area.  When the window is not the same shape as the
+       canvas (a tiled or resized window) that puts the pointer nowhere
+       near the pixel it is over.  Do the letterbox arithmetic here. */
+    if (fz_gfx_win) SDL_GetWindowSize(fz_gfx_win, &ww, &wh);
+    if (ww <= 0 || wh <= 0 || fz_gfx_w <= 0 || fz_gfx_h <= 0) {
+        lx = (float)wx; ly = (float)wy;
+    } else {
+        float sx = (float)ww / (float)fz_gfx_w;
+        float sy = (float)wh / (float)fz_gfx_h;
+        s = sx < sy ? sx : sy;
+        vx = ((float)ww - (float)fz_gfx_w * s) * 0.5f;
+        vy = ((float)wh - (float)fz_gfx_h * s) * 0.5f;
+        lx = ((float)wx - vx) / s;
+        ly = ((float)wy - vy) / s;
+    }
     if (ox) *ox = (int)lx;
     if (oy) *oy = (int)ly;
 }
@@ -4182,6 +4208,7 @@ static int fz_gfx_mouse_btn(void) {
     if (!fz_gfx_live) return 0;
     m = SDL_GetMouseState(NULL, NULL);
     if (m & SDL_BUTTON_LMASK) b |= 1;
+    if (fz_gfx_lmb_frame == fz_gfx_frames) b |= 1;
     if (m & SDL_BUTTON_MMASK) b |= 2;
     if (m & SDL_BUTTON_RMASK) b |= 4;
     return b;

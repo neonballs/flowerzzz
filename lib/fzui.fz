@@ -1,0 +1,295 @@
+// fzui.fz - a small immediate-mode 2D UI for flowerzzz, drawn ON TOP of the 3D.
+//
+//   use "fzui.fz";
+//
+//   while (w.tick()) {
+//       w.flush3d();              // 3D scene -> framebuffer -> window
+//       ui_begin(w);              // read the mouse
+//       ui_panel(8, 8, 240, 180); // widgets
+//       if (ui_button(1, 16, 40, 100, 24, "SAVE")) { save(); }
+//       ui_end(w);                // tooltip
+//       w.present();              // show the frame
+//   }
+//
+// The order matters: anything drawn BEFORE flush3d() is painted over by the
+// blit.  flush3d() -> ui_begin() -> widgets -> ui_end() -> present().
+//
+// No allocation: the mouse is read once per frame into scalars, text goes
+// through the canvas 5x5 font (no string is built), and numbers are
+// formatted into one short-lived string that is freed on the spot.
+//
+// Colours are the "slate" theme: near-black panels, one-pixel borders, a
+// blue accent for the active control.
+
+// ---------------------------------------------------------------------------
+// theme
+// ---------------------------------------------------------------------------
+overt int UI_BG_R = 18;
+overt int UI_BG_G = 20;
+overt int UI_BG_B = 26;
+overt int UI_PANEL_R = 30;
+overt int UI_PANEL_G = 34;
+overt int UI_PANEL_B = 42;
+overt int UI_BORD_R = 62;
+overt int UI_BORD_G = 70;
+overt int UI_BORD_B = 84;
+overt int UI_TEXT_R = 214;
+overt int UI_TEXT_G = 220;
+overt int UI_TEXT_B = 232;
+overt int UI_DIM_R = 122;
+overt int UI_DIM_G = 132;
+overt int UI_DIM_B = 150;
+overt int UI_ACC_R = 88;
+overt int UI_ACC_G = 166;
+overt int UI_ACC_B = 255;
+overt int UI_ON_R = 240;
+overt int UI_ON_G = 246;
+overt int UI_ON_B = 255;
+
+// ---------------------------------------------------------------------------
+// per-frame state
+// ---------------------------------------------------------------------------
+overt int  ui_mx = 0;
+overt int  ui_my = 0;
+overt bool ui_down = false;
+overt bool ui_press = false;
+overt int  ui_hot = 0;
+overt int  ui_active = 0;
+overt bool ui_blocked = false;
+overt string ui_tip = "";
+overt int  ui_tip_x = 0;
+overt int  ui_tip_y = 0;
+
+overt ui_begin(World w) : void {
+	ui_mx = w.cv.mouse_x();
+	ui_my = w.cv.mouse_y();
+	exists bool d = w.mouse_left();
+	ui_press = d && !ui_down;
+	ui_down = d;
+	ui_hot = 0;
+	ui_blocked = false;
+	ui_tip = "";
+}
+
+overt ui_hit(int x, int y, int w, int h) : bool {
+	return ui_mx >= x && ui_mx < x + w && ui_my >= y && ui_my < y + h;
+}
+
+// true when the pointer is over any widget or panel this frame
+overt ui_wants_mouse() : bool {
+	return ui_blocked || ui_hot != 0;
+}
+
+
+// ---------------------------------------------------------------------------
+// primitives
+// ---------------------------------------------------------------------------
+overt ui_label(World w, string s, int x, int y, int sc, int r, int g, int b) : void {
+	w.cv.text(s, x, y, sc, r, g, b);
+}
+
+overt ui_label_w(World w, string s, int sc) : int {
+	return w.cv.text_w(s, sc);
+}
+
+// text centred inside [x, x+w)
+overt ui_label_c(World w, string s, int x, int y, int ww, int sc, int r, int g, int b) : void {
+	exists int tw = w.cv.text_w(s, sc);
+	w.cv.text(s, x + (ww - tw) / 2, y, sc, r, g, b);
+}
+
+// an integer, drawn from a short-lived string
+overt ui_num(World w, int v, int x, int y, int sc, int r, int g, int b) : int {
+	exists string t = to_string(v);
+	w.cv.text(t, x, y, sc, r, g, b);
+	exists int tw = w.cv.text_w(t, sc);
+	free(t);
+	return tw;
+}
+
+// one decimal place: 0.25 -> "0.2", 3.5 -> "3.5"
+overt ui_num1(World w, float v, int x, int y, int sc, int r, int g, int b) : int {
+	exists int q = to_int(v * 10.0 + 0.5);
+	exists string t = to_string(q / 10);
+	t += ".";
+	exists string f = to_string(q % 10);
+	t += f;
+	free(f);
+	w.cv.text(t, x, y, sc, r, g, b);
+	exists int tw = w.cv.text_w(t, sc);
+	free(t);
+	return tw;
+}
+
+overt ui_divider(World w, int x, int y, int ww) : void {
+	w.cv.rect(x, y, ww, 1, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+}
+
+// ---------------------------------------------------------------------------
+// panel
+// ---------------------------------------------------------------------------
+overt ui_panel(World w, int x, int y, int ww, int hh) : void {
+	if (ui_hit(x, y, ww, hh)) { ui_blocked = true; }
+	w.cv.rect_a(x + 2, y + 2, ww, hh, 0, 0, 0, 90);
+	w.cv.rect(x, y, ww, hh, UI_PANEL_R, UI_PANEL_G, UI_PANEL_B);
+	w.cv.frame(x, y, ww, hh, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+}
+
+// title strip across the top of a panel; returns the y just below it
+overt ui_header(World w, int x, int y, int ww, string title) : int {
+	w.cv.rect(x + 1, y + 1, ww - 2, 26, 40, 46, 58);
+	ui_label(w, title, x + 10, y + 9, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	w.cv.rect(x + 1, y + 27, ww - 2, 1, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+	return y + 28;
+}
+
+// ---------------------------------------------------------------------------
+// button
+// ---------------------------------------------------------------------------
+// `on` draws it lit (a toggle that is on, or the active tool).
+overt ui_button_s(World w, int id, int x, int y, int ww, int hh, string label, bool on) : bool {
+	exists bool hover = ui_hit(x, y, ww, hh);
+	if (hover) { ui_hot = id; }
+	exists int r = 44;
+	exists int g = 50;
+	exists int b = 62;
+	if (on) { r = 36; g = 78; b = 122; }
+	if (hover) { r = r + 18; g = g + 18; b = b + 18; }
+	if (ui_down && ui_active == id) { r = 28; g = 60; b = 96; }
+	w.cv.rect(x, y, ww, hh, r, g, b);
+	if (on) { w.cv.frame(x, y, ww, hh, UI_ACC_R, UI_ACC_G, UI_ACC_B); }
+	else { w.cv.frame(x, y, ww, hh, UI_BORD_R, UI_BORD_G, UI_BORD_B); }
+	exists int ty = y + (hh - 5 * 2) / 2;
+	if (on) { ui_label_c(w, label, x, ty, ww, 2, UI_ON_R, UI_ON_G, UI_ON_B); }
+	else { ui_label_c(w, label, x, ty, ww, 2, UI_TEXT_R, UI_TEXT_G, UI_TEXT_B); }
+	exists bool clicked = false;
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { clicked = true; }
+		ui_active = 0;
+	}
+	return clicked;
+}
+
+overt ui_button(World w, int id, int x, int y, int ww, int hh, string label) : bool {
+	return ui_button_s(w, id, x, y, ww, hh, label, false);
+}
+
+// ---------------------------------------------------------------------------
+// slider
+// ---------------------------------------------------------------------------
+overt ui_slider(World w, int id, int x, int y, int ww, int hh,
+                float val, float lo, float hi, string label) : float {
+	exists bool hover = ui_hit(x, y, ww, hh);
+	if (hover) { ui_hot = id; }
+	if (hover && ui_press) { ui_active = id; }
+	exists float t = (val - lo) / (hi - lo);
+	if (t < 0.0) { t = 0.0; }
+	if (t > 1.0) { t = 1.0; }
+
+	// track
+	exists int tx = x + 8;
+	exists int tw = ww - 16;
+	exists int ty = y + hh - 14;
+	w.cv.rect(tx, ty, tw, 4, 48, 54, 66);
+	exists int kx = tx + to_int(t * to_float(tw));
+	w.cv.rect(tx, ty, kx - tx, 4, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+
+	// knob
+	exists int kr = 6;
+	if (ui_active == id) { kr = 8; }
+	w.cv.circle(kx, ty + 2, kr, UI_ON_R, UI_ON_G, UI_ON_B);
+
+	// label + value on the line above
+	ui_label(w, label, x + 8, y + 4, 2, UI_DIM_R, UI_DIM_G, UI_DIM_B);
+	exists int q = to_int(val * 100.0 + 0.5);
+	exists string vt = to_string(q / 100);
+	vt += ".";
+	exists string vf = to_string((q % 100) / 10);
+	vt += vf;
+	free(vf);
+	exists int vw = w.cv.text_w(vt, 2);
+	w.cv.text(vt, x + ww - 8 - vw, y + 4, 2, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	free(vt);
+
+	if (ui_active == id && ui_down) {
+		exists float nt = to_float(ui_mx - tx) / to_float(tw);
+		if (nt < 0.0) { nt = 0.0; }
+		if (nt > 1.0) { nt = 1.0; }
+		val = lo + nt * (hi - lo);
+	}
+	if (ui_active == id && !ui_down) { ui_active = 0; }
+	return val;
+}
+
+// ---------------------------------------------------------------------------
+// checkbox
+// ---------------------------------------------------------------------------
+overt ui_check(World w, int id, int x, int y, string label, bool on) : bool {
+	exists int s = 16;
+	exists bool hover = ui_hit(x, y, s + 6 + w.cv.text_w(label, 2), s);
+	if (hover) { ui_hot = id; }
+	w.cv.rect(x, y, s, s, 44, 50, 62);
+	w.cv.frame(x, y, s, s, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+	if (on) {
+		w.cv.rect(x + 4, y + 4, s - 8, s - 8, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	}
+	if (on) { ui_label(w, label, x + s + 8, y + 3, 2, UI_ON_R, UI_ON_G, UI_ON_B); }
+	else { ui_label(w, label, x + s + 8, y + 3, 2, UI_DIM_R, UI_DIM_G, UI_DIM_B); }
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { on = !on; }
+		ui_active = 0;
+	}
+	return on;
+}
+
+// ---------------------------------------------------------------------------
+// colour swatch
+// ---------------------------------------------------------------------------
+overt ui_swatch(World w, int id, int x, int y, int s, int r, int g, int b, bool on) : bool {
+	exists bool hover = ui_hit(x, y, s, s);
+	if (hover) { ui_hot = id; }
+	w.cv.rect(x, y, s, s, r, g, b);
+	if (on) {
+		w.cv.frame(x - 2, y - 2, s + 4, s + 4, UI_ON_R, UI_ON_G, UI_ON_B);
+		w.cv.frame(x - 1, y - 1, s + 2, s + 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	} else if (hover) {
+		w.cv.frame(x - 1, y - 1, s + 2, s + 2, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	} else {
+		w.cv.frame(x, y, s, s, 20, 22, 28);
+	}
+	exists bool clicked = false;
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { clicked = true; }
+		ui_active = 0;
+	}
+	return clicked;
+}
+
+// ---------------------------------------------------------------------------
+// tooltip: set it while drawing a widget, it is painted by ui_end()
+// ---------------------------------------------------------------------------
+overt ui_set_tip(string s, int x, int y) : void {
+	ui_tip = s;
+	ui_tip_x = x;
+	ui_tip_y = y;
+}
+
+// call once when the UI is done with, before the program exits: the tooltip
+// slot is a string global and it is the one thing here that is not a scalar
+overt ui_shutdown() : void {
+	free(ui_tip);
+}
+
+overt ui_end(World w) : void {
+	if (ui_tip.len > 0) {
+		exists int tw = w.cv.text_w(ui_tip, 2);
+		exists int bx = ui_tip_x + 14;
+		exists int by = ui_tip_y + 18;
+		w.cv.rect(bx, by, tw + 14, 22, 10, 12, 16);
+		w.cv.frame(bx, by, tw + 14, 22, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+		w.cv.text(ui_tip, bx + 7, by + 6, 2, UI_TEXT_R, UI_TEXT_G, UI_TEXT_B);
+	}
+}
