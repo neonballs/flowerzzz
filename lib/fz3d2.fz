@@ -208,6 +208,19 @@ overt skeleton World {
 	overt bool shadows;
 	overt bool ao;
 
+	// --- post fx ----------------------------------------------------------
+	// Cheap full-frame grade on the internal framebuffer, run BEFORE the
+	// upscale blit, so a 1080p window only pays for 540p of work.  Off by
+	// default; show() skips the pass entirely unless post_on is true.
+	//   w.post_on = true;
+	//   w.post_vig = 0.25; w.post_contrast = 1.05;
+	//   w.post_sat = 1.1;  w.post_bloom = 0.6;
+	overt bool  post_on;
+	overt float post_vig;       // vignette strength, 0 = none
+	overt float post_contrast;  // 1.0 = unchanged
+	overt float post_sat;       // 1.0 = unchanged
+	overt float post_bloom;     // bloom intensity, 0 = none
+
 	// --- controls ---------------------------------------------------------
 	overt bool controls;      // WASD + arrows, default FALSE - see enable_controls()
 	overt bool mouse_look;    // default FALSE, active while a button is held
@@ -291,6 +304,11 @@ overt skeleton World {
 		// WASD/jump set, or leave it off and write your own movement.
 		my.shadows = false;
 		my.ao = false;
+		my.post_on = false;
+		my.post_vig = 0.25;
+		my.post_contrast = 1.05;
+		my.post_sat = 1.1;
+		my.post_bloom = 0.0;
 
 		my.controls = false;
 		my.mouse_look = false;
@@ -1137,6 +1155,9 @@ overt skeleton World {
 		// pixels exist - the blit blanks the buffer on its way out
 		my.ren.probe_x = my.probe_x;
 		my.ren.probe_y = my.probe_y;
+		if (my.post_on) {
+			my.ren.post_fx(my.post_vig, my.post_contrast, my.post_sat, my.post_bloom);
+		}
 		my.ren.fb_flush();
 		my.probe_rgb = my.ren.probe_rgb;
 		my.cv.present();
