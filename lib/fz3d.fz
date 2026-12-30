@@ -904,6 +904,26 @@ overt skeleton Renderer {
 	overt float sh_uy;
 	overt float sh_uz;
 	overt Mat4 inv_view;          // view -> world, for per-pixel shadow lookups
+
+	// Per-triangle state the rasterizer needs for the shadow lookup.  The
+	// light-space projection of a triangle is linear in world space, so it
+	// interpolates across the face exactly like a texture coordinate - the
+	// per-pixel cost is three multiply-adds, not a matrix rebuild.
+	overt float shadow_offset;    // normal offset in texels, kills acne
+	overt float sh_texel;         // world units per shadow texel
+	overt float sh_nx;            // world normal of the triangle being drawn
+	overt float sh_ny;
+	overt float sh_nz;
+	overt float sh_bias;          // depth bias for that triangle, world units
+	overt float sh_tx0;           // light-space texel coords, 3 vertices
+	overt float sh_ty0;
+	overt float sh_d0;
+	overt float sh_tx1;
+	overt float sh_ty1;
+	overt float sh_d1;
+	overt float sh_tx2;
+	overt float sh_ty2;
+	overt float sh_d2;
 	// scratch for the textured clip path: 8 vertices of (x, y, z, u, v),
 	// input in c* and output in d*.  Fields rather than locals because
 	// assigning an array to a local copies it.
@@ -952,13 +972,19 @@ overt skeleton Renderer {
 		my.shadows = false;
 		my.ao = false;
 		my.shadow_res = 512;
-		my.shadow_soft = 0;
+		my.shadow_soft = 1;
 		my.shadow_bias = 0.05;
-		my.shadow_strength = 0.75;
+		my.shadow_offset = 1.5;
+		my.sh_texel = 0.1;
+		my.sh_bias = 0.05;
+		my.sh_nx = 0.0;
+		my.sh_ny = 1.0;
+		my.sh_nz = 0.0;
+		my.shadow_strength = 0.7;
 		my.ao_strength = 0.55;
 		my.ao_radius = 1.2;
 		my.ao_bias = 0.25;
-		my.ao_taps = 2;
+		my.ao_taps = 1;
 		my.shadow_ready = false;
 		my.shadow_buf = [];
 		my.inv_view = new Mat4();
@@ -1164,17 +1190,50 @@ overt skeleton Renderer {
 		// to the old single call per span.
 		exists bool lit_pass = my.shadow_ready && (my.shadows || my.ao);
 
+		// Light-space coords interpolate linearly across the face (they are a
+		// linear function of world position, and world position is affine in
+		// view space), so pre-multiply by 1/z and let the barycentrics do the
+		// rest - exactly the trick the textured path uses for UVs.  Per pixel
+		// that is three multiply-adds, no matrix, no divide beyond the one we
+		// already did for depth.
+		exists float ltx0 = 0.0;
+		exists float ltx1 = 0.0;
+		exists float ltx2 = 0.0;
+		exists float lty0 = 0.0;
+		exists float lty1 = 0.0;
+		exists float lty2 = 0.0;
+		exists float ltd0 = 0.0;
+		exists float ltd1 = 0.0;
+		exists float ltd2 = 0.0;
+		if (lit_pass) {
+			ltx0 = my.sh_tx0 * iz0;
+			ltx1 = my.sh_tx1 * iz1;
+			ltx2 = my.sh_tx2 * iz2;
+			lty0 = my.sh_ty0 * iz0;
+			lty1 = my.sh_ty1 * iz1;
+			lty2 = my.sh_ty2 * iz2;
+			ltd0 = my.sh_d0 * iz0;
+			ltd1 = my.sh_d1 * iz1;
+			ltd2 = my.sh_d2 * iz2;
+		}
+		exists float atx0 = ltx0 - ltx2;
+		exists float atx1 = ltx1 - ltx2;
+		exists float aty0 = lty0 - lty2;
+		exists float aty1 = lty1 - lty2;
+		exists float atd0 = ltd0 - ltd2;
+		exists float atd1 = ltd1 - ltd2;
+
 		for (exists int py = min_y; py <= max_y; py++) {
 			exists float w0 = row_w0;
 			exists float w1 = row_w1;
 			exists int row_off = py * w;
 			exists int span_start = -1;
-			exists int span_level = 16;
+			exists int span_level = 64;
 
 			for (exists int px = min_x; px <= max_x; px++) {
 				exists float w2 = 1.0 - w0 - w1;
 				exists bool drew = false;
-				exists int level = 16;
+				exists int level = 64;
 
 				if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
 					exists float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
@@ -1185,7 +1244,12 @@ overt skeleton Renderer {
 							my.zbuf[idx] = depth;
 							drew = true;
 							if (lit_pass) {
-								level = my.light_level(px, py, depth);
+								// perspective-correct: the barycentric sum is
+								// in 1/z space, so multiply back by depth
+								exists float ftx = (ltx2 + w0 * atx0 + w1 * atx1) * depth;
+								exists float fty = (lty2 + w0 * aty0 + w1 * aty1) * depth;
+								exists float ftd = (ltd2 + w0 * atd0 + w1 * atd1) * depth;
+								level = my.shade_pixel(ftx, fty, ftd);
 							}
 						}
 					}
@@ -1236,6 +1300,50 @@ overt skeleton Renderer {
 		exists float sx2 = (v2.x * pf / v2.z + 1.0) * half_w;
 		exists float sy2 = (1.0 - v2.y * my.fov / v2.z) * half_h;
 
+		// Light-space coords for the three vertices: world position (normal
+		// offset so the surface does not shadow itself), then dot with the
+		// shadow map's basis.  Done per vertex, so the rasterizer never has to
+		// rebuild a world position per pixel.
+		if (my.shadow_ready && (my.shadows || my.ao)) {
+			exists float off = my.shadow_offset * my.sh_texel;
+			exists float onx = my.sh_nx * off;
+			exists float ony = my.sh_ny * off;
+			exists float onz = my.sh_nz * off;
+			exists float fres = to_float(my.shadow_res);
+			exists float inv = my.sh_inv * 0.5 * fres;
+			exists float hf = 0.5 * fres;
+
+			exists float wx = my.inv_view.m[0] * v0.x + my.inv_view.m[1] * v0.y + my.inv_view.m[2] * v0.z + my.inv_view.m[3] + onx;
+			exists float wy = my.inv_view.m[4] * v0.x + my.inv_view.m[5] * v0.y + my.inv_view.m[6] * v0.z + my.inv_view.m[7] + ony;
+			exists float wz = my.inv_view.m[8] * v0.x + my.inv_view.m[9] * v0.y + my.inv_view.m[10] * v0.z + my.inv_view.m[11] + onz;
+			exists float dx = wx - my.sh_cx;
+			exists float dy = wy - my.sh_cy;
+			exists float dz = wz - my.sh_cz;
+			my.sh_tx0 = (dx * my.sh_rx + dy * my.sh_ry + dz * my.sh_rz) * inv + hf;
+			my.sh_ty0 = (dx * my.sh_ux + dy * my.sh_uy + dz * my.sh_uz) * inv + hf;
+			my.sh_d0 = dx * my.sh_lx + dy * my.sh_ly + dz * my.sh_lz;
+
+			wx = my.inv_view.m[0] * v1.x + my.inv_view.m[1] * v1.y + my.inv_view.m[2] * v1.z + my.inv_view.m[3] + onx;
+			wy = my.inv_view.m[4] * v1.x + my.inv_view.m[5] * v1.y + my.inv_view.m[6] * v1.z + my.inv_view.m[7] + ony;
+			wz = my.inv_view.m[8] * v1.x + my.inv_view.m[9] * v1.y + my.inv_view.m[10] * v1.z + my.inv_view.m[11] + onz;
+			dx = wx - my.sh_cx;
+			dy = wy - my.sh_cy;
+			dz = wz - my.sh_cz;
+			my.sh_tx1 = (dx * my.sh_rx + dy * my.sh_ry + dz * my.sh_rz) * inv + hf;
+			my.sh_ty1 = (dx * my.sh_ux + dy * my.sh_uy + dz * my.sh_uz) * inv + hf;
+			my.sh_d1 = dx * my.sh_lx + dy * my.sh_ly + dz * my.sh_lz;
+
+			wx = my.inv_view.m[0] * v2.x + my.inv_view.m[1] * v2.y + my.inv_view.m[2] * v2.z + my.inv_view.m[3] + onx;
+			wy = my.inv_view.m[4] * v2.x + my.inv_view.m[5] * v2.y + my.inv_view.m[6] * v2.z + my.inv_view.m[7] + ony;
+			wz = my.inv_view.m[8] * v2.x + my.inv_view.m[9] * v2.y + my.inv_view.m[10] * v2.z + my.inv_view.m[11] + onz;
+			dx = wx - my.sh_cx;
+			dy = wy - my.sh_cy;
+			dz = wz - my.sh_cz;
+			my.sh_tx2 = (dx * my.sh_rx + dy * my.sh_ry + dz * my.sh_rz) * inv + hf;
+			my.sh_ty2 = (dx * my.sh_ux + dy * my.sh_uy + dz * my.sh_uz) * inv + hf;
+			my.sh_d2 = dx * my.sh_lx + dy * my.sh_ly + dz * my.sh_lz;
+		}
+
 		my.draw_tri_2d(sx0, sy0, v0.z, sx1, sy1, v1.z, sx2, sy2, v2.z, r, g, b);
 	}
 
@@ -1281,6 +1389,25 @@ overt skeleton Renderer {
 		exists int r = clamp(to_int(to_float(base_r) * my.sh_r), 0, 255);
 		exists int g = clamp(to_int(to_float(base_g) * my.sh_g), 0, 255);
 		exists int b = clamp(to_int(to_float(base_b) * my.sh_b), 0, 255);
+
+		// Shadow bias for this face.  The normal goes to world space so it can
+		// be compared with the light; a face edge-on to the light needs more
+		// slack than one facing it, and one shadow-map texel of depth is the
+		// floor - that is the acne fix, done once per triangle rather than
+		// per pixel.
+		exists float wnx = my.inv_view.m[0] * nx + my.inv_view.m[1] * ny + my.inv_view.m[2] * nz;
+		exists float wny = my.inv_view.m[4] * nx + my.inv_view.m[5] * ny + my.inv_view.m[6] * nz;
+		exists float wnz = my.inv_view.m[8] * nx + my.inv_view.m[9] * ny + my.inv_view.m[10] * nz;
+		my.sh_nx = wnx;
+		my.sh_ny = wny;
+		my.sh_nz = wnz;
+		exists float dl = wnx * my.sh_lx + wny * my.sh_ly + wnz * my.sh_lz;
+		exists float adl = dl;
+		if (adl < 0.0) { adl = -adl; }
+		if (adl < 0.15) { adl = 0.15; }
+		exists float sq = 1.0 - dl * dl;
+		if (sq < 0.0) { sq = 0.0; }
+		my.sh_bias = my.shadow_bias + my.sh_texel * sqrt(sq) / adl;
 
 		// Case 1: All 3 vertices in front
 		if (in0 && in1 && in2) {
@@ -1399,6 +1526,7 @@ overt skeleton Renderer {
 
 		exists int res = my.shadow_res;
 		if (res < 16) { res = 16; }
+		my.sh_texel = 2.0 * radius / to_float(res);
 		exists int n = res * res;
 		if (my.shadow_buf.len != n) {
 			my.shadow_buf = [];
@@ -1498,22 +1626,38 @@ overt skeleton Renderer {
 			if (max_y >= res) { max_y = res - 1; }
 			if (min_x > max_x || min_y > max_y) { continue; }
 
+			// Edge functions are linear in (fx, fy), so walk them instead of
+			// evaluating them: two adds per pixel per edge instead of two
+			// multiplies, and the depth comes out of the same two weights.
+			exists float a0 = (y1 - y2) * inv_area;
+			exists float b0 = (x2 - x1) * inv_area;
+			exists float c0 = (x1 * y2 - x2 * y1) * inv_area;
+			exists float a1 = (y2 - y0) * inv_area;
+			exists float b1 = (x0 - x2) * inv_area;
+			exists float c1 = (x2 * y0 - x0 * y2) * inv_area;
+			exists float dd0 = d0 - d2;
+			exists float dd1 = d1 - d2;
+
+			exists float fy = to_float(min_y) + 0.5;
+			exists float row_w0 = c0 + b0 * fy + a0 * (to_float(min_x) + 0.5);
+			exists float row_w1 = c1 + b1 * fy + a1 * (to_float(min_x) + 0.5);
+
 			for (exists int py = min_y; py <= max_y; py++) {
-				exists float fy = to_float(py) + 0.5;
 				exists int row = py * res;
+				exists float w0 = row_w0;
+				exists float w1 = row_w1;
 				for (exists int px = min_x; px <= max_x; px++) {
-					exists float fx = to_float(px) + 0.5;
-					exists float w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv_area;
-					if (w0 < 0.0) { continue; }
-					exists float w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv_area;
-					if (w1 < 0.0) { continue; }
-					exists float w2 = 1.0 - w0 - w1;
-					if (w2 < 0.0) { continue; }
-					exists float d = w0 * d0 + w1 * d1 + w2 * d2;
-					exists int idx = row + px;
-					// keep the surface nearest the light: largest d
-					if (d > my.shadow_buf[idx]) { my.shadow_buf[idx] = d; }
+					if (w0 >= 0.0 && w1 >= 0.0 && w0 + w1 <= 1.0) {
+						exists float d = d2 + w0 * dd0 + w1 * dd1;
+						exists int idx = row + px;
+						// keep the surface nearest the light: largest d
+						if (d > my.shadow_buf[idx]) { my.shadow_buf[idx] = d; }
+					}
+					w0 = w0 + a0;
+					w1 = w1 + a1;
 				}
+				row_w0 = row_w0 + b0;
+				row_w1 = row_w1 + b1;
 			}
 		}
 	}
@@ -1543,6 +1687,10 @@ overt skeleton Renderer {
 		if (rad < 0) { rad = 0; }
 		if (rad > 3) { rad = 3; }
 
+		// A filtered lookup has to tolerate the filter radius in depth as well
+		// as the base bias, or the neighbouring texels of a sloped face read
+		// as occluders.
+		exists float thresh = sd + my.shadow_bias + my.sh_texel * to_float(rad);
 		exists int hits = 0;
 		exists int taps = 0;
 		for (exists int oy = -rad; oy <= rad; oy++) {
@@ -1553,7 +1701,7 @@ overt skeleton Renderer {
 				exists int sx = ix + ox;
 				if (sx < 0 || sx >= res) { continue; }
 				taps = taps + 1;
-				if (my.shadow_buf[row + sx] > sd + my.shadow_bias) { hits = hits + 1; }
+				if (my.shadow_buf[row + sx] > thresh) { hits = hits + 1; }
 			}
 		}
 		if (taps < 1) { return 1.0; }
@@ -1638,13 +1786,123 @@ overt skeleton Renderer {
 		exists int rr = r;
 		exists int gg = g;
 		exists int bb = b;
-		if (level < 16) {
-			exists float f = to_float(level) / 16.0;
+		if (level < 64) {
+			exists float f = to_float(level) / 64.0;
 			rr = clamp(to_int(to_float(r) * f), 0, 255);
 			gg = clamp(to_int(to_float(g) * f), 0, 255);
 			bb = clamp(to_int(to_float(b) * f), 0, 255);
 		}
 		gfx_line(x0, y, x1, y, rr, gg, bb, 255);
+	}
+
+	// The per-pixel shadow lookup, already in light-space texel units (fx, fy)
+	// with the light-depth in fd.  Returns 0..64, 64 = fully lit.
+	// The per-pixel shadow lookup, already in light-space texel units (fx, fy)
+	// with the light-depth in fd.  Returns 0..64, 64 = fully lit.
+	overt shade_pixel(float fx, float fy, float fd) : int {
+		exists int res = my.shadow_res;
+		if (res < 16) { res = 16; }
+		exists int ix = to_int(fx);
+		exists int iy = to_int(fy);
+		if (ix < 0 || ix >= res || iy < 0 || iy >= res) { return 64; }
+
+		exists float f = 1.0;
+
+		if (my.shadows) {
+			exists float thresh = fd + my.sh_bias;
+			exists float occ = 0.0;
+
+			if (my.shadow_soft <= 0) {
+				// hard: one texel, one comparison
+				if (my.shadow_buf[iy * res + ix] > thresh) { occ = 1.0; }
+			} else if (my.shadow_soft == 1) {
+				// bilinear 4-tap: the four texels around (fx-0.5, fy-0.5)
+				// weighted by the sub-texel position.  A 3x3 box filter on a
+				// hard edge rings as a checkerboard; bilinear does not, and it
+				// costs four comparisons instead of nine.
+				exists float gx = fx - 0.5;
+				exists float gy = fy - 0.5;
+				exists int x0 = to_int(floor(gx));
+				exists int y0 = to_int(floor(gy));
+				exists float tx = gx - to_float(x0);
+				exists float ty = gy - to_float(y0);
+				exists float wx0 = 1.0 - tx;
+				exists float wy0 = 1.0 - ty;
+				exists int x1 = x0 + 1;
+				exists int y1 = y0 + 1;
+				if (x0 >= 0 && x0 < res && y0 >= 0 && y0 < res) {
+					if (my.shadow_buf[y0 * res + x0] > thresh) { occ = occ + wx0 * wy0; }
+				}
+				if (x1 >= 0 && x1 < res && y0 >= 0 && y0 < res) {
+					if (my.shadow_buf[y0 * res + x1] > thresh) { occ = occ + tx * wy0; }
+				}
+				if (x0 >= 0 && x0 < res && y1 >= 0 && y1 < res) {
+					if (my.shadow_buf[y1 * res + x0] > thresh) { occ = occ + wx0 * ty; }
+				}
+				if (x1 >= 0 && x1 < res && y1 >= 0 && y1 < res) {
+					if (my.shadow_buf[y1 * res + x1] > thresh) { occ = occ + tx * ty; }
+				}
+			} else {
+				// box filter, radius = shadow_soft - 1 (2 -> 3x3, 3 -> 5x5)
+				exists int rad = my.shadow_soft - 1;
+				if (rad > 3) { rad = 3; }
+				exists int hits = 0;
+				exists int taps = 0;
+				exists int oy = -rad;
+				while (oy <= rad) {
+					exists int sy = iy + oy;
+					if (sy >= 0 && sy < res) {
+						exists int row = sy * res;
+						exists int ox = -rad;
+						while (ox <= rad) {
+							exists int sx = ix + ox;
+							if (sx >= 0 && sx < res) {
+								taps = taps + 1;
+								if (my.shadow_buf[row + sx] > thresh) { hits = hits + 1; }
+							}
+							ox = ox + 1;
+						}
+					}
+					oy = oy + 1;
+				}
+				if (taps > 0) { occ = to_float(hits) / to_float(taps); }
+			}
+
+			f = 1.0 - my.shadow_strength * occ;
+		}
+
+		if (my.ao) {
+			exists int rad = my.ao_taps;
+			if (rad < 1) { rad = 1; }
+			exists int occ = 0;
+			exists int taps = 0;
+			exists int oy = -rad;
+			while (oy <= rad) {
+				exists int sy = iy + oy;
+				if (sy >= 0 && sy < res) {
+					exists int row = sy * res;
+					exists int ox = -rad;
+					while (ox <= rad) {
+						exists int sx = ix + ox;
+						if (sx >= 0 && sx < res) {
+							taps = taps + 1;
+							exists float near = my.shadow_buf[row + sx] - fd;
+							if (near > my.ao_bias && near < my.ao_radius) { occ = occ + 1; }
+						}
+						ox = ox + 1;
+					}
+				}
+				oy = oy + 1;
+			}
+			if (taps > 0) {
+				f = f * (1.0 - my.ao_strength * to_float(occ) / to_float(taps));
+			}
+		}
+
+		exists int lvl = to_int(f * 64.0);
+		if (lvl < 0) { lvl = 0; }
+		if (lvl > 64) { lvl = 64; }
+		return lvl;
 	}
 
 	// Renders using pre-transformed view-space vertex buffer [x, y, z, ...]

@@ -1709,12 +1709,22 @@ The knobs are on the renderer:
 | field | default | what |
 | --- | --- | --- |
 | `w.ren.shadow_res` | 512 | shadow map edge in texels |
-| `w.ren.shadow_soft` | 0 | 0 hard, 1 = 3x3 PCF, 2 = 5x5 |
+| `w.ren.shadow_soft` | 1 | 0 hard, 1 = bilinear 4-tap, 2 = 3x3, 3 = 5x5 |
 | `w.ren.shadow_bias` | 0.05 | depth slack, world units |
-| `w.ren.shadow_strength` | 0.75 | how dark a full shadow gets |
+| `w.ren.shadow_offset` | 1.5 | normal offset in texels — the acne fix |
+| `w.ren.shadow_strength` | 0.7 | how dark a full shadow gets |
 | `w.ren.ao_strength` | 0.55 | how dark occlusion gets |
 | `w.ren.ao_radius` | 1.2 | how close geometry must be to occlude |
 | `w.ren.ao_bias` | 0.25 | slack so a sloped floor does not shadow itself |
+| `w.ren.ao_taps` | 1 | occlusion kernel radius in texels |
+
+The light-space projection of a triangle is linear in world space, so it is
+interpolated across the face the same way a texture coordinate is — the
+per-pixel shadow lookup is three multiply-adds, not a matrix rebuild. The bias
+is per-triangle (`shadow_bias` plus the slope of the face against the light,
+floored at one texel of depth) and the sample point is pushed along the face
+normal by `shadow_offset` texels, which is what keeps a lit face from shadowing
+itself.
 
 The map is rebuilt in `show()` from every visible box and prop, centred on the
 scene's bounding box, so a mesh added mid-run is shadowed on the next frame with
