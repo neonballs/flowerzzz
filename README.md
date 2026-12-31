@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **7.5.0**.  See `CHANGELOG.md` for what landed when.
+Current version: **7.6.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -68,6 +68,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [A real project: Lantern Hollow](#a-real-project-lantern-hollow)
 - [`lib/audiox.fz` — audio: oscillators, envelopes, WAV](#libaudioxfz--audio-oscillators-envelopes-wav)
 - [`lib/fzparticles.fz` — particles](#libfzparticlesfz--particles)
+- [`lib/fzgoodui.fz` — frosted-glass 2D UI](#libfzgooduifz--frosted-glass-2d-ui)
 - [Cleanup & Contracts](#cleanup--contracts)
 - [Try and catch (5.0.0)](#try-and-catch-500)
 - [Modules, Traits & Sum Types](#modules-traits--sum-types)
@@ -77,7 +78,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v7.5.0](#whats-not-in-v750)
+- [What's not in v7.6.0](#whats-not-in-v760)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -2343,6 +2344,70 @@ a frame at the monitor's refresh rate. Export `FZ_VSYNC=0` to drop it and run
 uncapped; `w.frame_ms` (default `0`) is an explicit sleep on top if you would
 rather pin a fixed frame time.
 
+### `lib/fzgoodui.fz` — frosted-glass 2D UI
+
+An immediate-mode 2D interface over `gfx.fz`: rounded panels with a drop shadow,
+headers, buttons, toggles, sliders, swatches, a full text field with caret,
+selection and clipboard, plus tabs, radio, steppers, dropdowns, progress,
+meters, spinners and toasts. No SDL_ttf, no new builtins — it draws with the
+`Canvas` it is handed.
+
+```java
+use "gfx.fz";
+use "fzgoodui.fz";
+
+exists Canvas c = new Canvas(1024, 640, "UI");
+exists bool on = true;
+exists float vol = 0.5;
+exists string name = "tamsin";
+while (!c.quit()) {
+    c.clear(10, 12, 18);
+    ui_begin(c);                                        // samples mouse + keys
+    ui_panel(c, 20, 20, 300, 240);
+    exists int y = ui_header(c, 20, 20, 300, "SETTINGS");
+    if (ui_button(c, 1, 32, y + 12, 120, 30, "CLICK ME")) { /* ... */ }
+    on  = ui_toggle(c, 2, 32, y + 52, "SOUND", on);
+    vol = ui_slider(c, 3, 32, y + 84, 200, 20, vol, 0.0, 1.0, "VOLUME");
+    name = ui_input(c, 4, 32, y + 116, 200, 28, name, "your name");
+    ui_end(c);
+    c.present();
+}
+```
+
+**Frame shape.** `ui_begin(c)` reads the mouse and the key pressed this frame,
+`ui_end(c)` draws the tooltip. Every widget takes an `int id` and returns its
+new value: `ui_button` a `bool` (clicked), `ui_toggle`/`ui_check` a `bool`,
+`ui_slider` a `float`, `ui_input` a `string`. Ids must be unique per frame and
+stable across frames — that is what keeps the focus and the drag attached to
+the right widget.
+
+**Keyboard.** `ui_begin` puts the key pressed this frame in `ui_key`
+(`ui_key_is(code)`, `ui_typed_char()`), with `ui_shift` / `ui_ctrl` alongside.
+`ui_input` owns the keyboard while focused: arrows, Home/End, shift-selection,
+Backspace/Delete, Ctrl+A/C/X/V. `ui_clip_set` / `ui_clip_get` shell out to
+`xclip` or `wl-copy` when one is present and fall back to an internal buffer
+otherwise. `ui_focused()` / `ui_blur()` inspect and drop focus.
+
+**Themes.** `ui_set_theme(0..9)` — Obsidian, Midnight, Aurora, Ember, Forest,
+Rose, Slate, Light, Violet, Ocean — recolours every `UI_*_R/G/B` global the
+widgets read, so a theme switch is one call. `ui_next_theme()`,
+`ui_theme_name(id)` and the `ui_theme_picker` button wrap it.
+
+**Styles.** `ui_set_style(0..6)` — Glass, Flat, Brutalist, Retro, Neon,
+Minimal, Pill — changes corner radius, shadow depth and border weight rather
+than colour. `ui_style_name()` returns the current one.
+
+**Fonts.** `ui_font_mode` 0 is the 5x5 bitfont from `gfx.fz`; 1 bold, 2 outline
+and 3 shadow are the same glyphs drawn differently. `ui_load_font(path)` swaps
+in an imported 95-mask 5x5 font (one decimal integer per line, ASCII 32..126,
+same 25-bit row-major layout as `bitfont()`) and `ui_load_sans(path)` an
+antialiased 12x18 font exported as 1710 row masks plus 95 advance widths
+(1805 integers). Both are offline rasterisations, not a runtime TTF parser —
+`ui_font_spacing(px)` sets tracking for all of them.
+
+**Cleanup.** `ui_shutdown()` once at exit frees the tooltip string the library
+owns; `ui_clip_get` returns a string the caller frees.
+
 ---
 
 ## Cleanup & Contracts
@@ -2769,7 +2834,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v7.5.0
+## What's not in v7.6.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

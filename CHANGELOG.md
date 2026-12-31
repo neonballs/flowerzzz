@@ -1,3 +1,22 @@
+## 7.6.0
+
+* **`lib/gfx.fz`: the 5x5 bitfont gains lowercase.** ASCII 97..122 were 32 zeroed
+  rows, so every lowercase letter rendered blank. The masks are now filled in
+  (`0x1e4a5c0` .. `0x0003640`) and `text()` covers 32..126 in both cases.
+* **`lib/fzgoodui.fz` is a full widget kit.** New: `ui_card`, `ui_tabs`,
+  `ui_radio`, `ui_stepper`, `ui_dropdown`, `ui_meter`, `ui_progress`,
+  `ui_spinner`, `ui_toast`, `ui_separator_label`, `ui_key_hint`.
+* **10 themes and 7 styles.** `ui_set_theme(0..9)` (Obsidian, Midnight, Aurora,
+  Ember, Forest, Rose, Slate, Light, Violet, Ocean) recolours every `UI_*`
+  global; `ui_set_style(0..6)` (Glass, Flat, Brutalist, Retro, Neon, Minimal,
+  Pill) changes radius, shadow and border weight. `ui_next_theme`,
+  `ui_theme_picker`, `ui_style_name`.
+* **Font modes without SDL_ttf.** `ui_set_font(0..5)`: original 5x5, bold,
+  outline, shadow, `ui_load_font(path)` (95 5x5 masks) and
+  `ui_load_sans(path)` (antialiased 12x18, 1805 row masks), plus
+  `ui_font_spacing(px)` tracking.
+* README: `lib/fzgoodui.fz` documented.
+
 ## 7.5.1
 
 * **a burst of tasks no longer costs a lock and a wake-up each.** `horseback`
