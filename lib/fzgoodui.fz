@@ -1,0 +1,768 @@
+// fzui.fz - Modern frosted-glass immediate-mode 2D UI over lib/gfx.fz
+//
+//   use "gfx.fz";
+//   use "fzui.fz";
+//
+//   exists Canvas c = new Canvas(1024, 640, "UI");
+//   while (!c.quit()) {
+//       c.clear(10, 12, 18);
+//       ui_begin(c);
+//       ui_panel(c, 20, 20, 260, 200);
+//       exists int y = ui_header(c, 20, 20, 260, "SETTINGS");
+//       if (ui_button(c, 1, 32, y + 12, 236, 30, "CLICK ME")) { ... }
+//       ui_end(c);
+//       c.present();
+//   }
+//
+// Keyboard: ui_begin() also samples the key pressed this frame into ui_key
+// (ui_key_is(code), ui_typed_char()). ui_input() is a full text field with a
+// caret, selection, arrow/home/end navigation and clipboard copy/cut/paste
+// (ui_clip_set / ui_clip_get, backed by xclip or wl-copy when available and
+// an internal buffer otherwise).
+
+// ---------------------------------------------------------------------------
+// theme - "obsidian glass" palette
+// ---------------------------------------------------------------------------
+overt int UI_BG_R    = 16;
+overt int UI_BG_G    = 19;
+overt int UI_BG_B    = 26;
+overt int UI_BG_A    = 222;
+
+overt int UI_HDR_R   = 24;
+overt int UI_HDR_G   = 29;
+overt int UI_HDR_B   = 39;
+
+overt int UI_SURF_R  = 34;
+overt int UI_SURF_G  = 41;
+overt int UI_SURF_B  = 54;
+
+overt int UI_BORD_R  = 64;
+overt int UI_BORD_G  = 75;
+overt int UI_BORD_B  = 96;
+
+overt int UI_HI_R    = 255;
+overt int UI_HI_G    = 255;
+overt int UI_HI_B    = 255;
+
+overt int UI_TEXT_R  = 226;
+overt int UI_TEXT_G  = 232;
+overt int UI_TEXT_B  = 244;
+
+overt int UI_DIM_R   = 136;
+overt int UI_DIM_G   = 148;
+overt int UI_DIM_B   = 170;
+
+overt int UI_ACC_R   = 78;
+overt int UI_ACC_G   = 168;
+overt int UI_ACC_B   = 255;
+
+overt int UI_ACC2_R  = 118;
+overt int UI_ACC2_G  = 192;
+overt int UI_ACC2_B  = 255;
+
+overt int UI_ON_R    = 248;
+overt int UI_ON_G    = 252;
+overt int UI_ON_B    = 255;
+
+// ---------------------------------------------------------------------------
+// per-frame state
+// ---------------------------------------------------------------------------
+overt int    ui_mx = 0;
+overt int    ui_my = 0;
+overt bool   ui_down = false;
+overt bool   ui_press = false;
+overt int    ui_hot = 0;
+overt int    ui_active = 0;
+overt bool   ui_blocked = false;
+overt string ui_tip = "";
+overt int    ui_tip_x = 0;
+overt int    ui_tip_y = 0;
+
+// ---------------------------------------------------------------------------
+// keyboard / clipboard state
+// ---------------------------------------------------------------------------
+overt int    ui_key = 0;      // key pressed this frame (0 = none, -1 = quit)
+overt bool   ui_shift = false;
+overt bool   ui_ctrl = false;
+overt bool   ui_enter = false;
+overt string ui_clip = "";    // last clipboard text we saw or set
+overt int    ui_caret = 0;    // caret position inside the focused input
+overt int    ui_sel = -1;     // selection anchor, -1 when nothing is selected
+
+// SDL keycodes
+overt int UI_K_BACKSPACE = 8;
+overt int UI_K_TAB = 9;
+overt int UI_K_ENTER = 13;
+overt int UI_K_DELETE = 127;
+overt int UI_K_RIGHT = 1073741903;
+overt int UI_K_LEFT = 1073741904;
+overt int UI_K_DOWN = 1073741906;
+overt int UI_K_UP = 1073741905;
+overt int UI_K_HOME = 1073741898;
+overt int UI_K_END = 1073741901;
+overt int UI_K_LCTRL = 1073742048;
+overt int UI_K_RCTRL = 1073742052;
+overt int UI_K_LSHIFT = 1073742049;
+overt int UI_K_RSHIFT = 1073742053;
+overt int UI_K_KP_ENTER = 1073741912;
+
+overt ui_begin(Canvas c) : void {
+	ui_mx = c.mouse_x();
+	ui_my = c.mouse_y();
+	exists bool d = c.mouse_down(1);
+	ui_press = d && !ui_down;
+	ui_down = d;
+	ui_hot = 0;
+	ui_blocked = false;
+	ui_tip = "";
+
+	ui_key = c.key();
+	ui_shift = c.key_down(UI_K_LSHIFT) || c.key_down(UI_K_RSHIFT);
+	ui_ctrl = c.key_down(UI_K_LCTRL) || c.key_down(UI_K_RCTRL);
+	ui_enter = (ui_key == UI_K_ENTER || ui_key == UI_K_KP_ENTER);
+}
+
+overt ui_hit(int x, int y, int ww, int hh) : bool {
+	return ui_mx >= x && ui_mx < x + ww && ui_my >= y && ui_my < y + hh;
+}
+
+overt ui_wants_mouse() : bool {
+	return ui_blocked || ui_hot != 0;
+}
+
+// ---------------------------------------------------------------------------
+// rounded-rect & shadow helpers
+// ---------------------------------------------------------------------------
+overt ui_rrect_a(Canvas c, int x, int y, int ww, int hh, int r, int g, int b, int a) : void {
+	if (ww < 6 || hh < 6) {
+		c.rect_a(x, y, ww, hh, r, g, b, a);
+		return;
+	}
+	c.rect_a(x + 2, y, ww - 4, 1, r, g, b, a);
+	c.rect_a(x + 1, y + 1, ww - 2, 1, r, g, b, a);
+	c.rect_a(x, y + 2, ww, hh - 4, r, g, b, a);
+	c.rect_a(x + 1, y + hh - 2, ww - 2, 1, r, g, b, a);
+	c.rect_a(x + 2, y + hh - 1, ww - 4, 1, r, g, b, a);
+}
+
+overt ui_rrect(Canvas c, int x, int y, int ww, int hh, int r, int g, int b) : void {
+	ui_rrect_a(c, x, y, ww, hh, r, g, b, 255);
+}
+
+overt ui_rframe_a(Canvas c, int x, int y, int ww, int hh, int r, int g, int b, int a) : void {
+	c.rect_a(x + 2, y, ww - 4, 1, r, g, b, a);
+	c.rect_a(x + 2, y + hh - 1, ww - 4, 1, r, g, b, a);
+	c.rect_a(x, y + 2, 1, hh - 4, r, g, b, a);
+	c.rect_a(x + ww - 1, y + 2, 1, hh - 4, r, g, b, a);
+	c.rect_a(x + 1, y + 1, 1, 1, r, g, b, a);
+	c.rect_a(x + ww - 2, y + 1, 1, 1, r, g, b, a);
+	c.rect_a(x + 1, y + hh - 2, 1, 1, r, g, b, a);
+	c.rect_a(x + ww - 2, y + hh - 2, 1, 1, r, g, b, a);
+}
+
+overt ui_rframe(Canvas c, int x, int y, int ww, int hh, int r, int g, int b) : void {
+	ui_rframe_a(c, x, y, ww, hh, r, g, b, 255);
+}
+
+overt ui_shadow(Canvas c, int x, int y, int ww, int hh) : void {
+	ui_rrect_a(c, x - 2, y + 6, ww + 4, hh + 2, 0, 0, 0, 32);
+	ui_rrect_a(c, x,     y + 4, ww,     hh,     0, 0, 0, 58);
+	ui_rrect_a(c, x + 1, y + 2, ww,     hh,     0, 0, 0, 72);
+}
+
+// ---------------------------------------------------------------------------
+// text primitives
+// ---------------------------------------------------------------------------
+overt ui_label(Canvas c, string s, int x, int y, int sc, int r, int g, int b) : void {
+	c.text(s, x, y, sc, r, g, b);
+}
+
+overt ui_label_s(Canvas c, string s, int x, int y, int sc, int r, int g, int b) : void {
+	c.text(s, x + 1, y + 1, sc, 0, 0, 0);
+	c.text(s, x, y, sc, r, g, b);
+}
+
+overt ui_label_w(Canvas c, string s, int sc) : int {
+	return c.text_w(s, sc);
+}
+
+overt ui_label_c(Canvas c, string s, int x, int y, int ww, int sc, int r, int g, int b) : void {
+	exists int tw = c.text_w(s, sc);
+	c.text(s, x + (ww - tw) / 2, y, sc, r, g, b);
+}
+
+overt ui_label_cs(Canvas c, string s, int x, int y, int ww, int sc, int r, int g, int b) : void {
+	exists int tw = c.text_w(s, sc);
+	exists int tx = x + (ww - tw) / 2;
+	c.text(s, tx + 1, y + 1, sc, 0, 0, 0);
+	c.text(s, tx, y, sc, r, g, b);
+}
+
+overt ui_num(Canvas c, int v, int x, int y, int sc, int r, int g, int b) : int {
+	exists string t = to_string(v);
+	c.text(t, x, y, sc, r, g, b);
+	exists int tw = c.text_w(t, sc);
+	free(t);
+	return tw;
+}
+
+overt ui_divider(Canvas c, int x, int y, int ww) : void {
+	c.rect_a(x, y, ww, 1, UI_BORD_R, UI_BORD_G, UI_BORD_B, 140);
+	c.rect_a(x, y + 1, ww, 1, 255, 255, 255, 14);
+}
+
+overt ui_badge(Canvas c, string label, int x, int y, int r, int g, int b) : int {
+	exists int tw = c.text_w(label, 2);
+	exists int bw = tw + 14;
+	ui_rrect_a(c, x, y, bw, 18, r, g, b, 52);
+	ui_rframe_a(c, x, y, bw, 18, r, g, b, 180);
+	ui_label_c(c, label, x, y + 4, bw, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	return bw;
+}
+
+// ---------------------------------------------------------------------------
+// panel & header
+// ---------------------------------------------------------------------------
+overt ui_panel(Canvas c, int x, int y, int ww, int hh) : void {
+	if (ui_hit(x, y, ww, hh)) { ui_blocked = true; }
+	ui_shadow(c, x, y, ww, hh);
+	ui_rrect_a(c, x, y, ww, hh, UI_BG_R, UI_BG_G, UI_BG_B, UI_BG_A);
+	c.rect_a(x + 3, y + 1, ww - 6, 1, UI_HI_R, UI_HI_G, UI_HI_B, 34);
+	ui_rframe_a(c, x, y, ww, hh, UI_BORD_R, UI_BORD_G, UI_BORD_B, 210);
+}
+
+overt ui_header(Canvas c, int x, int y, int ww, string title) : int {
+	c.rect_a(x + 2, y + 1, ww - 4, 29, UI_HDR_R, UI_HDR_G, UI_HDR_B, 200);
+	c.rect_a(x + 3, y + 1, ww - 6, 1, UI_HI_R, UI_HI_G, UI_HI_B, 42);
+	c.rect(x + 10, y + 10, 3, 12, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	ui_label_s(c, title, x + 20, y + 11, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	c.rect_a(x + 1, y + 30, ww - 2, 1, UI_BORD_R, UI_BORD_G, UI_BORD_B, 170);
+	return y + 31;
+}
+
+// ---------------------------------------------------------------------------
+// button
+// ---------------------------------------------------------------------------
+overt ui_button_s(Canvas c, int id, int x, int y, int ww, int hh, string label, bool on) : bool {
+	exists bool hover = ui_hit(x, y, ww, hh);
+	if (hover) { ui_hot = id; }
+	exists bool pressed = (ui_down && ui_active == id && hover);
+
+	exists int dy = 0;
+	if (pressed) { dy = 1; }
+
+	if (!pressed) {
+		ui_rrect_a(c, x, y + 2, ww, hh, 0, 0, 0, 85);
+	}
+
+	exists int r = UI_SURF_R;
+	exists int g = UI_SURF_G;
+	exists int b = UI_SURF_B;
+	if (on) { r = 32; g = 92; b = 158; }
+	if (hover && !pressed) { r = r + 14; g = g + 16; b = b + 20; }
+	if (pressed) {
+		r = r - 6; g = g - 6; b = b - 6;
+		if (on) { r = 24; g = 72; b = 128; }
+	}
+
+	ui_rrect(c, x, y + dy, ww, hh, r, g, b);
+	c.rect_a(x + 3, y + dy + 1, ww - 6, 1, UI_HI_R, UI_HI_G, UI_HI_B, 42);
+	if (!pressed) {
+		c.rect_a(x + 2, y + dy + 1, ww - 4, hh / 3, UI_HI_R, UI_HI_G, UI_HI_B, 14);
+	}
+
+	if (on) { ui_rframe(c, x, y + dy, ww, hh, UI_ACC_R, UI_ACC_G, UI_ACC_B); }
+	else if (hover) { ui_rframe(c, x, y + dy, ww, hh, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B); }
+	else { ui_rframe(c, x, y + dy, ww, hh, UI_BORD_R, UI_BORD_G, UI_BORD_B); }
+
+	exists int ty = y + dy + (hh - 10) / 2;
+	if (on || hover) { ui_label_cs(c, label, x, ty, ww, 2, UI_ON_R, UI_ON_G, UI_ON_B); }
+	else { ui_label_cs(c, label, x, ty, ww, 2, UI_TEXT_R, UI_TEXT_G, UI_TEXT_B); }
+
+	exists bool clicked = false;
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { clicked = true; }
+		ui_active = 0;
+	}
+	return clicked;
+}
+
+overt ui_button(Canvas c, int id, int x, int y, int ww, int hh, string label) : bool {
+	return ui_button_s(c, id, x, y, ww, hh, label, false);
+}
+
+// ---------------------------------------------------------------------------
+// slider
+// ---------------------------------------------------------------------------
+overt ui_slider(Canvas c, int id, int x, int y, int ww, int hh,
+                float val, float lo, float hi, string label) : float {
+	exists bool hover = ui_hit(x, y, ww, hh);
+	if (hover) { ui_hot = id; }
+	if (hover && ui_press) { ui_active = id; }
+
+	exists float t = (val - lo) / (hi - lo);
+	if (t < 0.0) { t = 0.0; }
+	if (t > 1.0) { t = 1.0; }
+
+	exists int tx = x + 8;
+	exists int tw = ww - 16;
+	exists int ty = y + hh - 13;
+	ui_rrect(c, tx, ty, tw, 6, 22, 26, 36);
+	c.rect_a(tx + 2, ty + 5, tw - 4, 1, 255, 255, 255, 18);
+
+	exists int kx = tx + to_int(t * to_float(tw));
+	if (kx - tx > 4) {
+		ui_rrect(c, tx, ty, kx - tx, 6, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+		c.rect_a(tx + 2, ty + 1, kx - tx - 4, 1, 255, 255, 255, 80);
+	}
+
+	exists int kr = 6;
+	if (ui_active == id) {
+		c.circle(kx, ty + 3, 10, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+		kr = 7;
+	} else if (hover) {
+		c.circle(kx, ty + 3, 8, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	}
+	c.circle(kx, ty + 3, kr, UI_ON_R, UI_ON_G, UI_ON_B);
+	c.circle(kx, ty + 3, kr - 3, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+
+	ui_label(c, label, x + 8, y + 4, 2, UI_DIM_R, UI_DIM_G, UI_DIM_B);
+
+	exists int q = to_int(val * 100.0 + 0.5);
+	exists string vt = to_string(q / 100);
+	vt += ".";
+	exists string vf = to_string((q % 100) / 10);
+	vt += vf;
+	free(vf);
+	exists int vw = c.text_w(vt, 2);
+	exists int px = x + ww - 8 - vw - 8;
+	ui_rrect_a(c, px, y + 1, vw + 8, 16, UI_ACC_R, UI_ACC_G, UI_ACC_B, 42);
+	ui_rframe_a(c, px, y + 1, vw + 8, 16, UI_ACC_R, UI_ACC_G, UI_ACC_B, 140);
+	c.text(vt, px + 4, y + 4, 2, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B);
+	free(vt);
+
+	if (ui_active == id && ui_down) {
+		exists float nt = to_float(ui_mx - tx) / to_float(tw);
+		if (nt < 0.0) { nt = 0.0; }
+		if (nt > 1.0) { nt = 1.0; }
+		val = lo + nt * (hi - lo);
+	}
+	if (ui_active == id && !ui_down) { ui_active = 0; }
+	return val;
+}
+
+// ---------------------------------------------------------------------------
+// toggle switch & checkbox
+// ---------------------------------------------------------------------------
+overt ui_toggle(Canvas c, int id, int x, int y, string label, bool on) : bool {
+	exists int tw = 34;
+	exists int th = 18;
+	exists bool hover = ui_hit(x, y, tw + 10 + c.text_w(label, 2), th);
+	if (hover) { ui_hot = id; }
+
+	if (on) {
+		ui_rrect(c, x, y, tw, th, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+		ui_rframe_a(c, x, y, tw, th, 255, 255, 255, 70);
+		c.circle(x + tw - 9, y + 9, 6, UI_ON_R, UI_ON_G, UI_ON_B);
+		ui_label(c, label, x + tw + 10, y + 4, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	} else {
+		ui_rrect(c, x, y, tw, th, 44, 52, 68);
+		if (hover) { ui_rframe(c, x, y, tw, th, UI_ACC_R, UI_ACC_G, UI_ACC_B); }
+		else { ui_rframe(c, x, y, tw, th, UI_BORD_R, UI_BORD_G, UI_BORD_B); }
+		c.circle(x + 9, y + 9, 6, 175, 188, 210);
+		ui_label(c, label, x + tw + 10, y + 4, 2, UI_DIM_R, UI_DIM_G, UI_DIM_B);
+	}
+
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { on = !on; }
+		ui_active = 0;
+	}
+	return on;
+}
+
+overt ui_check(Canvas c, int id, int x, int y, string label, bool on) : bool {
+	exists int s = 16;
+	exists bool hover = ui_hit(x, y, s + 8 + c.text_w(label, 2), s);
+	if (hover) { ui_hot = id; }
+
+	if (on) {
+		ui_rrect(c, x, y, s, s, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+		ui_rframe_a(c, x, y, s, s, 255, 255, 255, 90);
+		ui_rrect(c, x + 5, y + 5, s - 10, s - 10, UI_ON_R, UI_ON_G, UI_ON_B);
+		ui_label(c, label, x + s + 8, y + 3, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	} else {
+		ui_rrect(c, x, y, s, s, UI_SURF_R, UI_SURF_G, UI_SURF_B);
+		if (hover) { ui_rframe(c, x, y, s, s, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B); }
+		else { ui_rframe(c, x, y, s, s, UI_BORD_R, UI_BORD_G, UI_BORD_B); }
+		ui_label(c, label, x + s + 8, y + 3, 2, UI_DIM_R, UI_DIM_G, UI_DIM_B);
+	}
+
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { on = !on; }
+		ui_active = 0;
+	}
+	return on;
+}
+
+// ---------------------------------------------------------------------------
+// colour swatch
+// ---------------------------------------------------------------------------
+overt ui_swatch(Canvas c, int id, int x, int y, int s, int r, int g, int b, bool on) : bool {
+	exists bool hover = ui_hit(x, y, s, s);
+	if (hover) { ui_hot = id; }
+	ui_rrect(c, x, y, s, s, r, g, b);
+	if (on) {
+		ui_rframe(c, x - 2, y - 2, s + 4, s + 4, UI_ON_R, UI_ON_G, UI_ON_B);
+		ui_rframe_a(c, x - 3, y - 3, s + 6, s + 6, UI_ACC_R, UI_ACC_G, UI_ACC_B, 190);
+	} else if (hover) {
+		ui_rframe(c, x - 2, y - 2, s + 4, s + 4, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B);
+	} else {
+		ui_rframe_a(c, x, y, s, s, 255, 255, 255, 45);
+	}
+
+	exists bool clicked = false;
+	if (hover && ui_press) { ui_active = id; }
+	if (ui_active == id && !ui_down) {
+		if (hover) { clicked = true; }
+		ui_active = 0;
+	}
+	return clicked;
+}
+
+// ---------------------------------------------------------------------------
+// tooltip
+// ---------------------------------------------------------------------------
+overt ui_set_tip(string s, int x, int y) : void {
+	ui_tip = s;
+	ui_tip_x = x;
+	ui_tip_y = y;
+}
+
+overt ui_shutdown() : void {
+	free(ui_tip);
+	free(ui_clip);
+}
+
+overt ui_end(Canvas c) : void {
+	if (ui_tip.len > 0) {
+		exists int tw = c.text_w(ui_tip, 2);
+		exists int bx = ui_tip_x + 14;
+		exists int by = ui_tip_y + 18;
+		ui_shadow(c, bx, by, tw + 16, 24);
+		ui_rrect_a(c, bx, by, tw + 16, 24, 12, 15, 22, 240);
+		ui_rframe_a(c, bx, by, tw + 16, 24, UI_ACC_R, UI_ACC_G, UI_ACC_B, 170);
+		c.text(ui_tip, bx + 8, by + 7, 2, UI_ON_R, UI_ON_G, UI_ON_B);
+	}
+}
+// ---------------------------------------------------------------------------
+// keyboard helpers
+// ---------------------------------------------------------------------------
+overt ui_key_is(int code) : bool { return ui_key == code; }
+
+// the ASCII character typed this frame, 0 when the key is not a character.
+// Letters come back lowercase from SDL, so shift is folded in here.
+overt ui_typed_char() : int { return ui_char_of(ui_key, ui_shift); }
+
+overt ui_char_of(int k, bool sh) : int {
+	if (k == 0 || k == -1) { return 0; }
+	if (k >= 97 && k <= 122) {
+		if (sh) { return k - 32; }
+		return k;
+	}
+	if (k >= 48 && k <= 57) {
+		if (!sh) { return k; }
+		if (k == 48) { return 41; }   // )
+		if (k == 49) { return 33; }   // !
+		if (k == 50) { return 64; }   // @
+		if (k == 51) { return 35; }   // #
+		if (k == 52) { return 36; }   // $
+		if (k == 53) { return 37; }   // %
+		if (k == 54) { return 94; }   // ^
+		if (k == 55) { return 38; }   // &
+		if (k == 56) { return 42; }   // *
+		return 40;                    // (
+	}
+	if (k >= 1073741913 && k <= 1073741921) { return 49 + (k - 1073741913); }
+	if (k == 1073741922) { return 48; }
+	if (k < 32 || k > 126) { return 0; }
+	if (!sh) { return k; }
+	if (k == 45) { return 95; }    // _
+	if (k == 61) { return 43; }    // +
+	if (k == 91) { return 123; }   // {
+	if (k == 93) { return 125; }   // }
+	if (k == 92) { return 124; }   // |
+	if (k == 59) { return 58; }    // :
+	if (k == 39) { return 34; }    // "
+	if (k == 96) { return 126; }   // ~
+	if (k == 44) { return 60; }    // <
+	if (k == 46) { return 62; }    // >
+	if (k == 47) { return 63; }    // ?
+	return k;
+}
+
+overt ui_focused() : int { return ui_active; }
+
+overt ui_blur() : void {
+	ui_active = 0;
+	ui_sel = -1;
+}
+
+// ---------------------------------------------------------------------------
+// clipboard - xclip / wl-copy when there is a display, internal buffer always
+// ---------------------------------------------------------------------------
+overt ui_shell_quote(string s) : string {
+	exists string out = "'";
+	exists int i = 0;
+	while (i < s.len) {
+		exists string ch = s.substr(i, i + 1);
+		if (ch == "'") { out += "'\\''"; }
+		else { out += ch; }
+		free(ch);
+		i = i + 1;
+	}
+	out += "'";
+	return out;
+}
+
+overt ui_clip_set(string s) : void {
+	ui_clip = s;
+	exists string q = ui_shell_quote(s);
+	exists string w = env("WAYLAND_DISPLAY");
+	exists string cmd = "";
+	if (w.len > 0 && env("DISPLAY").len == 0) {
+		cmd = "{ printf '%s' " + q + " | wl-copy; } 2>/dev/null || printf '%s' " + q + " | xclip -selection clipboard";
+	} else {
+		cmd = "{ printf '%s' " + q + " | xclip -selection clipboard; } 2>/dev/null || printf '%s' " + q + " | wl-copy";
+	}
+	free(w);
+	exists string r = exec(cmd);
+	free(r);
+	free(cmd);
+	free(q);
+}
+
+overt ui_clip_get() : string {
+	exists string w = env("WAYLAND_DISPLAY");
+	exists string d = env("DISPLAY");
+	exists string cmd = "{ timeout 1 xclip -selection clipboard -o 2>/dev/null; } || { timeout 1 wl-paste -n 2>/dev/null; }";
+	if (w.len > 0 && d.len == 0) {
+		cmd = "{ timeout 1 wl-paste -n 2>/dev/null; } || { timeout 1 xclip -selection clipboard -o 2>/dev/null; }";
+	}
+	free(w);
+	free(d);
+	exists string o = exec(cmd);
+	free(cmd);
+	if (o.len == 0) {
+		free(o);
+		return ui_clip.copy();
+	}
+	ui_clip = o;
+	free(o);
+	return ui_clip.copy();
+}
+
+// ---------------------------------------------------------------------------
+// text field
+// ---------------------------------------------------------------------------
+// s with [a, b) cut out and mid dropped in. Returns a fresh owned string.
+overt ui_splice(string s, int a, int b, string mid) : string {
+	if (a < 0) { a = 0; }
+	if (b < a) { b = a; }
+	if (b > s.len) { b = s.len; }
+	if (a > s.len) { a = s.len; }
+	exists string pre = s.substr(0, a);
+	exists string post = s.substr(b, s.len);
+	exists string out = pre + mid + post;
+	free(pre);
+	free(post);
+	return out;
+}
+
+// Apply one key to the string in the focused field. Updates ui_caret and
+// ui_sel, and returns a fresh owned string (the caller frees the old one).
+overt ui_edit(string cur, int k, bool shift, bool ctrl) : string {
+	exists string out = cur.copy();
+	exists int a = ui_caret;
+	exists int b = ui_caret;
+	if (ui_sel >= 0 && ui_sel != ui_caret) {
+		if (ui_sel < ui_caret) { a = ui_sel; b = ui_caret; }
+		else { a = ui_caret; b = ui_sel; }
+	}
+	exists bool sel = (a != b);
+
+	if (ctrl) {
+		exists int lk = k;
+		if (lk >= 65 && lk <= 90) { lk = lk + 32; }
+		if (lk == 97) {                  // ctrl+a select all
+			ui_sel = 0;
+			ui_caret = out.len;
+		} else if (lk == 99) {           // ctrl+c copy
+			if (sel) {
+				exists string piece = out.substr(a, b);
+				ui_clip_set(piece);
+				free(piece);
+			}
+		} else if (lk == 120) {          // ctrl+x cut
+			if (sel) {
+				exists string piece = out.substr(a, b);
+				ui_clip_set(piece);
+				free(piece);
+				exists string nt = ui_splice(out, a, b, "");
+				free(out);
+				out = nt;
+				ui_caret = a;
+				ui_sel = -1;
+			}
+		} else if (lk == 118) {          // ctrl+v paste
+			exists string p = ui_clip_get();
+			exists int plen = p.len;
+			exists string nt = ui_splice(out, a, b, p);
+			free(p);
+			free(out);
+			out = nt;
+			ui_caret = a + plen;
+			ui_sel = -1;
+		}
+		return out;
+	}
+
+	if (k == UI_K_LEFT) {
+		if (sel && !shift) { ui_caret = a; ui_sel = -1; }
+		else {
+			if (shift && ui_sel < 0) { ui_sel = ui_caret; }
+			if (ui_caret > 0) { ui_caret = ui_caret - 1; }
+			if (!shift) { ui_sel = -1; }
+		}
+	} else if (k == UI_K_RIGHT) {
+		if (sel && !shift) { ui_caret = b; ui_sel = -1; }
+		else {
+			if (shift && ui_sel < 0) { ui_sel = ui_caret; }
+			if (ui_caret < out.len) { ui_caret = ui_caret + 1; }
+			if (!shift) { ui_sel = -1; }
+		}
+	} else if (k == UI_K_HOME) {
+		ui_caret = 0;
+		ui_sel = -1;
+	} else if (k == UI_K_END) {
+		ui_caret = out.len;
+		ui_sel = -1;
+	} else if (k == UI_K_BACKSPACE) {
+		if (sel) {
+			exists string nt = ui_splice(out, a, b, "");
+			free(out);
+			out = nt;
+			ui_caret = a;
+			ui_sel = -1;
+		} else if (ui_caret > 0) {
+			exists string nt = ui_splice(out, ui_caret - 1, ui_caret, "");
+			free(out);
+			out = nt;
+			ui_caret = ui_caret - 1;
+		}
+	} else if (k == UI_K_DELETE) {
+		if (sel) {
+			exists string nt = ui_splice(out, a, b, "");
+			free(out);
+			out = nt;
+			ui_caret = a;
+			ui_sel = -1;
+		} else if (ui_caret < out.len) {
+			exists string nt = ui_splice(out, ui_caret, ui_caret + 1, "");
+			free(out);
+			out = nt;
+		}
+	} else {
+		exists int ch = ui_char_of(k, shift);
+		if (ch != 0) {
+			exists string one = char(ch);
+			exists string nt = ui_splice(out, a, b, one);
+			free(one);
+			free(out);
+			out = nt;
+			ui_caret = a + 1;
+			ui_sel = -1;
+		}
+	}
+	return out;
+}
+
+overt ui_input(Canvas c, int id, int x, int y, int ww, int hh, string text, string hint) : string {
+	exists string cur = text.copy();
+	exists bool hover = ui_hit(x, y, ww, hh);
+	if (hover) { ui_hot = id; ui_blocked = true; }
+
+	if (ui_press) {
+		if (hover) {
+			if (ui_active != id) { ui_caret = cur.len; ui_sel = -1; }
+			ui_active = id;
+		} else if (ui_active == id) {
+			ui_active = 0;
+			ui_sel = -1;
+		}
+	}
+
+	exists bool focus = (ui_active == id);
+	if (ui_caret > cur.len) { ui_caret = cur.len; }
+	if (ui_caret < 0) { ui_caret = 0; }
+	if (ui_sel > cur.len) { ui_sel = cur.len; }
+	if (ui_sel < -1) { ui_sel = -1; }
+
+	if (focus && ui_key != 0 && ui_key != -1) {
+		exists string nt = ui_edit(cur, ui_key, ui_shift, ui_ctrl);
+		free(cur);
+		cur = nt;
+		free(nt);
+	}
+
+	// ---- paint -------------------------------------------------------------
+	exists int sc = 2;
+	if (focus) {
+		ui_rrect_a(c, x, y, ww, hh, 26, 32, 44, 255);
+		ui_rframe(c, x, y, ww, hh, UI_ACC_R, UI_ACC_G, UI_ACC_B);
+	} else if (hover) {
+		ui_rrect_a(c, x, y, ww, hh, 26, 32, 44, 255);
+		ui_rframe(c, x, y, ww, hh, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B);
+	} else {
+		ui_rrect_a(c, x, y, ww, hh, 20, 25, 35, 255);
+		ui_rframe(c, x, y, ww, hh, UI_BORD_R, UI_BORD_G, UI_BORD_B);
+	}
+	c.rect_a(x + 3, y + 1, ww - 6, 1, UI_HI_R, UI_HI_G, UI_HI_B, 26);
+
+	exists int ty = y + (hh - sc * 5) / 2;
+
+	if (cur.len == 0 && !focus) {
+		ui_label(c, hint, x + 8, ty, sc, UI_DIM_R, UI_DIM_G, UI_DIM_B);
+	} else {
+		exists string pre = cur.substr(0, ui_caret);
+		exists int cxp = x + 8 + c.text_w(pre, sc);
+		free(pre);
+		exists int off = 0;
+		if (cxp > x + ww - 8) { off = cxp - (x + ww - 8); }
+
+		if (ui_sel >= 0 && ui_sel != ui_caret) {
+			exists int sa = ui_sel;
+			exists int sb = ui_caret;
+			if (sa > sb) { exists int tmp = sa; sa = sb; sb = tmp; }
+			exists string sp = cur.substr(0, sa);
+			exists string sq = cur.substr(0, sb);
+			exists int sx1 = x + 8 + c.text_w(sp, sc) - off;
+			exists int sx2 = x + 8 + c.text_w(sq, sc) - off;
+			free(sp);
+			free(sq);
+			if (sx2 > x + 4 && sx1 < x + ww - 4) {
+				c.rect_a(sx1, ty - 2, sx2 - sx1, sc * 5 + 4, UI_ACC_R, UI_ACC_G, UI_ACC_B, 90);
+			}
+		}
+
+		ui_label(c, cur, x + 8 - off, ty, sc, UI_ON_R, UI_ON_G, UI_ON_B);
+
+		if (focus && (c.now() / 500) % 2 == 0) {
+			c.rect(cxp - off, ty - 2, 1, sc * 5 + 4, UI_ACC2_R, UI_ACC2_G, UI_ACC2_B);
+		}
+	}
+
+	return cur;
+}
