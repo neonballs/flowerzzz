@@ -2031,6 +2031,22 @@ STDLIB = {
     'gfx_present': {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_present()'},
     'gfx_now':     {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_now()'},
     'gfx_us':      {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_us()'},
+    'gfx_paint_cam':   {'args': [('int',), ('int',), ('float',), ('array', ('float',))],
+                        'ret': ('void',),
+                        'tmpl': 'fz_gfx_paint_cam(%s, %s, %s, %s)'},
+    'gfx_paint_light': {'args': [('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('int',), ('float',)],
+                        'ret': ('void',),
+                        'tmpl': 'fz_gfx_paint_light(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
+    'gfx_paint_shadow': {'args': [('int',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',), ('float',)],
+                        'ret': ('void',),
+                        'tmpl': 'fz_gfx_paint_shadow(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'},
+    'gfx_paint_begin': {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_paint_begin()'},
+    'gfx_paint_add':   {'args': [('array', ('float',)), ('array', ('int',)),
+                                 ('array', ('int',)), ('array', ('float',))],
+                        'ret': ('void',),
+                        'tmpl': 'fz_gfx_paint_add(%s, %s, %s, %s)'},
+    'gfx_paint_run':   {'args': [('int',)], 'ret': ('void',),
+                        'tmpl': 'fz_gfx_paint_run(%s)'},
     'gfx_triq_worker_begin': {'args': [], 'ret': ('int',), 'tmpl': 'fz_gfx_triq_worker_begin()'},
     'gfx_triq_worker_end':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_gfx_triq_worker_end()'},
     'gfx_delay':   {'args': [('int',)], 'ret': ('void',), 'tmpl': 'fz_gfx_delay(%s)'},
@@ -7842,7 +7858,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.8.2'
+VERSION = '7.8.5'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

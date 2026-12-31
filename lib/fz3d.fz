@@ -2096,10 +2096,49 @@ overt skeleton Renderer {
 	// 1080p window only pays for 540p of post work and there is no GPU->CPU
 	// readback per frame.  Call it right before fb_flush().
 
+	// --- CPU paint: one job per visible entity, run as one band pass ---
+	//
+	// Everything the per-triangle maths needs goes into the runtime once per
+	// frame; after that the whole scene is emitted in C, split across the
+	// band pool.  paint_add() queues one entity, paint_run() flushes.
+	overt paint_setup() : void {
+		gfx_paint_cam(my.width, my.height, my.fov, my.inv_view.m);
+		gfx_paint_light(
+			my.up_view.x, my.up_view.y, my.up_view.z,
+			my.light_view.x, my.light_view.y, my.light_view.z,
+			my.fill_view.x, my.fill_view.y, my.fill_view.z,
+			my.amb_sky_r, my.amb_sky_g, my.amb_sky_b,
+			my.amb_gnd_r, my.amb_gnd_g, my.amb_gnd_b,
+			my.key, my.fill, my.spec, my.spec_pow, my.exposure);
+		exists int lit = 0;
+		if (my.shadow_ready && (my.shadows || my.ao)) { lit = 1; }
+		gfx_paint_shadow(lit,
+			my.shadow_offset, my.sh_texel, my.shadow_bias,
+			to_float(my.shadow_res), my.sh_inv,
+			my.sh_cx, my.sh_cy, my.sh_cz,
+			my.sh_rx, my.sh_ry, my.sh_rz,
+			my.sh_ux, my.sh_uy, my.sh_uz,
+			my.sh_lx, my.sh_ly, my.sh_lz);
+		gfx_paint_begin();
+	}
+
+	overt paint_add(Mesh mesh, Mat4 mv) : void {
+		gfx_paint_add(mesh.verts, mesh.tris, mesh.colors, mv.m);
+	}
+
+	overt paint_run() : void {
+		gfx_paint_run(my.threads);
+	}
+
 	overt post_fx(float vig, float contrast, float sat, float bloom_amt) : void {
 		my.flush_tris();
 		gfx_post_fb(my.fb, my.width, my.height, vig, contrast, sat, bloom_amt);
 	}
+
+	// Set keep_fb = true to keep a copy of the presented frame in fb_last.
+	// Costs one full-frame copy per flush, so it is off by default.
+	overt bool keep_fb;
+	overt int[] fb_last;
 
 	overt fb_flush() : void {
 		my.flush_tris();
@@ -2108,6 +2147,7 @@ overt skeleton Renderer {
 		if (my.probe_x >= 0 && my.probe_y >= 0) {
 			my.probe_rgb = my.pixel_at(my.probe_x, my.probe_y);
 		}
+		if (my.keep_fb) { my.fb_last = my.fb.copy(); }
 		gfx_blit(my.fb, my.width, my.height);
 		my.fb.fill(0);
 	}
@@ -2492,6 +2532,28 @@ overt skeleton Entity3D {
 
 	// Draws a mesh through this entity's transform, using a view matrix the
 	// caller already built (cam.view()).  Allocates nothing at all.
+	// Same matrix as draw_view, but the mesh goes on the paint list instead
+	// of through the per-triangle loop here.
+	overt queue_view(Renderer ren, Mesh mesh, Mat4 view) : void {
+		my.update_matrix();
+		for (exists int r = 0; r < 4; r++) {
+			for (exists int c = 0; c < 4; c++) {
+				exists float sum = 0.0;
+				for (exists int k = 0; k < 4; k++) {
+					sum = sum + view.m[r * 4 + k] * my.mat.m[k * 4 + c];
+				}
+				my.mv.m[r * 4 + c] = sum;
+			}
+		}
+		ren.paint_add(mesh, my.mv);
+	}
+
+	overt queue(Renderer ren, Mesh mesh, Camera3D cam) : void {
+		cam.update_view();
+		ren.set_view_light(cam.view_mat);
+		my.queue_view(ren, mesh, cam.view_mat);
+	}
+
 	overt draw_view(Renderer ren, Mesh mesh, Mat4 view) : void {
 		my.update_matrix();
 		// Indexed through the fields on purpose: assigning an array to a

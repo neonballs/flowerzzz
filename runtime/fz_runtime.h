@@ -3071,8 +3071,12 @@ typedef struct FzTri {
 #define FZ_TQ_SLOTS 64
 typedef struct { FzTri *d; int n, cap; } FzTqSlot;
 static FzTqSlot fz_tq_slots[FZ_TQ_SLOTS];
-static _Thread_local int fz_tq_slot = 0;
+/* -1 = "never claimed": fz_tq_push falls back to slot 0 so the main thread
+   works without calling begin().  A pool worker claims a slot once, on its
+   first frame, and keeps it for the life of the process. */
+static _Thread_local int fz_tq_slot = -1;
 static int fz_tq_nslot = 1;
+static int fz_tq_next = 1;
 
 static int fz_tq_total(void) {
     int i, t = 0;
@@ -3594,7 +3598,8 @@ static void fz_lgrid_band(int band, int bands) {
 }
 
 static FzTri *fz_tq_push(void) {
-    FzTqSlot *q = &fz_tq_slots[fz_tq_slot];
+    int sl = fz_tq_slot;
+    FzTqSlot *q = &fz_tq_slots[sl < 0 ? 0 : sl];
     if (q->n >= q->cap) {
         int nc = q->cap ? q->cap * 2 : 1024;
         FzTri *p = (FzTri *)realloc(q->d, (size_t)nc * sizeof(FzTri));
@@ -3608,14 +3613,19 @@ static FzTri *fz_tq_push(void) {
 /* Called on a pool worker before it paints; gives the thread its own queue.
    The main thread keeps slot 0. */
 static int fz_gfx_triq_worker_begin(void) {
-    static int next = 1;
-    int s = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
-    if (s >= FZ_TQ_SLOTS) s = 0;
-    fz_tq_slot = s;
-    if (s + 1 > fz_tq_nslot) fz_tq_nslot = s + 1;
-    return s;
+    if (fz_tq_slot < 0) {
+        int s = __atomic_fetch_add(&fz_tq_next, 1, __ATOMIC_RELAXED);
+        if (s >= FZ_TQ_SLOTS) s = 0;
+        fz_tq_slot = s;
+        int cur = fz_tq_nslot;
+        while (s + 1 > cur &&
+               !__atomic_compare_exchange_n(&fz_tq_nslot, &cur, s + 1, 0,
+                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { }
+    }
+    return fz_tq_slot;
 }
-static void fz_gfx_triq_worker_end(void) { fz_tq_slot = 0; }
+/* The slot is kept, not released: the thread owns it for good. */
+static void fz_gfx_triq_worker_end(void) { }
 
 static void fz_gfx_triq_flat(double x0, double y0, double z0,
                              double x1, double y1, double z1,
@@ -3643,6 +3653,371 @@ static void fz_gfx_triq_flat(double x0, double y0, double z0,
     t->miny = ly; t->maxy = hy;
 }
 
+
+/* ---- paint: CPU geometry emission --------------------------------------
+   The fz-level render_mesh/clip_and_draw_tri/project_and_draw_tri/shade_rgb
+   path, ported to C.  Same maths, same order of operations, but the loop is
+   fanned out over the band pool: fz pushes one job per visible entity, then
+   one call runs them all.  Each worker appends into its own triangle queue
+   (fz_tq_slot), so no locking and no merge. */
+
+typedef struct { double x, y, z; } FzP3;
+
+typedef struct {
+    /* camera */
+    int    w, h;
+    double fov;
+    double inv[12];             /* inverse view, 3x4 row major */
+    /* shading */
+    double uvx, uvy, uvz;       /* up, in view space */
+    double lvx, lvy, lvz;       /* key light, view space */
+    double fvx, fvy, fvz;       /* fill light, view space */
+    double asr, asg, asb;       /* ambient sky */
+    double agr, agg, agb;       /* ambient ground */
+    double key, fill, spec, exposure;
+    int    spec_pow;
+    /* shadow */
+    int    lit;                 /* shadow_ready && (shadows || ao) */
+    double shadow_offset, sh_texel, shadow_bias;
+    double sh_res, sh_inv;
+    double sh_cx, sh_cy, sh_cz;
+    double sh_rx, sh_ry, sh_rz;
+    double sh_ux, sh_uy, sh_uz;
+    double sh_lx, sh_ly, sh_lz;
+} FzPaint;
+
+static FzPaint fz_pt;
+
+typedef struct {
+    const double *verts; int nverts;
+    const int    *tris;  int ntris;
+    const int    *colors; int ncolors;
+    double mv[12];
+} FzPaintJob;
+
+static FzPaintJob *fz_pj = NULL;
+static int fz_pj_n = 0, fz_pj_cap = 0;
+
+static void fz_gfx_paint_cam(int w, int h, double fov, FzFloatArr *inv) {
+    int i;
+    fz_pt.w = w; fz_pt.h = h; fz_pt.fov = fov;
+    for (i = 0; i < 12 && inv && inv->d && i < inv->len; i++) fz_pt.inv[i] = inv->d[i];
+}
+
+static void fz_gfx_paint_light(double uvx, double uvy, double uvz,
+                               double lvx, double lvy, double lvz,
+                               double fvx, double fvy, double fvz,
+                               double asr, double asg, double asb,
+                               double agr, double agg, double agb,
+                               double key, double fill, double spec,
+                               int spec_pow, double exposure) {
+    fz_pt.uvx = uvx; fz_pt.uvy = uvy; fz_pt.uvz = uvz;
+    fz_pt.lvx = lvx; fz_pt.lvy = lvy; fz_pt.lvz = lvz;
+    fz_pt.fvx = fvx; fz_pt.fvy = fvy; fz_pt.fvz = fvz;
+    fz_pt.asr = asr; fz_pt.asg = asg; fz_pt.asb = asb;
+    fz_pt.agr = agr; fz_pt.agg = agg; fz_pt.agb = agb;
+    fz_pt.key = key; fz_pt.fill = fill; fz_pt.spec = spec;
+    fz_pt.spec_pow = spec_pow; fz_pt.exposure = exposure;
+}
+
+static void fz_gfx_paint_shadow(int lit, double offset, double texel,
+                                double bias, double res, double inv,
+                                double cx, double cy, double cz,
+                                double rx, double ry, double rz,
+                                double ux, double uy, double uz,
+                                double lx, double ly, double lz) {
+    fz_pt.lit = lit;
+    fz_pt.shadow_offset = offset; fz_pt.sh_texel = texel;
+    fz_pt.shadow_bias = bias; fz_pt.sh_res = res; fz_pt.sh_inv = inv;
+    fz_pt.sh_cx = cx; fz_pt.sh_cy = cy; fz_pt.sh_cz = cz;
+    fz_pt.sh_rx = rx; fz_pt.sh_ry = ry; fz_pt.sh_rz = rz;
+    fz_pt.sh_ux = ux; fz_pt.sh_uy = uy; fz_pt.sh_uz = uz;
+    fz_pt.sh_lx = lx; fz_pt.sh_ly = ly; fz_pt.sh_lz = lz;
+}
+
+/* Hemisphere ambient + one key + one fill + Blinn-Phong specular. */
+static void fz_paint_shade(double nx, double ny, double nz,
+                           double *sh_r, double *sh_g, double *sh_b,
+                           double *sh_spec) {
+    /* hemisphere: 1 facing straight up, 0 facing straight down */
+    double t = (nx * fz_pt.uvx + ny * fz_pt.uvy + nz * fz_pt.uvz) * 0.5 + 0.5;
+    double ar, ag, ab, dl, df, lit, sp;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    ar = fz_pt.agr + (fz_pt.asr - fz_pt.agr) * t;
+    ag = fz_pt.agg + (fz_pt.asg - fz_pt.agg) * t;
+    ab = fz_pt.agb + (fz_pt.asb - fz_pt.agb) * t;
+
+    dl = nx * fz_pt.lvx + ny * fz_pt.lvy + nz * fz_pt.lvz;
+    if (dl < 0.0) dl = 0.0;
+    df = nx * fz_pt.fvx + ny * fz_pt.fvy + nz * fz_pt.fvz;
+    if (df < 0.0) df = 0.0;
+
+    lit = fz_pt.key * dl + fz_pt.fill * df;
+
+    /* Blinn-Phong: the camera looks down +Z, so the vector from the surface
+       back to the eye is (0, 0, -1) and the half vector is light - (0,0,1). */
+    sp = 0.0;
+    if (fz_pt.spec > 0.0 && dl > 0.0) {
+        double hx = fz_pt.lvx;
+        double hy = fz_pt.lvy;
+        double hz = fz_pt.lvz - 1.0;
+        double hl = sqrt(hx * hx + hy * hy + hz * hz);
+        if (hl > 0.0000001) {
+            double nh = (nx * hx + ny * hy + nz * hz) / hl;
+            if (nh > 0.0) {
+                double p = 1.0;
+                int k = 0;
+                while (k < fz_pt.spec_pow) { p = p * nh; k++; }
+                sp = fz_pt.spec * p;
+            }
+        }
+    }
+
+    *sh_r = (ar + lit) * fz_pt.exposure;
+    *sh_g = (ag + lit) * fz_pt.exposure;
+    *sh_b = (ab + lit) * fz_pt.exposure;
+    *sh_spec = sp * fz_pt.exposure;
+}
+
+static FzP3 fz_paint_near(FzP3 a, FzP3 b, double nz) {
+    double t = (nz - a.z) / (b.z - a.z);
+    FzP3 r;
+    r.x = a.x + t * (b.x - a.x);
+    r.y = a.y + t * (b.y - a.y);
+    r.z = nz;
+    return r;
+}
+
+/* project_and_draw_tri: view-space triangle -> screen coords + light-space
+   coords -> queue. */
+static void fz_paint_project(FzP3 a, FzP3 b, FzP3 c, int r, int g, int bl,
+                             double wnx, double wny, double wnz, double bias) {
+    double half_w = (double)fz_pt.w * 0.5;
+    double half_h = (double)fz_pt.h * 0.5;
+    double aspect = (double)fz_pt.w / (double)fz_pt.h;
+    double pf = fz_pt.fov / aspect;
+    double sx0, sy0, sx1, sy1, sx2, sy2;
+    double lx0 = 0.0, ly0 = 0.0, ld0 = 0.0;
+    double lx1 = 0.0, ly1 = 0.0, ld1 = 0.0;
+    double lx2 = 0.0, ly2 = 0.0, ld2 = 0.0;
+
+    sx0 = (a.x * pf / a.z + 1.0) * half_w;
+    sy0 = (1.0 - a.y * fz_pt.fov / a.z) * half_h;
+    sx1 = (b.x * pf / b.z + 1.0) * half_w;
+    sy1 = (1.0 - b.y * fz_pt.fov / b.z) * half_h;
+    sx2 = (c.x * pf / c.z + 1.0) * half_w;
+    sy2 = (1.0 - c.y * fz_pt.fov / c.z) * half_h;
+
+    if (fz_pt.lit) {
+        double off = fz_pt.shadow_offset * fz_pt.sh_texel;
+        double onx = wnx * off, ony = wny * off, onz = wnz * off;
+        double fres = fz_pt.sh_res;
+        double inv = fz_pt.sh_inv * 0.5 * fres;
+        double hf = 0.5 * fres;
+        double dx, dy, dz, wx, wy, wz;
+        const double *iv = fz_pt.inv;
+
+        wx = iv[0] * a.x + iv[1] * a.y + iv[2] * a.z + iv[3] + onx;
+        wy = iv[4] * a.x + iv[5] * a.y + iv[6] * a.z + iv[7] + ony;
+        wz = iv[8] * a.x + iv[9] * a.y + iv[10] * a.z + iv[11] + onz;
+        dx = wx - fz_pt.sh_cx; dy = wy - fz_pt.sh_cy; dz = wz - fz_pt.sh_cz;
+        lx0 = (dx * fz_pt.sh_rx + dy * fz_pt.sh_ry + dz * fz_pt.sh_rz) * inv + hf;
+        ly0 = (dx * fz_pt.sh_ux + dy * fz_pt.sh_uy + dz * fz_pt.sh_uz) * inv + hf;
+        ld0 = dx * fz_pt.sh_lx + dy * fz_pt.sh_ly + dz * fz_pt.sh_lz;
+
+        wx = iv[0] * b.x + iv[1] * b.y + iv[2] * b.z + iv[3] + onx;
+        wy = iv[4] * b.x + iv[5] * b.y + iv[6] * b.z + iv[7] + ony;
+        wz = iv[8] * b.x + iv[9] * b.y + iv[10] * b.z + iv[11] + onz;
+        dx = wx - fz_pt.sh_cx; dy = wy - fz_pt.sh_cy; dz = wz - fz_pt.sh_cz;
+        lx1 = (dx * fz_pt.sh_rx + dy * fz_pt.sh_ry + dz * fz_pt.sh_rz) * inv + hf;
+        ly1 = (dx * fz_pt.sh_ux + dy * fz_pt.sh_uy + dz * fz_pt.sh_uz) * inv + hf;
+        ld1 = dx * fz_pt.sh_lx + dy * fz_pt.sh_ly + dz * fz_pt.sh_lz;
+
+        wx = iv[0] * c.x + iv[1] * c.y + iv[2] * c.z + iv[3] + onx;
+        wy = iv[4] * c.x + iv[5] * c.y + iv[6] * c.z + iv[7] + ony;
+        wz = iv[8] * c.x + iv[9] * c.y + iv[10] * c.z + iv[11] + onz;
+        dx = wx - fz_pt.sh_cx; dy = wy - fz_pt.sh_cy; dz = wz - fz_pt.sh_cz;
+        lx2 = (dx * fz_pt.sh_rx + dy * fz_pt.sh_ry + dz * fz_pt.sh_rz) * inv + hf;
+        ly2 = (dx * fz_pt.sh_ux + dy * fz_pt.sh_uy + dz * fz_pt.sh_uz) * inv + hf;
+        ld2 = dx * fz_pt.sh_lx + dy * fz_pt.sh_ly + dz * fz_pt.sh_lz;
+    }
+
+    {
+        double area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+        if (area < 0.0001 && area > -0.0001) return;
+    }
+
+    fz_gfx_triq_flat(sx0, sy0, a.z, sx1, sy1, b.z, sx2, sy2, c.z,
+                     lx0, ly0, ld0, lx1, ly1, ld1, lx2, ly2, ld2,
+                     r, g, bl, bias);
+}
+
+/* clip_and_draw_tri: near-plane clip, then project each piece. */
+static void fz_paint_clip(FzP3 v0, FzP3 v1, FzP3 v2, int br, int bg, int bb) {
+    const double near_z = 0.2;
+    int in0 = v0.z >= near_z, in1 = v1.z >= near_z, in2 = v2.z >= near_z;
+    double ax, ay, az, bx, by, bz, nx, ny, nz, nlen;
+    double sh_r, sh_g, sh_b, sh_spec, tr, tg, tb;
+    int r, g, b;
+    double wnx, wny, wnz, dl, adl, sq, bias;
+
+    if (!in0 && !in1 && !in2) return;
+
+    ax = v1.x - v0.x; ay = v1.y - v0.y; az = v1.z - v0.z;
+    bx = v2.x - v0.x; by = v2.y - v0.y; bz = v2.z - v0.z;
+    nx = ay * bz - az * by;
+    ny = az * bx - ax * bz;
+    nz = ax * by - ay * bx;
+
+    nlen = sqrt(nx * nx + ny * ny + nz * nz);
+    if (nlen < 0.0000001) return;
+    nx = nx / nlen; ny = ny / nlen; nz = nz / nlen;
+
+    if (nx * v0.x + ny * v0.y + nz * v0.z >= 0.0) return;
+
+    fz_paint_shade(nx, ny, nz, &sh_r, &sh_g, &sh_b, &sh_spec);
+
+    tr = (double)br * sh_r + sh_spec * 255.0;
+    tg = (double)bg * sh_g + sh_spec * 255.0;
+    tb = (double)bb * sh_b + sh_spec * 255.0;
+    r = (int)tr; g = (int)tg; b = (int)tb;
+    if (r < 0) r = 0; if (r > 255) r = 255;
+    if (g < 0) g = 0; if (g > 255) g = 255;
+    if (b < 0) b = 0; if (b > 255) b = 255;
+
+    /* shadow bias for this face: edge-on to the light needs more slack,
+       and one shadow-map texel of depth is the floor */
+    wnx = fz_pt.inv[0] * nx + fz_pt.inv[1] * ny + fz_pt.inv[2] * nz;
+    wny = fz_pt.inv[4] * nx + fz_pt.inv[5] * ny + fz_pt.inv[6] * nz;
+    wnz = fz_pt.inv[8] * nx + fz_pt.inv[9] * ny + fz_pt.inv[10] * nz;
+    dl = wnx * fz_pt.sh_lx + wny * fz_pt.sh_ly + wnz * fz_pt.sh_lz;
+    adl = dl < 0.0 ? -dl : dl;
+    if (adl < 0.15) adl = 0.15;
+    sq = 1.0 - dl * dl;
+    if (sq < 0.0) sq = 0.0;
+    bias = fz_pt.shadow_bias + fz_pt.sh_texel * sqrt(sq) / adl;
+
+    if (in0 && in1 && in2) {
+        fz_paint_project(v0, v1, v2, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (in0 && !in1 && !in2) {
+        FzP3 p1 = fz_paint_near(v0, v1, near_z);
+        FzP3 p2 = fz_paint_near(v0, v2, near_z);
+        fz_paint_project(v0, p1, p2, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (in1 && !in0 && !in2) {
+        FzP3 p0 = fz_paint_near(v1, v0, near_z);
+        FzP3 p2 = fz_paint_near(v1, v2, near_z);
+        fz_paint_project(p0, v1, p2, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (in2 && !in0 && !in1) {
+        FzP3 p0 = fz_paint_near(v2, v0, near_z);
+        FzP3 p1 = fz_paint_near(v2, v1, near_z);
+        fz_paint_project(p0, p1, v2, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (!in0 && in1 && in2) {
+        FzP3 p01 = fz_paint_near(v0, v1, near_z);
+        FzP3 p02 = fz_paint_near(v0, v2, near_z);
+        fz_paint_project(p01, v1, v2, r, g, b, wnx, wny, wnz, bias);
+        fz_paint_project(p01, v2, p02, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (!in1 && in0 && in2) {
+        FzP3 p10 = fz_paint_near(v1, v0, near_z);
+        FzP3 p12 = fz_paint_near(v1, v2, near_z);
+        fz_paint_project(v0, p10, p12, r, g, b, wnx, wny, wnz, bias);
+        fz_paint_project(v0, p12, v2, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+    if (!in2 && in0 && in1) {
+        FzP3 p20 = fz_paint_near(v2, v0, near_z);
+        FzP3 p21 = fz_paint_near(v2, v1, near_z);
+        fz_paint_project(v0, v1, p21, r, g, b, wnx, wny, wnz, bias);
+        fz_paint_project(v0, p21, p20, r, g, b, wnx, wny, wnz, bias);
+        return;
+    }
+}
+
+static void fz_paint_mesh(const double *verts, int nverts,
+                          const int *tris, int ntris,
+                          const int *colors, int ncolors,
+                          const double *mv) {
+    double m0 = mv[0], m1 = mv[1], m2 = mv[2], m3 = mv[3];
+    double m4 = mv[4], m5 = mv[5], m6 = mv[6], m7 = mv[7];
+    double m8 = mv[8], m9 = mv[9], m10 = mv[10], m11 = mv[11];
+    int t;
+    for (t = 0; t < ntris; t++) {
+        int i0 = tris[t * 3] * 3, i1 = tris[t * 3 + 1] * 3, i2 = tris[t * 3 + 2] * 3;
+        FzP3 a, b, c;
+        if (i0 < 0 || i0 + 2 >= nverts) continue;
+        if (i1 < 0 || i1 + 2 >= nverts) continue;
+        if (i2 < 0 || i2 + 2 >= nverts) continue;
+        if (t * 3 + 2 >= ncolors) break;
+        a.x = m0 * verts[i0] + m1 * verts[i0 + 1] + m2 * verts[i0 + 2] + m3;
+        a.y = m4 * verts[i0] + m5 * verts[i0 + 1] + m6 * verts[i0 + 2] + m7;
+        a.z = m8 * verts[i0] + m9 * verts[i0 + 1] + m10 * verts[i0 + 2] + m11;
+        b.x = m0 * verts[i1] + m1 * verts[i1 + 1] + m2 * verts[i1 + 2] + m3;
+        b.y = m4 * verts[i1] + m5 * verts[i1 + 1] + m6 * verts[i1 + 2] + m7;
+        b.z = m8 * verts[i1] + m9 * verts[i1 + 1] + m10 * verts[i1 + 2] + m11;
+        c.x = m0 * verts[i2] + m1 * verts[i2 + 1] + m2 * verts[i2 + 2] + m3;
+        c.y = m4 * verts[i2] + m5 * verts[i2 + 1] + m6 * verts[i2 + 2] + m7;
+        c.z = m8 * verts[i2] + m9 * verts[i2 + 1] + m10 * verts[i2 + 2] + m11;
+        fz_paint_clip(a, b, c, colors[t * 3], colors[t * 3 + 1], colors[t * 3 + 2]);
+    }
+}
+
+static void fz_gfx_paint_begin(void) { fz_pj_n = 0; }
+
+static void fz_gfx_paint_add(FzFloatArr *verts, FzIntArr *tris,
+                             FzIntArr *colors, FzFloatArr *mv) {
+    FzPaintJob *j;
+    int i;
+    if (!verts || !verts->d || !tris || !tris->d || !colors || !colors->d) return;
+    if (!mv || !mv->d || mv->len < 12) return;
+    if (fz_pj_n >= fz_pj_cap) {
+        int nc = fz_pj_cap ? fz_pj_cap * 2 : 64;
+        FzPaintJob *p = (FzPaintJob *)realloc(fz_pj, (size_t)nc * sizeof(FzPaintJob));
+        if (!p) return;
+        fz_pj = p; fz_pj_cap = nc;
+    }
+    j = &fz_pj[fz_pj_n++];
+    j->verts = verts->d; j->nverts = verts->len;
+    j->tris = tris->d;   j->ntris = tris->len / 3;
+    j->colors = colors->d; j->ncolors = colors->len;
+    for (i = 0; i < 12; i++) j->mv[i] = mv->d[i];
+}
+
+static void fz_paint_band(int band, int bands) {
+    int i0 = band * fz_pj_n / bands;
+    int i1 = (band + 1) * fz_pj_n / bands;
+    int i;
+    if (i0 >= i1) return;
+    fz_gfx_triq_worker_begin();
+    for (i = i0; i < i1; i++) {
+        FzPaintJob *j = &fz_pj[i];
+        fz_paint_mesh(j->verts, j->nverts, j->tris, j->ntris,
+                      j->colors, j->ncolors, j->mv);
+    }
+}
+
+static void fz_gfx_paint_run(int threads) {
+    int bands;
+    if (fz_pj_n <= 0) return;
+    bands = threads > 0 ? threads : fz_band_cpu();
+    if (bands < 1) bands = 1;
+    if (fz_pj_n < 2) bands = 1;
+    else {
+        bands *= 4;
+        if (bands > fz_pj_n) bands = fz_pj_n;
+    }
+    fz_band_run(fz_paint_band, bands);
+    fz_pj_n = 0;
+}
 
 static void fz_gfx_triq_tex(double x0, double y0, double iz0, double u0, double v0,
                             double x1, double y1, double iz1, double u1, double v1,
@@ -3709,35 +4084,44 @@ typedef struct FzShTri {
     int degenerate;
 } FzShTri;
 
-static FzShTri *fz_sq = NULL;
-static int fz_sq_n = 0, fz_sq_cap = 0;
+/* One shadow soup per worker thread, same slot index as the triangle queue. */
+typedef struct { FzShTri *d; int n, cap; } FzSqSlot;
+static FzSqSlot fz_sq_slots[FZ_TQ_SLOTS];
+
+static int fz_sq_total(void) {
+    int i, t = 0;
+    for (i = 0; i < fz_tq_nslot; i++) t += fz_sq_slots[i].n;
+    return t;
+}
+static void fz_sq_reset(void) {
+    int i;
+    for (i = 0; i < fz_tq_nslot; i++) fz_sq_slots[i].n = 0;
+}
 static FzFloatArr *fz_sh_buf = NULL;
 static int fz_sh_res = 0;
 
 static FzShTri *fz_sq_push(void) {
-    if (fz_sq_n >= fz_sq_cap) {
-        int nc = fz_sq_cap ? fz_sq_cap * 2 : 256;
-        FzShTri *p = (FzShTri *)realloc(fz_sq, (size_t)nc * sizeof(FzShTri));
+    FzSqSlot *q = &fz_sq_slots[fz_tq_slot < 0 ? 0 : fz_tq_slot];
+    if (q->n >= q->cap) {
+        int nc = q->cap ? q->cap * 2 : 256;
+        FzShTri *p = (FzShTri *)realloc(q->d, (size_t)nc * sizeof(FzShTri));
         if (!p) return NULL;
-        fz_sq = p;
-        fz_sq_cap = nc;
+        q->d = p;
+        q->cap = nc;
     }
-    return &fz_sq[fz_sq_n++];
+    return &q->d[q->n++];
 }
 
-static void fz_gfx_shadow_add(FzFloatArr *buf, int res,
-                              FzFloatArr *verts, FzIntArr *tris, int tri_count,
-                              double m0, double m1, double m2, double m3,
-                              double m4, double m5, double m6, double m7,
-                              double m8, double m9, double m10, double m11) {
+/* The soup build for one mesh, in whatever thread calls it. */
+static void fz_shadow_emit(const double *verts, int nverts,
+                           const int *tris, int ntris, int tri_count,
+                           const double *m, int res) {
     double fres, inv, cx, cy, cz;
     double lx, ly, lz, rx, ry, rz, ux, uy, uz;
+    double m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    double m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7];
+    double m8 = m[8], m9 = m[9], m10 = m[10], m11 = m[11];
     int t;
-    if (!buf || !buf->d || !verts || !verts->d || !tris || !tris->d) return;
-    if (res < 16) res = 16;
-    if (buf->len < res * res) return;
-    fz_sh_buf = buf;
-    fz_sh_res = res;
     fres = (double)res;
     inv = fz_sh_inv; cx = fz_sh_cx; cy = fz_sh_cy; cz = fz_sh_cz;
     lx = fz_sh_lx; ly = fz_sh_ly; lz = fz_sh_lz;
@@ -3749,16 +4133,16 @@ static void fz_gfx_shadow_add(FzFloatArr *buf, int res,
         int k, i0, i1, i2;
         double area, inv_area;
         double fminx, fmaxx, fminy, fmaxy;
-        if (t * 3 + 2 >= tris->len) break;
-        i0 = tris->d[t * 3] * 3;
-        i1 = tris->d[t * 3 + 1] * 3;
-        i2 = tris->d[t * 3 + 2] * 3;
-        if (i0 + 2 >= verts->len || i1 + 2 >= verts->len || i2 + 2 >= verts->len) break;
+        if (t * 3 + 2 >= ntris * 3) break;
+        i0 = tris[t * 3] * 3;
+        i1 = tris[t * 3 + 1] * 3;
+        i2 = tris[t * 3 + 2] * 3;
+        if (i0 + 2 >= nverts || i1 + 2 >= nverts || i2 + 2 >= nverts) break;
         q = fz_sq_push();
         if (!q) return;
         for (k = 0; k < 3; k++) {
             int i = k == 0 ? i0 : (k == 1 ? i1 : i2);
-            double vx = verts->d[i], vy = verts->d[i + 1], vz = verts->d[i + 2];
+            double vx = verts[i], vy = verts[i + 1], vz = verts[i + 2];
             double dx = m0 * vx + m1 * vy + m2 * vz + m3 - cx;
             double dy = m4 * vx + m5 * vy + m6 * vz + m7 - cy;
             double dz = m8 * vx + m9 * vy + m10 * vz + m11 - cz;
@@ -3800,14 +4184,82 @@ static void fz_gfx_shadow_add(FzFloatArr *buf, int res,
     }
 }
 
+/* One job per shadow-casting entity; flushed as a band pass. */
+typedef struct {
+    const double *verts; int nverts;
+    const int *tris; int ntris, tri_count;
+    double m[12];
+    int res;
+} FzShJob;
+
+static FzShJob *fz_sj = NULL;
+static int fz_sj_n = 0, fz_sj_cap = 0;
+
+static void fz_gfx_shadow_add(FzFloatArr *buf, int res,
+                              FzFloatArr *verts, FzIntArr *tris, int tri_count,
+                              double m0, double m1, double m2, double m3,
+                              double m4, double m5, double m6, double m7,
+                              double m8, double m9, double m10, double m11) {
+    FzShJob *j;
+    if (!buf || !buf->d || !verts || !verts->d || !tris || !tris->d) return;
+    if (res < 16) res = 16;
+    if (buf->len < res * res) return;
+    fz_sh_buf = buf;
+    fz_sh_res = res;
+    if (fz_sj_n >= fz_sj_cap) {
+        int nc = fz_sj_cap ? fz_sj_cap * 2 : 32;
+        FzShJob *p = (FzShJob *)realloc(fz_sj, (size_t)nc * sizeof(FzShJob));
+        if (!p) return;
+        fz_sj = p; fz_sj_cap = nc;
+    }
+    j = &fz_sj[fz_sj_n++];
+    j->verts = verts->d; j->nverts = verts->len;
+    j->tris = tris->d; j->ntris = tris->len / 3; j->tri_count = tri_count;
+    j->m[0] = m0; j->m[1] = m1; j->m[2] = m2; j->m[3] = m3;
+    j->m[4] = m4; j->m[5] = m5; j->m[6] = m6; j->m[7] = m7;
+    j->m[8] = m8; j->m[9] = m9; j->m[10] = m10; j->m[11] = m11;
+    j->res = res;
+}
+
+static void fz_shadow_build_band(int band, int bands) {
+    int i0 = band * fz_sj_n / bands;
+    int i1 = (band + 1) * fz_sj_n / bands;
+    int i;
+    if (i0 >= i1) return;
+    fz_gfx_triq_worker_begin();
+    for (i = i0; i < i1; i++) {
+        FzShJob *j = &fz_sj[i];
+        fz_shadow_emit(j->verts, j->nverts, j->tris, j->ntris,
+                       j->tri_count, j->m, j->res);
+    }
+}
+
+static void fz_shadow_build_run(int threads) {
+    int bands;
+    if (fz_sj_n <= 0) return;
+    bands = threads > 0 ? threads : fz_band_cpu();
+    if (bands < 1) bands = 1;
+    if (fz_sj_n < 2) bands = 1;
+    else {
+        bands *= 4;
+        if (bands > fz_sj_n) bands = fz_sj_n;
+    }
+    fz_band_run(fz_shadow_build_band, bands);
+    fz_sj_n = 0;
+}
+
 static void fz_shadow_band(int band, int bands) {
-    int res = fz_sh_res, i;
+    int res = fz_sh_res, i, sl;
     int y0 = band * res / bands;
     int y1 = (band + 1) * res / bands;
     double *b = fz_sh_buf->d;
     if (y0 >= y1) return;
-    for (i = 0; i < fz_sq_n; i++) {
-        FzShTri *q = &fz_sq[i];
+    for (sl = 0; sl < fz_tq_nslot; sl++) {
+    FzShTri *qd = fz_sq_slots[sl].d;
+    int qn = fz_sq_slots[sl].n;
+    if (!qd) continue;
+    for (i = 0; i < qn; i++) {
+        FzShTri *q = &qd[i];
         int px, py, r0, r1;
         double fy, row_w0, row_w1;
         if (q->degenerate) continue;
@@ -3831,24 +4283,26 @@ static void fz_shadow_band(int band, int bands) {
             row_w0 += q->b0; row_w1 += q->b1;
         }
     }
+    }
 }
 
 static void fz_gfx_shadow_flush(FzFloatArr *buf, int res, int threads) {
     int bands;
-    if (!buf || !buf->d || fz_sq_n <= 0) { fz_sq_n = 0; return; }
+    if (fz_sj_n > 0) fz_shadow_build_run(threads);
+    if (!buf || !buf->d || fz_sq_total() <= 0) { fz_sq_reset(); return; }
     if (res < 16) res = 16;
-    if (buf->len < res * res) { fz_sq_n = 0; return; }
+    if (buf->len < res * res) { fz_sq_reset(); return; }
     fz_sh_buf = buf;
     fz_sh_res = res;
     bands = threads > 0 ? threads : fz_band_cpu();
     if (bands < 1) bands = 1;
-    if (fz_sq_n < 2) bands = 1;
+    if (fz_sq_total() < 2) bands = 1;
     else {
         bands *= 4;
         if (bands > res) bands = res;
     }
     fz_band_run(fz_shadow_band, bands);
-    fz_sq_n = 0;
+    fz_sq_reset();
 }
 
 

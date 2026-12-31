@@ -1,3 +1,33 @@
+## 7.8.5
+
+* **The CPU renderer only used 10 of 20 cores.** The band pool was fine - the
+  two rasteriser passes went through it - but everything around them was
+  serial: geometry emission (`render_mesh` / `clip_and_draw_tri` /
+  `shade_rgb`, fz-level, ~6 ms), the shadow-caster soup build (~4.6 ms) and
+  the blit. Measured on the arena at 1080p, `threads = 16`: 28.6 ms/frame at
+  9.98 threads busy.
+* Geometry emission is now C. `gfx_paint_cam` / `gfx_paint_light` /
+  `gfx_paint_shadow` push the frame's camera, light and shadow state into the
+  runtime once; `gfx_paint_add` queues one entity (a 3x4 model-view matrix
+  plus its vertex/tri/colour arrays); `gfx_paint_run` fans the queue out over
+  the band pool. `Renderer.paint_setup / paint_add / paint_run` and
+  `Entity3D.queue_view / queue` are the fz side. The maths is a
+  line-for-line port of the fz path - the rendered frame is **byte-identical**
+  to the old one (PPM diff over a shadowed scene, 691215 bytes).
+* The shadow soup build gets the same treatment: `gfx_shadow_add` now queues a
+  job instead of transforming the mesh inline, and `gfx_shadow_flush` runs the
+  build as a band pass before the raster pass. fz is unchanged.
+* The triangle queue and the shadow soup are now **per worker thread**
+  (`FZ_TQ_SLOTS`, one `_Thread_local` slot index per pool thread, claimed
+  once on first use). Each worker appends to its own array; the band passes
+  walk every slot. No lock, no merge copy. Slot 0 is the main thread, so a
+  serial caller still works.
+* `gfx_blit`'s int -> Uint32 row conversion is a band pass too (1.67 -> 1.35 ms;
+  the rest is `SDL_UpdateTexture`).
+* New `gfx_us()` builtin - a microsecond clock. `gfx_now()` is 1 ms and is
+  useless for timing one phase of a frame.
+* Result, same scene: **28.6 -> 24.1 ms/frame, 9.98 -> 12.1 threads busy.**
+
 ## 7.8.4
 
 * **Shadows vanished when their caster left the camera frustum, and the whole

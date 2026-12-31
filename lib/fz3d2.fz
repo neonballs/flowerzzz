@@ -717,7 +717,7 @@ overt skeleton World {
 				my.meshes[mi].colors, my.props[i].x, my.props[i].y, my.props[i].z,
 				my.props[i].ry, my.props[i].scale, 1.0, 1.0, 1.0);
 		} else {
-			my.scratch_e.draw(my.ren, my.meshes[mi], my.cam);
+			my.scratch_e.queue(my.ren, my.meshes[mi], my.cam);
 		}
 	}
 
@@ -800,7 +800,7 @@ overt skeleton World {
 			return;
 		}
 		exists int mi = my.mesh_index(r, g, b, segs);
-		my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
+		my.scratch_e.queue(my.ren, my.mesh_pool[mi], my.cam);
 	}
 
 	// Renders the scene depth from the light's point of view.  Called by
@@ -1199,6 +1199,7 @@ overt skeleton World {
 
 		if (my.shadows || my.ao) { my.build_shadow_map(); }
 
+		my.ren.paint_setup();
 		for (exists int i = 0; i < my.boxes.len; i++) {
 			if (!my.boxes[i].visible) { continue; }
 			if (my.cull && !my.cull_box(i)) { my.cull_skipped = my.cull_skipped + 1; continue; }
@@ -1209,6 +1210,7 @@ overt skeleton World {
 			if (my.cull && !my.cull_prop(i)) { my.cull_skipped = my.cull_skipped + 1; continue; }
 			my.paint_prop(i);
 		}
+		my.ren.paint_run();
 		my.ren.probe_x = my.probe_x;
 		my.ren.probe_y = my.probe_y;
 		if (my.post_on) {
