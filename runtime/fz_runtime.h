@@ -6461,15 +6461,15 @@ static unsigned long long fz_mc_sig(FzFloatArr *verts, FzIntArr *tris, FzIntArr 
     h = (h ^ (unsigned long long)(unsigned)tris->len) * 1099511628211ULL;
     h = (h ^ (unsigned long long)(unsigned)(colors ? colors->len : 0)) * 1099511628211ULL;
     for (i = 0; i < 8 && i < n; i++) {
-        unsigned long long b; float f = (float)verts->d[i];
-        memcpy(&b, &f, sizeof b);
-        h = (h ^ b) * 1099511628211ULL;
+        unsigned int b = 0; float f = (float)verts->d[i];
+        memcpy(&b, &f, sizeof f);
+        h = (h ^ (unsigned long long)b) * 1099511628211ULL;
     }
     for (i = n - 8; i < n; i++) {
         if (i < 0) continue;
-        unsigned long long b; float f = (float)verts->d[i];
-        memcpy(&b, &f, sizeof b);
-        h = (h ^ b) * 1099511628211ULL;
+        unsigned int b = 0; float f = (float)verts->d[i];
+        memcpy(&b, &f, sizeof f);
+        h = (h ^ (unsigned long long)b) * 1099511628211ULL;
     }
     return h;
 }
