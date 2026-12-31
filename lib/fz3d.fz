@@ -1134,13 +1134,14 @@ overt skeleton Renderer {
 
 		exists float lit = my.key * dl + my.fill * df;
 
-		// Blinn-Phong: the view vector in view space is (0, 0, 1), so the
-		// half vector is light + view.  Only the key light makes a highlight.
+		// Blinn-Phong: the camera looks down +Z, so the vector from the
+		// surface back to the eye is (0, 0, -1) and the half vector is
+		// light - (0, 0, 1).  Only the key light makes a highlight.
 		exists float sp = 0.0;
 		if (my.spec > 0.0 && dl > 0.0) {
 			exists float hx = my.light_view.x;
 			exists float hy = my.light_view.y;
-			exists float hz = my.light_view.z + 1.0;
+			exists float hz = my.light_view.z - 1.0;
 			exists float hl = sqrt(hx * hx + hy * hy + hz * hz);
 			if (hl > 0.0000001) {
 				exists float nh = (nx * hx + ny * hy + nz * hz) / hl;
