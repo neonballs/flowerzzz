@@ -1,3 +1,66 @@
+## 7.8.6
+
+* **GPU render path: profile first, then five real fixes.** Measured on NEON
+  ARENA (1080p, 129k triangles, Arc A750, `FZ_VSYNC=0`, SDL offscreen), the
+  frame went from **12.5 ms median to 5.3 ms median** with lighting off, and
+  from 10.4 ms to 9.3 ms with 2048 shadows. Median/p95 per stage, not just
+  totals - the numbers below are all `gfx_us()` brackets around real work.
+
+  New measurement hooks (all opt-in, zero cost when off):
+  `FZ_GPU_PROF=1` creates the OpenCL queue with `CL_QUEUE_PROFILING_ENABLE`
+  and keeps an event per enqueue; `gpu_prof_us(name)` / `gpu_prof_cnt(name)`
+  report device time. `FZ_GPU_INFO=1` prints the selected OpenCL device.
+  `gpu_finish()` blocks on the queue, and `gt_prof(i)` returns the host-clock
+  split of the last `gpu_frame_soup()`: 0 project+bin, 1 upload, 2 launch,
+  3 triangles in, 4 strips, 5 list entries, 6 binning, 7 band run, 8/9 mesh
+  cache hits/misses, 10 shadow pass, 11 shadow projection.
+  `gfx_rt_hash()` is an FNV checksum of the SDL render target, for verifying
+  a presentation-path change pixel for pixel.
+
+  **The dominant cost was not the GPU.** `fz_gt_project()` was 3.9 ms of a
+  12.5 ms frame, single-threaded, on a 20-thread CPU. The kernel was ~1.2 ms.
+
+* **Projection and tile binning now run on the band pool.** `fz_gt_project()`
+  splits the triangle list into bands, each worker projects into its own
+  scratch strip list, and the lists are merged in band order so the strip
+  order - and therefore the depth tie-break - is unchanged. Binning is a
+  per-band count followed by a deterministic merge. Projection: 3.9 ms ->
+  ~1.3 ms. A chunk-interleaved variant that skipped the merge was tried and
+  reverted: it scrambled the strip order and cost ~4x in the kernel because
+  the tile lists stopped walking the strip array coherently.
+* **The band pool's completion wait was a mutex + condvar per frame.** It is
+  now an atomic counter with a short spin (`fz_band_fin`), which is what makes
+  the 4-pass-per-frame projection split pay off at all.
+* **Kernel coverage is barycentric plane coefficients.** `FzStri` stores
+  `a/b/c` per edge plus `p = iw/|area|`, computed once on the CPU, so the
+  kernel's inside test is three plane evaluations and its depth is a dot
+  product. It replaces two divisions and ~20 flops per test. Struct stays
+  16-byte aligned. The rendered frame is unchanged.
+* **Static meshes are cached in world space** (`fz_mc`, 1024 entries, keyed on
+  the mesh pointers + a content signature + the full transform + tint, LRU
+  eviction). A hit is a `memcpy` plus the same frustum cull; a moving prop
+  misses and rebuilds its own entry, so dynamic geometry is still correct.
+  Soup build: 1.5 ms -> 0.69 ms, 49404 hits vs 456 misses over 120 frames.
+* **The GPU framebuffer goes straight into the SDL texture.** `metal_read_into`
+  -> `fb[]` -> `SDL_UpdateTexture` was two full-frame copies; `gfx_blit_metal`
+  now locks the texture and does one blocking `clEnqueueReadBuffer` into its
+  pixels. `gfx_blit()` also drops its `(c == 0) ? 0 : c` pre-pass, which was
+  an identity copy. `World.direct_blit` (opt-in, default off) skips the `fb[]`
+  copy entirely; `verif.fz` confirms the render target is pixel-identical to
+  the old path (same `gfx_rt_hash`). The CPU path is untouched.
+* **`FZ_TILE` 32 -> 16** for the main pass (the kernel is per-tile work, the
+  binning is the cost: 16 wins at 1080p, 8 loses). The shadow pass bins at a
+  coarser `FZ_TILE_SH` 32: shadow projection 2.8 ms -> 2.0 ms.
+* **Kernels are cached.** `fz_gt_render()` was calling `clCreateKernel` for
+  every pass on every frame and leaking them; it now uses the cached
+  `FzClProg.kern`.
+* **OpenCL device selection prefers a real GPU.** Two passes - `GPU` first,
+  then `ALL` - so a machine with a CPU OpenCL device no longer silently lands
+  on it. A CPU device is still a valid fallback.
+* `fz_runtime.h` now builds without `--gfx` again: the band pool and
+  `fz_us_now` were inside the `FZ_GFX` block and the new GPU code refers to
+  them, so a non-gfx build gets single-threaded stand-ins.
+
 ## 7.8.5
 
 * **The CPU renderer only used 10 of 20 cores.** The band pool was fine - the

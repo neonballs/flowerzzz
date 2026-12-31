@@ -217,6 +217,7 @@ overt skeleton World {
 	// show(). show() samples the frame between the rasteriser flush and the
 	// present, so it costs one array read and never copies the framebuffer.
 	// Default -1 = off.
+	overt bool direct_blit;
 	overt int probe_x;
 	overt int probe_y;
 	overt int probe_rgb;
@@ -1186,6 +1187,13 @@ overt skeleton World {
 			if (my.post_on) {
 				gpu_post(my.gfb, my.ren.width, my.ren.height,
 					my.post_vig, my.post_contrast, my.post_sat, my.post_bloom);
+			}
+			if (my.direct_blit && my.probe_x < 0) {
+				// read the metal straight into the SDL texture: no fb[] copy
+				// and no separate texture upload.  Skips the probe and any
+				// queued CPU triangles, so it is opt-in.
+				metal_blit(my.gfb, my.ren.width, my.ren.height);
+				return;
 			}
 			metal_read_into(my.gfb, my.ren.fb);
 			my.ren.probe_x = my.probe_x;

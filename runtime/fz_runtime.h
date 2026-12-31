@@ -3212,7 +3212,7 @@ static pthread_cond_t  fz_band_go = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t  fz_band_done = PTHREAD_COND_INITIALIZER;
 static int  fz_band_n = 0;
 static int  fz_band_gen = 0;
-static int  fz_band_left = 0;
+static int  fz_band_fin = 0;    /* atomic: bands finished this generation */
 static int  fz_band_quit = 0;
 static int  fz_band_bands = 1;
 static int  fz_band_next = 0;
@@ -3236,11 +3236,8 @@ static void *fz_band_worker(void *arg) {
             int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
             if (b >= bands) break;
             fn(b, bands);
+            __atomic_fetch_add(&fz_band_fin, 1, __ATOMIC_RELEASE);
         }
-        pthread_mutex_lock(&fz_band_mu);
-        fz_band_left--;
-        if (fz_band_left == 0) pthread_cond_signal(&fz_band_done);
-        pthread_mutex_unlock(&fz_band_mu);
     }
     return NULL;
 }
@@ -3272,8 +3269,8 @@ static void fz_band_run(void (*fn)(int, int), int bands) {
     pthread_mutex_lock(&fz_band_mu);
     fz_band_fn = fn;
     fz_band_bands = bands;
-    fz_band_left = fz_band_n;
-    fz_band_next = 0;
+    __atomic_store_n(&fz_band_fin, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&fz_band_next, 0, __ATOMIC_RELAXED);
     fz_band_gen++;
     pthread_cond_broadcast(&fz_band_go);
     pthread_mutex_unlock(&fz_band_mu);
@@ -3281,10 +3278,22 @@ static void fz_band_run(void (*fn)(int, int), int bands) {
         int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
         if (b >= bands) break;
         fn(b, bands);
+        __atomic_fetch_add(&fz_band_fin, 1, __ATOMIC_RELEASE);
     }
-    pthread_mutex_lock(&fz_band_mu);
-    while (fz_band_left > 0) pthread_cond_wait(&fz_band_done, &fz_band_mu);
-    pthread_mutex_unlock(&fz_band_mu);
+    /* wait only for the bands that were actually handed out; a worker that
+       has not woken yet simply finds an empty queue when it does. */
+    {
+        int spin = 0;
+        while (__atomic_load_n(&fz_band_fin, __ATOMIC_ACQUIRE) < bands) {
+            if (++spin < 20000) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+            } else {
+                sched_yield();
+            }
+        }
+    }
 }
 
 /* ---- rasterisers ------------------------------------------------------ */
@@ -4408,16 +4417,11 @@ static void fz_gfx_blit(FzIntArr *px, int w, int h) {
         SDL_SetTextureBlendMode(fz_fb_tex, SDL_BLENDMODE_BLEND);
     }
     n = (size_t)w * (size_t)h;
-    if (n >= 65536) {
-        fz_blit_px = px;
-        fz_band_run(fz_blit_band, fz_band_cpu() * 4);
-    } else {
-        for (i = 0; i < n; i++) {
-            int c = px->d[i];
-            fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
-        }
-    }
-    SDL_UpdateTexture(fz_fb_tex, NULL, fz_fb_tmp, w * 4);
+    (void)n; (void)i;
+    /* the old copy into fz_fb_tmp was (c == 0) ? 0u : (Uint32)c - an identity
+       on every 32-bit value, so the int[] goes straight to SDL and one whole
+       frame-sized memcpy per frame disappears */
+    SDL_UpdateTexture(fz_fb_tex, NULL, px->d, w * 4);
     dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
     SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
 }
@@ -5061,6 +5065,20 @@ static void fz_gfx_end(void) {
 }
 #endif /* FZ_GFX */
 
+/* The OpenCL tile rasteriser below is compiled even without --gfx, but the
+   band pool and the microsecond clock live inside the FZ_GFX block.  Give a
+   non-gfx build a single-threaded stand-in so it still links. */
+#ifndef FZ_GFX
+#define FZ_BAND_MAX 1
+static double fz_us_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec / 1e3;
+}
+static int fz_band_cpu(void) { return 1; }
+static void fz_band_run(void (*fn)(int, int), int bands) { (void)bands; fn(0, 1); }
+#endif
+
 /* ---------------- int64 (long long) scalars ---------------- */
 static long long fz_i64div(long long a, long long b, const char *file, int line) {
     if (b == 0) fz_panic("division by zero", file, line);
@@ -5235,7 +5253,12 @@ typedef uint64_t fz_cl_ulong;
 typedef fz_cl_ulong fz_cl_bitfield;
 typedef void *fz_cl_handle;
 typedef fz_cl_handle fz_cl_platform_id, fz_cl_device_id, fz_cl_context,
-                     fz_cl_command_queue, fz_cl_program, fz_cl_kernel, fz_cl_mem;
+                     fz_cl_command_queue, fz_cl_program, fz_cl_kernel, fz_cl_mem,
+                     fz_cl_event;
+#define FZ_CL_DEVICE_TYPE_GPU        4u
+#define FZ_CL_QUEUE_PROFILING_ENABLE 2u
+#define FZ_CL_PROFILING_COMMAND_START 0x1280u
+#define FZ_CL_PROFILING_COMMAND_END   0x1281u
 
 #define FZ_CL_SUCCESS             0
 #define FZ_CL_DEVICE_TYPE_ALL     0xFFFFFFFFu
@@ -5281,12 +5304,26 @@ typedef fz_cl_int (*fz_pf_EnqueueWrite)(fz_cl_command_queue, fz_cl_mem, fz_cl_ui
 typedef fz_cl_int (*fz_pf_Finish)(fz_cl_command_queue);
 typedef fz_cl_int (*fz_pf_ReleaseMem)(fz_cl_mem);
 typedef fz_cl_int (*fz_pf_ReleaseKernel)(fz_cl_kernel);
+typedef fz_cl_int (*fz_pf_GetEventProfilingInfo)(fz_cl_event, fz_cl_uint, size_t, void *, size_t *);
+typedef fz_cl_int (*fz_pf_ReleaseEvent)(fz_cl_event);
 
 static void *fz_cl_lib = NULL;
 static fz_cl_platform_id fz_cl_plat;
 static fz_cl_device_id   fz_cl_dev;
 static fz_cl_context     fz_cl_ctx;
 static fz_cl_command_queue fz_cl_q;
+#define FZ_PROF_MAX 24
+#define FZ_PROF_EVMAX 96
+static int    fz_prof_on = 0, fz_prof_n = 0;
+static const char *fz_prof_name[FZ_PROF_MAX];
+static double fz_prof_tot[FZ_PROF_MAX];
+static int    fz_prof_cnt[FZ_PROF_MAX];
+static fz_cl_event fz_prof_ev[FZ_PROF_EVMAX];
+static int    fz_prof_slot_of[FZ_PROF_EVMAX];
+static int    fz_prof_ev_n = 0;
+static int    fz_mc_hits = 0, fz_mc_miss = 0;
+/* host-clock split of the last gpu_frame_soup(): 0 project+bin, 1 upload, 2 launch */
+static double fz_gt_t[16];
 static char fz_cl_name[256] = "no GPU";
 static int  fz_cl_ready = 0;      /* 0 = not tried, 1 = up, -1 = unavailable */
 static char fz_cl_why[512] = "";
@@ -5309,6 +5346,8 @@ static fz_pf_EnqueueWrite        fz_cl_EnqueueWrite;
 static fz_pf_Finish              fz_cl_Finish;
 static fz_pf_ReleaseMem          fz_cl_ReleaseMem;
 static fz_pf_ReleaseKernel       fz_cl_ReleaseKernel;
+static fz_pf_GetEventProfilingInfo fz_cl_GetEventProfilingInfo;
+static fz_pf_ReleaseEvent        fz_cl_ReleaseEvent;
 
 /* one built program per kernel name; the source never changes for a name */
 typedef struct FzClProg { char name[96]; fz_cl_program prog; fz_cl_kernel kern;
@@ -5351,6 +5390,9 @@ static void fz_cl_boot(void) {
     FZ_CL_SYM(fz_cl_ReleaseMem, fz_pf_ReleaseMem, "clReleaseMemObject")
     FZ_CL_SYM(fz_cl_ReleaseKernel, fz_pf_ReleaseKernel, "clReleaseKernel")
 #undef FZ_CL_SYM
+    /* optional: only present in a driver with event profiling */
+    fz_cl_GetEventProfilingInfo = (fz_pf_GetEventProfilingInfo)dlsym(fz_cl_lib, "clGetEventProfilingInfo");
+    fz_cl_ReleaseEvent = (fz_pf_ReleaseEvent)dlsym(fz_cl_lib, "clReleaseEvent");
 
     fz_cl_uint np = 0;
     if (fz_cl_GetPlatformIDs(0, NULL, &np) != FZ_CL_SUCCESS || np == 0) {
@@ -5359,25 +5401,136 @@ static void fz_cl_boot(void) {
     fz_cl_platform_id plats[8];
     if (np > 8) np = 8;
     fz_cl_GetPlatformIDs(np, plats, NULL);
-    for (fz_cl_uint i = 0; i < np && !fz_cl_ctx; i++) {
-        fz_cl_uint nd = 0;
-        if (fz_cl_GetDeviceIDs(plats[i], FZ_CL_DEVICE_TYPE_ALL, 0, NULL, &nd) != FZ_CL_SUCCESS
-            || nd == 0) continue;
-        fz_cl_GetDeviceIDs(plats[i], FZ_CL_DEVICE_TYPE_ALL, 1, &fz_cl_dev, NULL);
-        fz_cl_int e = 0;
-        fz_cl_ctx = fz_cl_CreateContext(NULL, 1, &fz_cl_dev, NULL, NULL, &e);
-        if (!fz_cl_ctx || e != FZ_CL_SUCCESS) { fz_cl_ctx = NULL; continue; }
-        fz_cl_plat = plats[i];
+    /* Prefer a real GPU device over a CPU OpenCL device, so a machine with
+       both never silently falls into software.  Two passes: GPU only, then
+       anything (a CPU device is still a valid fallback). */
+    for (int pass = 0; pass < 2 && !fz_cl_ctx; pass++) {
+        fz_cl_ulong want = pass == 0 ? FZ_CL_DEVICE_TYPE_GPU : FZ_CL_DEVICE_TYPE_ALL;
+        for (fz_cl_uint i = 0; i < np && !fz_cl_ctx; i++) {
+            fz_cl_uint nd = 0;
+            if (fz_cl_GetDeviceIDs(plats[i], want, 0, NULL, &nd) != FZ_CL_SUCCESS
+                || nd == 0) continue;
+            fz_cl_GetDeviceIDs(plats[i], want, 1, &fz_cl_dev, NULL);
+            fz_cl_int e = 0;
+            fz_cl_ctx = fz_cl_CreateContext(NULL, 1, &fz_cl_dev, NULL, NULL, &e);
+            if (!fz_cl_ctx || e != FZ_CL_SUCCESS) { fz_cl_ctx = NULL; continue; }
+            fz_cl_plat = plats[i];
+        }
     }
     if (!fz_cl_ctx) { fz_cl_fail("no usable OpenCL device"); return; }
     fz_cl_int e = 0;
-    if (fz_cl_CreateCommandQueueWP)
-        fz_cl_q = fz_cl_CreateCommandQueueWP(fz_cl_ctx, fz_cl_dev, NULL, &e);
+    if (getenv("FZ_GPU_PROF")) { fz_prof_on = 1; }
+    if (fz_cl_CreateCommandQueueWP) {
+        if (fz_prof_on) {
+            fz_cl_ulong qp = FZ_CL_QUEUE_PROFILING_ENABLE;
+            fz_cl_q = fz_cl_CreateCommandQueueWP(fz_cl_ctx, fz_cl_dev, &qp, &e);
+        } else
+            fz_cl_q = fz_cl_CreateCommandQueueWP(fz_cl_ctx, fz_cl_dev, NULL, &e);
+    }
     if (!fz_cl_q)
-        fz_cl_q = fz_cl_CreateCommandQueue(fz_cl_ctx, fz_cl_dev, 0, &e);
+        fz_cl_q = fz_cl_CreateCommandQueue(fz_cl_ctx, fz_cl_dev,
+                                           fz_prof_on ? FZ_CL_QUEUE_PROFILING_ENABLE : 0, &e);
     if (!fz_cl_q) { fz_cl_fail("could not make a command queue"); return; }
     fz_cl_GetDeviceInfo(fz_cl_dev, 0x102B, sizeof fz_cl_name, fz_cl_name, NULL);
+    if (fz_prof_on || getenv("FZ_GPU_INFO"))
+        fprintf(stderr, "fz: OpenCL device: %s%s\n", fz_cl_name,
+                fz_prof_on ? "  [event profiling on]" : "");
     fz_cl_ready = 1;
+}
+
+
+/* ---------------- optional OpenCL event profiling ----------------
+   Enabled by FZ_GPU_PROF=1.  The command queue is created with
+   CL_QUEUE_PROFILING_ENABLE and every enqueue is given an event; once the
+   blocking readback has drained the in-order queue we ask the driver for
+   each event's real start/end on the device.  That is GPU execution time,
+   not the microseconds the host spent submitting the kernel. */
+
+static int fz_prof_slot(const char *nm) {
+    int i;
+    for (i = 0; i < fz_prof_n; i++) if (!strcmp(fz_prof_name[i], nm)) return i;
+    if (fz_prof_n >= FZ_PROF_MAX) return -1;
+    fz_prof_name[fz_prof_n] = nm;
+    fz_prof_tot[fz_prof_n] = 0.0;
+    fz_prof_cnt[fz_prof_n] = 0;
+    return fz_prof_n++;
+}
+static void fz_prof_keep(fz_cl_event ev, const char *nm) {
+    int s = fz_prof_slot(nm);
+    if (ev && s >= 0 && fz_prof_ev_n < FZ_PROF_EVMAX) {
+        fz_prof_ev[fz_prof_ev_n] = ev;
+        fz_prof_slot_of[fz_prof_ev_n] = s;
+        fz_prof_ev_n++;
+    }
+}
+/* call once the queue has drained (after a blocking read) */
+static void fz_prof_drain(void) {
+    int i;
+    if (!fz_prof_on) return;
+    for (i = 0; i < fz_prof_ev_n; i++) {
+        fz_cl_ulong a = 0, b = 0;
+        if (fz_cl_GetEventProfilingInfo &&
+            fz_cl_GetEventProfilingInfo(fz_prof_ev[i], FZ_CL_PROFILING_COMMAND_START,
+                                        sizeof a, &a, NULL) == FZ_CL_SUCCESS &&
+            fz_cl_GetEventProfilingInfo(fz_prof_ev[i], FZ_CL_PROFILING_COMMAND_END,
+                                        sizeof b, &b, NULL) == FZ_CL_SUCCESS) {
+            fz_prof_tot[fz_prof_slot_of[i]] += (double)(b - a);
+            fz_prof_cnt[fz_prof_slot_of[i]] += 1;
+        }
+        if (fz_cl_ReleaseEvent) fz_cl_ReleaseEvent(fz_prof_ev[i]);
+    }
+    fz_prof_ev_n = 0;
+}
+/* block until the queue is empty (host clock brackets the real GPU time;
+   the Intel driver's event timestamps are not trustworthy) */
+static void fz_gpu_finish(void) {
+    if (fz_cl_ready == 1 && fz_cl_q && fz_cl_Finish) fz_cl_Finish(fz_cl_q);
+}
+static double fz_gt_prof(int i) {
+    if (i == 8) return (double)fz_mc_hits;
+    if (i == 9) return (double)fz_mc_miss;
+    if (i < 0 || i >= 16) return 0.0;
+    return fz_gt_t[i];
+}
+static void fz_gpu_prof_reset(void) {
+    int i;
+    for (i = 0; i < fz_prof_n; i++) { fz_prof_tot[i] = 0.0; fz_prof_cnt[i] = 0; }
+}
+/* average device microseconds per occurrence of a named enqueue */
+static double fz_gpu_prof_us(FzString *nm) {
+    int s;
+    if (!fz_prof_on || !nm) return 0.0;
+    s = fz_prof_slot(nm->data);
+    if (s < 0 || fz_prof_cnt[s] == 0) return 0.0;
+    return fz_prof_tot[s] / (double)fz_prof_cnt[s] / 1000.0;
+}
+static int fz_gpu_prof_cnt(FzString *nm) {
+    int s;
+    if (!fz_prof_on || !nm) return 0;
+    s = fz_prof_slot(nm->data);
+    return s < 0 ? 0 : fz_prof_cnt[s];
+}
+static fz_cl_int fz_cl_nd(const char *nm, fz_cl_kernel k, fz_cl_uint dim, size_t *gsz) {
+    fz_cl_event ev = NULL;
+    fz_cl_int e = fz_cl_EnqueueNDRange(fz_cl_q, k, dim, NULL, gsz, NULL, 0, NULL,
+                                       fz_prof_on ? &ev : NULL);
+    if (fz_prof_on && ev) fz_prof_keep(ev, nm);
+    return e;
+}
+static fz_cl_int fz_cl_wr(const char *nm, fz_cl_mem m, size_t bytes, const void *p) {
+    fz_cl_event ev = NULL;
+    fz_cl_int e = fz_cl_EnqueueWrite(fz_cl_q, m, FZ_CL_FALSE, 0, bytes, p, 0, NULL,
+                                     fz_prof_on ? &ev : NULL);
+    if (fz_prof_on && ev) fz_prof_keep(ev, nm);
+    return e;
+}
+static fz_cl_int fz_cl_rd(const char *nm, fz_cl_mem m, size_t bytes, void *p) {
+    fz_cl_event ev = NULL;
+    fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, m, FZ_CL_TRUE, 0, bytes, p, 0, NULL,
+                                    fz_prof_on ? &ev : NULL);
+    if (fz_prof_on && ev) fz_prof_keep(ev, nm);
+    fz_prof_drain();   /* blocking read on an in-order queue: everything before it is done */
+    return e;
 }
 
 /* ---------------- the metal itself ----------------
@@ -5482,8 +5635,8 @@ static void fz_metal_read_into(FzMetal *m, FzIntArr *dst) {
     if ((size_t)dst->len < m->n)
         fz_panic("metal_read_into() destination is smaller than the metal", "?", 0);
     if (m->n) {
-        fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
-                                        sizeof(int) * m->n, dst->d, 0, NULL, NULL);
+        fz_cl_int e = fz_cl_rd("readback", (fz_cl_mem)m->mem,
+                               sizeof(int) * m->n, dst->d);
         if (e != FZ_CL_SUCCESS) fz_panic("read back from the GPU failed", "?", 0);
     }
 }
@@ -5749,16 +5902,47 @@ static FzMetal *fz_metal_alloc(int n, int elem) {
      21..23 ground colour          r g b
 */
 
-#define FZ_TILE       32
+#define FZ_TILE       16
+#define FZ_TILE_SH    32   /* coarser tiles for the shadow map: 4x fewer tiles to bin */
 #define FZ_GT_MAXW    4096
 #define FZ_GT_MAXH    4096
 
+/* Barycentric plane coefficients instead of raw screen vertices: the
+   coverage test is then three plane evaluations w_i = a_i*x + b_i*y + c_i
+   (inside when all three are >= 0, the sign folded into the coefficients),
+   and the depth interpolation is iw = w0*p0 + w1*p1 + w2*p2 with
+   p_i = iw_i / |area| already folded in.  That replaces two divisions and
+   ~20 flops per triangle test in the kernel with nine FMAs. */
 typedef struct {
-    float x0, y0, x1, y1, x2, y2;
-    float iw0, iw1, iw2;
+    float a0, b0, c0;
+    float a1, b1, c1;
+    float a2, b2, c2;
+    float p0, p1, p2;
     float r, g, b;
     float minx, miny, maxx, maxy;
+    float pad0;                 /* keep the stride a multiple of 16 bytes */
 } FzStri;
+
+/* fill the coefficients from three screen points; 0 = degenerate, skip it */
+static int fz_gt_fill_stri(FzStri *s, const float *px, const float *py,
+                           const float *iw, float r, float g, float b) {
+    float x0 = px[0], y0 = py[0], x1 = px[1], y1 = py[1], x2 = px[2], y2 = py[2];
+    float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    float sg, inv;
+    if (area > -1e-9f && area < 1e-9f) return 0;
+    sg = area > 0.0f ? 1.0f : -1.0f;
+    inv = 1.0f / (area * sg);
+    s->a0 = (y1 - y2) * sg; s->b0 = (x2 - x1) * sg; s->c0 = (x1 * y2 - x2 * y1) * sg;
+    s->a1 = (y2 - y0) * sg; s->b1 = (x0 - x2) * sg; s->c1 = (x2 * y0 - x0 * y2) * sg;
+    s->a2 = (y0 - y1) * sg; s->b2 = (x1 - x0) * sg; s->c2 = (x0 * y1 - x1 * y0) * sg;
+    s->p0 = iw[0] * inv; s->p1 = iw[1] * inv; s->p2 = iw[2] * inv;
+    s->r = r; s->g = g; s->b = b;
+    s->minx = px[0]; if (px[1] < s->minx) s->minx = px[1]; if (px[2] < s->minx) s->minx = px[2];
+    s->maxx = px[0]; if (px[1] > s->maxx) s->maxx = px[1]; if (px[2] > s->maxx) s->maxx = px[2];
+    s->miny = py[0]; if (py[1] < s->miny) s->miny = py[1]; if (py[2] < s->miny) s->miny = py[2];
+    s->maxy = py[0]; if (py[1] > s->maxy) s->maxy = py[1]; if (py[2] > s->maxy) s->maxy = py[2];
+    return 1;
+}
 
 typedef struct {
     FzStri *stri; int stri_cap, stri_n;
@@ -5803,22 +5987,16 @@ static void fz_gt_reserve(FzBin *b, int ntiles, int nstri, int nent) {
     }
 }
 static const char *FZ_GT_SRC =
-"typedef struct { float x0,y0,x1,y1,x2,y2, iw0,iw1,iw2, r,g,b, minx,miny,maxx,maxy; } Stri;\n"
+"typedef struct { float a0,b0,c0, a1,b1,c1, a2,b2,c2, p0,p1,p2, r,g,b, minx,miny,maxx,maxy, pad0; } Stri;\n"
 "static inline int fz_edge(int si, __global const Stri *S, float fx, float fy, float *iw)\n"
 "{\n"
-"    float x0 = S[si].x0, y0 = S[si].y0, x1 = S[si].x1, y1 = S[si].y1;\n"
-"    float x2 = S[si].x2, y2 = S[si].y2;\n"
-"    float d0 = (x1 - x0) * (fy - y0) - (y1 - y0) * (fx - x0);\n"
-"    float d1 = (x2 - x1) * (fy - y1) - (y2 - y1) * (fx - x1);\n"
-"    float d2 = (x0 - x2) * (fy - y2) - (y0 - y2) * (fx - x2);\n"
-"    if (!((d0 >= 0.0f && d1 >= 0.0f && d2 >= 0.0f) ||\n"
-"          (d0 <= 0.0f && d1 <= 0.0f && d2 <= 0.0f))) return 0;\n"
-"    float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);\n"
-"    if (area > -1e-9f && area < 1e-9f) return 0;\n"
-"    float a0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) / area;\n"
-"    float a1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) / area;\n"
-"    float a2 = 1.0f - a0 - a1;\n"
-"    *iw = a0 * S[si].iw0 + a1 * S[si].iw1 + a2 * S[si].iw2;\n"
+"    float w0 = S[si].a0 * fx + S[si].b0 * fy + S[si].c0;\n"
+"    if (w0 < 0.0f) return 0;\n"
+"    float w1 = S[si].a1 * fx + S[si].b1 * fy + S[si].c1;\n"
+"    if (w1 < 0.0f) return 0;\n"
+"    float w2 = S[si].a2 * fx + S[si].b2 * fy + S[si].c2;\n"
+"    if (w2 < 0.0f) return 0;\n"
+"    *iw = w0 * S[si].p0 + w1 * S[si].p1 + w2 * S[si].p2;\n"
 "    return 1;\n"
 "}\n"
 "static inline float fz_shadow(__global const float *shd, int shres,\n"
@@ -6255,16 +6433,85 @@ static void fz_gpu_soup_box_old(float x, float y, float z, float w, float h, flo
 }
 
 /* gpu_soup_mesh(verts, tris, colors, x, y, z, yaw, scale, r, g, b) */
+/* ---- world-space mesh cache -------------------------------------------
+   A static building mesh is the same 12 floats per triangle every frame.
+   Transforming it again is pure waste, so the result of each (mesh,
+   transform, tint) is kept and memcpy'd on a hit.  A moving prop misses,
+   rebuilds its own entry and is correct; nothing about culling changes
+   because the AABB is cached alongside the triangles. */
+#define FZ_MC_N 1024
+typedef struct {
+    const void *verts, *tris, *colors;
+    float ox, oy, oz, yaw, scale, tr, tg, tb;
+    float x0, y0, z0, x1, y1, z1;
+    int nt;
+    unsigned long long sig;
+    float *buf;
+    int cap;
+    long long last;
+} FzMeshCache;
+static FzMeshCache fz_mc[FZ_MC_N];
+static long long fz_mc_clock = 0;
+static int fz_mc_used = 0;
+
+static unsigned long long fz_mc_sig(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors) {
+    unsigned long long h = 1469598103934665603ULL;
+    int i, n = verts->len;
+    h = (h ^ (unsigned long long)(unsigned)verts->len) * 1099511628211ULL;
+    h = (h ^ (unsigned long long)(unsigned)tris->len) * 1099511628211ULL;
+    h = (h ^ (unsigned long long)(unsigned)(colors ? colors->len : 0)) * 1099511628211ULL;
+    for (i = 0; i < 8 && i < n; i++) {
+        unsigned long long b; float f = (float)verts->d[i];
+        memcpy(&b, &f, sizeof b);
+        h = (h ^ b) * 1099511628211ULL;
+    }
+    for (i = n - 8; i < n; i++) {
+        if (i < 0) continue;
+        unsigned long long b; float f = (float)verts->d[i];
+        memcpy(&b, &f, sizeof b);
+        h = (h ^ b) * 1099511628211ULL;
+    }
+    return h;
+}
+
 static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors,
                              float ox, float oy, float oz,
                              float yaw, float scale,
                              float tr, float tg, float tb) {
-    int nt, nv, i;
+    int nt, nv, i, slot = -1, worst = 0;
     float cy, sy, x0, y0, z0, x1, y1, z1;
+    unsigned long long sig;
+    FzMeshCache *e;
     if (!verts || !tris) return;
     nt = tris->len / 3;
     nv = verts->len / 3;
     if (nt <= 0 || nv <= 0) return;
+    fz_mc_clock++;
+    sig = fz_mc_sig(verts, tris, colors);
+
+    for (i = 0; i < fz_mc_used; i++) {
+        e = &fz_mc[i];
+        if (e->verts == (const void *)verts && e->tris == (const void *)tris &&
+            e->colors == (const void *)colors && e->sig == sig &&
+            e->ox == ox && e->oy == oy && e->oz == oz &&
+            e->yaw == yaw && e->scale == scale &&
+            e->tr == tr && e->tg == tg && e->tb == tb && e->buf) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot >= 0) {
+        e = &fz_mc[slot];
+        e->last = fz_mc_clock;
+        fz_mc_hits++;
+        if (fz_soup_cull(e->x0, e->y0, e->z0, e->x1, e->y1, e->z1)) return;
+        fz_soup_need(*fz_soup_ntgt + e->nt);
+        memcpy(*fz_soup_tgt + (size_t)*fz_soup_ntgt * 12, e->buf,
+               sizeof(float) * 12 * (size_t)e->nt);
+        *fz_soup_ntgt += e->nt;
+        return;
+    }
+
     cy = (float)cos((double)yaw);
     sy = (float)sin((double)yaw);
     x0 = y0 = z0 = 1e30f; x1 = y1 = z1 = -1e30f;
@@ -6280,32 +6527,71 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
         if (wz < z0) z0 = wz; if (wz > z1) z1 = wz;
     }
     if (fz_soup_cull(x0, y0, z0, x1, y1, z1)) return;
-    fz_soup_need(*fz_soup_ntgt + nt);
-    for (i = 0; i < nt; i++) {
-        int a = tris->d[i * 3], b = tris->d[i * 3 + 1], c = tris->d[i * 3 + 2];
-        float *t = *fz_soup_tgt + (size_t)*fz_soup_ntgt * 12;
-        float cr = tr, cg = tg, cb = tb;
-        if (a < 0 || b < 0 || c < 0 || a >= nv || b >= nv || c >= nv) continue;
-        if (colors && colors->len >= (i + 1) * 3) {
-            cr = tr * (float)colors->d[i * 3] / 255.0f;
-            cg = tg * (float)colors->d[i * 3 + 1] / 255.0f;
-            cb = tb * (float)colors->d[i * 3 + 2] / 255.0f;
-        }
-        {
-            int q;
-            for (q = 0; q < 3; q++) {
-                int vi = q == 0 ? a : (q == 1 ? b : c);
-                float vx = (float)verts->d[vi * 3] * scale;
-                float vy = (float)verts->d[vi * 3 + 1] * scale;
-                float vz = (float)verts->d[vi * 3 + 2] * scale;
-                t[q * 3]     = vx * cy + vz * sy + ox;
-                t[q * 3 + 1] = vy + oy;
-                t[q * 3 + 2] = -vx * sy + vz * cy + oz;
-            }
-        }
-        t[9] = cr; t[10] = cg; t[11] = cb;
-        (*fz_soup_ntgt)++;
+
+    fz_mc_miss++;
+    if (getenv("FZ_MC_DBG") && fz_mc_miss < 12)
+        fprintf(stderr, "MC miss %p %p %p nt=%d o=(%g,%g,%g) yaw=%g sc=%g tint=(%g,%g,%g)\n",
+                (const void *)verts, (const void *)tris, (const void *)colors, nt,
+                ox, oy, oz, yaw, scale, tr, tg, tb);
+    /* pick a cache slot: free one, or the least recently used */
+    if (fz_mc_used < FZ_MC_N) slot = fz_mc_used++;
+    else {
+        slot = 0;
+        for (i = 1; i < FZ_MC_N; i++)
+            if (fz_mc[i].last < fz_mc[slot].last) slot = i;
     }
+    e = &fz_mc[slot];
+    if (e->cap < nt) {
+        int cap = e->cap ? e->cap : 256;
+        while (cap < nt) cap += cap / 2 + 128;
+        e->buf = (float *)fz_gt_realloc(e->buf, sizeof(float) * 12 * (size_t)cap,
+                                        "mesh cache");
+        e->cap = cap;
+    }
+
+    fz_soup_need(*fz_soup_ntgt + nt);
+    {
+        int before = *fz_soup_ntgt;
+        float *dst = *fz_soup_tgt + (size_t)before * 12;
+        for (i = 0; i < nt; i++) {
+            int a = tris->d[i * 3], b = tris->d[i * 3 + 1], c = tris->d[i * 3 + 2];
+            float *t = dst + (size_t)i * 12;
+            float cr = tr, cg = tg, cb = tb;
+            if (a < 0 || b < 0 || c < 0 || a >= nv || b >= nv || c >= nv) {
+                t[0] = t[1] = t[2] = 0.0f;
+                t[3] = t[4] = t[5] = 0.0f;
+                t[6] = t[7] = t[8] = 0.0f;
+                t[9] = t[10] = t[11] = 0.0f;
+                continue;
+            }
+            if (colors && colors->len >= (i + 1) * 3) {
+                cr = tr * (float)colors->d[i * 3] / 255.0f;
+                cg = tg * (float)colors->d[i * 3 + 1] / 255.0f;
+                cb = tb * (float)colors->d[i * 3 + 2] / 255.0f;
+            }
+            {
+                int q;
+                for (q = 0; q < 3; q++) {
+                    int vi = q == 0 ? a : (q == 1 ? b : c);
+                    float vx = (float)verts->d[vi * 3] * scale;
+                    float vy = (float)verts->d[vi * 3 + 1] * scale;
+                    float vz = (float)verts->d[vi * 3 + 2] * scale;
+                    t[q * 3]     = vx * cy + vz * sy + ox;
+                    t[q * 3 + 1] = vy + oy;
+                    t[q * 3 + 2] = -vx * sy + vz * cy + oz;
+                }
+            }
+            t[9] = cr; t[10] = cg; t[11] = cb;
+        }
+        *fz_soup_ntgt = before + nt;
+        memcpy(e->buf, dst, sizeof(float) * 12 * (size_t)nt);
+    }
+    e->verts = verts; e->tris = tris; e->colors = colors;
+    e->ox = ox; e->oy = oy; e->oz = oz;
+    e->yaw = yaw; e->scale = scale;
+    e->tr = tr; e->tg = tg; e->tb = tb;
+    e->x0 = x0; e->y0 = y0; e->z0 = z0; e->x1 = x1; e->y1 = y1; e->z1 = z1;
+    e->nt = nt; e->sig = sig; e->last = fz_mc_clock;
 }
 
 static int fz_gpu_soup_count(void) { return fz_soup_n; }
@@ -6400,155 +6686,303 @@ static void fz_gt_light_matrix_vis(const float *cam,
     }
 }
 
+/* ---- projection + tiling job, shared by the band workers --------------- */
+typedef struct {
+    FzBin *b;
+    const float *soup;
+    int ntris, w, h, tw, th_, ortho, res, gt, gr, tile;
+    const float *lm;
+    float cx, cy, cz, rx, ry, rz, ux, uy, uz, fx_, fy_, fz_;
+    float lx, ly, lz, amb, kx, ky, hw, hh;
+    int nstri;                     /* atomic in the parallel build */
+    int bands, nt;
+    int *bcnt;                     /* bands * nt tile counts */
+    int *bcur;                     /* bands * nt fill cursors */
+} FzProjJob;
+
+static FzProjJob fz_prj;
+static int fz_prj_alloc = 0;
+
+/* Project one world-space triangle into 0, 1 or 2 screen-space strips.
+   `out` must hold 2.  Returns how many were written. */
+static int fz_gt_project_tri(FzStri *out, const float *t, const FzProjJob *j) {
+    float ex[3] = {t[0], t[3], t[6]};
+    float ey[3] = {t[1], t[4], t[7]};
+    float ez[3] = {t[2], t[5], t[8]};
+    float cxx[4], cyy[4], czz[4];
+    float nx, ny, nz, nl, nd, sh;
+    int k, nv = 0, n = 0;
+
+    if (j->ortho) {
+        float px[3], py[3], pd[3];
+        for (k = 0; k < 3; k++) {
+            px[k] = (j->lm[0] * ex[k] + j->lm[1] * ey[k] + j->lm[2] * ez[k] + j->lm[3]) * (float)j->tw;
+            py[k] = (j->lm[4] * ex[k] + j->lm[5] * ey[k] + j->lm[6] * ez[k] + j->lm[7]) * (float)j->th_;
+            pd[k] = j->lm[8] * ex[k] + j->lm[9] * ey[k] + j->lm[10] * ez[k] + j->lm[11];
+        }
+        if (!fz_gt_fill_stri(out, px, py, pd, 1.0f, 1.0f, 1.0f)) return 0;
+        if (out->maxx < 0.0f || out->maxy < 0.0f ||
+            out->minx > (float)j->tw || out->miny > (float)j->th_) return 0;
+        return 1;
+    }
+
+    {
+        float vx[3], vy[3], vz[3];
+        for (k = 0; k < 3; k++) {
+            float dx = ex[k] - j->cx, dy = ey[k] - j->cy, dz = ez[k] - j->cz;
+            vx[k] = dx * j->rx + dy * j->ry + dz * j->rz;
+            vy[k] = dx * j->ux + dy * j->uy + dz * j->uz;
+            vz[k] = dx * j->fx_ + dy * j->fy_ + dz * j->fz_;
+        }
+        for (k = 0; k < 3; k++) {
+            int k2 = (k + 1) % 3;
+            int in0 = vz[k] >= 0.05f, in1 = vz[k2] >= 0.05f;
+            if (in0) { cxx[nv] = vx[k]; cyy[nv] = vy[k]; czz[nv] = vz[k]; nv++; }
+            if (in0 != in1) {
+                float tt = (0.05f - vz[k]) / (vz[k2] - vz[k]);
+                cxx[nv] = vx[k] + (vx[k2] - vx[k]) * tt;
+                cyy[nv] = vy[k] + (vy[k2] - vy[k]) * tt;
+                czz[nv] = 0.05f;
+                nv++;
+            }
+        }
+    }
+    if (nv < 3) return 0;
+
+    nx = (ex[1] - ex[0]) * (ez[2] - ez[0]) - (ez[1] - ez[0]) * (ey[2] - ey[0]);
+    ny = (ez[1] - ez[0]) * (ex[2] - ex[0]) - (ex[1] - ex[0]) * (ez[2] - ez[0]);
+    nz = (ex[1] - ex[0]) * (ey[2] - ey[0]) - (ey[1] - ey[0]) * (ex[2] - ex[0]);
+    nl = sqrtf(nx * nx + ny * ny + nz * nz);
+    if (nl > 1e-12f) { nl = 1.0f / nl; nx *= nl; ny *= nl; nz *= nl; }
+    nd = nx * j->lx + ny * j->ly + nz * j->lz;
+    if (nd < 0.0f) nd = -nd;
+    sh = j->amb + nd * (1.0f - j->amb);
+
+    for (k = 1; k + 1 < nv && n < 2; k++) {
+        float px[3], py[3], iw[3];
+        int q[3], m;
+        q[0] = 0; q[1] = k; q[2] = k + 1;
+        /* one divide per vertex: iw = 1/z, and x/y are a single multiply
+           by the precomputed viewport scale (the old form divided by
+           z*th*aspect and z*th separately, i.e. three divides each) */
+        for (m = 0; m < 3; m++) {
+            int vi = q[m];
+            iw[m] = 1.0f / czz[vi];
+            px[m] = cxx[vi] * iw[m] * j->kx + j->hw;
+            py[m] = j->hh - cyy[vi] * iw[m] * j->ky;
+        }
+        if (!fz_gt_fill_stri(&out[n], px, py, iw,
+                             t[9] * sh, t[10] * sh, t[11] * sh)) continue;
+        if (out[n].maxx < 0.0f || out[n].maxy < 0.0f ||
+            out[n].minx > (float)j->w || out[n].miny > (float)j->h) continue;
+        n++;
+    }
+    return n;
+}
+
+/* Per-band strip output, merged in band order afterwards.  The strip order
+   must stay the triangle order: the tile lists then walk the strip array
+   coherently and the GPU's caches are happy.  A chunk-interleaved order (one
+   atomic grab per chunk, no merge) was tried and cost ~4x in the kernel. */
+typedef struct { FzStri *v; int n, cap; } FzBandOut;
+static FzBandOut fz_prj_out[FZ_BAND_MAX];
+static int fz_prj_off[FZ_BAND_MAX + 1];
+
+static void fz_gt_proj_band(int band, int bands) {
+    int i, k;
+    int i0 = (int)((long long)fz_prj.ntris * band / bands);
+    int i1 = (int)((long long)fz_prj.ntris * (band + 1) / bands);
+    FzBandOut *o = &fz_prj_out[band];
+    FzStri tmp[2];
+    o->n = 0;
+    for (i = i0; i < i1; i++) {
+        k = fz_gt_project_tri(tmp, fz_prj.soup + (size_t)i * 12, &fz_prj);
+        if (k > 0) {
+            if (o->n + k > o->cap) {
+                int cap = o->cap ? o->cap : 1024;
+                while (cap < o->n + k) cap += cap / 2 + 512;
+                o->v = (FzStri *)fz_gt_realloc(o->v, sizeof(FzStri) * (size_t)cap,
+                                               "strip list");
+                o->cap = cap;
+            }
+            memcpy(&o->v[o->n], tmp, sizeof(FzStri) * (size_t)k);
+            o->n += k;
+        }
+    }
+}
+
+/* band worker: copy band `band`'s strips into its slot of the shared array */
+static void fz_gt_proj_merge_band(int band, int bands) {
+    (void)bands;
+    if (fz_prj_out[band].n)
+        memcpy(&fz_prj.b->stri[fz_prj_off[band]], fz_prj_out[band].v,
+               sizeof(FzStri) * (size_t)fz_prj_out[band].n);
+}
+
+/* band worker: count this band's tile hits */
+static void fz_gt_bin_count_band(int band, int bands) {
+    int i, x, y;
+    int i0 = (int)((long long)fz_prj.nstri * band / bands);
+    int i1 = (int)((long long)fz_prj.nstri * (band + 1) / bands);
+    int *cnt = fz_prj.bcnt + (size_t)band * (size_t)fz_prj.nt;
+    for (i = i0; i < i1; i++) {
+        FzStri *s = &fz_prj.b->stri[i];
+        int tx0 = (int)s->minx / fz_prj.tile, tx1 = (int)s->maxx / fz_prj.tile;
+        int ty0 = (int)s->miny / fz_prj.tile, ty1 = (int)s->maxy / fz_prj.tile;
+        if (tx0 < 0) tx0 = 0;
+        if (ty0 < 0) ty0 = 0;
+        if (tx1 >= fz_prj.gt) tx1 = fz_prj.gt - 1;
+        if (ty1 >= fz_prj.gr) ty1 = fz_prj.gr - 1;
+        for (y = ty0; y <= ty1; y++)
+            for (x = tx0; x <= tx1; x++) cnt[y * fz_prj.gt + x]++;
+    }
+}
+
+/* band worker: fill this band's share of each tile list */
+static void fz_gt_bin_fill_band(int band, int bands) {
+    int i, x, y;
+    int i0 = (int)((long long)fz_prj.nstri * band / bands);
+    int i1 = (int)((long long)fz_prj.nstri * (band + 1) / bands);
+    int *cur = fz_prj.bcur + (size_t)band * (size_t)fz_prj.nt;
+    for (i = i0; i < i1; i++) {
+        FzStri *s = &fz_prj.b->stri[i];
+        int tx0 = (int)s->minx / fz_prj.tile, tx1 = (int)s->maxx / fz_prj.tile;
+        int ty0 = (int)s->miny / fz_prj.tile, ty1 = (int)s->maxy / fz_prj.tile;
+        if (tx0 < 0) tx0 = 0;
+        if (ty0 < 0) ty0 = 0;
+        if (tx1 >= fz_prj.gt) tx1 = fz_prj.gt - 1;
+        if (ty1 >= fz_prj.gr) ty1 = fz_prj.gr - 1;
+        for (y = ty0; y <= ty1; y++)
+            for (x = tx0; x <= tx1; x++) {
+                int ti = y * fz_prj.gt + x;
+                fz_prj.b->lst[cur[ti]++] = i;
+            }
+    }
+}
+
 static int fz_gt_project(FzBin *b, const float *soup, int ntris,
                          const float *cam, int w, int h,
                          const float *lm, int ortho, int res) {
     int tw = ortho ? res : w;
     int th_ = ortho ? res : h;
-    int gt = (tw + FZ_TILE - 1) / FZ_TILE;
-    int gr = (th_ + FZ_TILE - 1) / FZ_TILE;
+    int tile = ortho ? FZ_TILE_SH : FZ_TILE;
+    int gt = (tw + tile - 1) / tile;
+    int gr = (th_ + tile - 1) / tile;
     int nt = gt * gr;
-    int i, x, y, acc, nstri = 0;
-    float cx = cam[0], cy = cam[1], cz = cam[2];
-    float rx = cam[3], ry = cam[4], rz = cam[5];
-    float ux = cam[6], uy = cam[7], uz = cam[8];
-    float fx_ = cam[9], fy_ = cam[10], fz_ = cam[11];
-    float th = cam[12], aspect = cam[13];
-    float lx = cam[14], ly = cam[15], lz = cam[16];
-    float amb = cam[17];
+    int i, acc, nstri = 0, bands;
+    FzProjJob *j = &fz_prj;
 
-    fz_gt_reserve(b, nt, ntris, 1);
+    j->b = b; j->soup = soup; j->ntris = ntris; j->w = w; j->h = h;
+    j->tw = tw; j->th_ = th_; j->ortho = ortho; j->res = res;
+    j->gt = gt; j->gr = gr; j->lm = lm; j->nt = nt; j->nstri = 0; j->tile = tile;
+    j->cx = cam[0]; j->cy = cam[1]; j->cz = cam[2];
+    j->rx = cam[3]; j->ry = cam[4]; j->rz = cam[5];
+    j->ux = cam[6]; j->uy = cam[7]; j->uz = cam[8];
+    j->fx_ = cam[9]; j->fy_ = cam[10]; j->fz_ = cam[11];
+    j->lx = cam[14]; j->ly = cam[15]; j->lz = cam[16];
+    j->amb = cam[17];
+    j->kx = 0.5f * (float)w / (cam[12] * cam[13]);
+    j->ky = 0.5f * (float)h / cam[12];
+    j->hw = 0.5f * (float)w; j->hh = 0.5f * (float)h;
 
-    for (i = 0; i < ntris; i++) {
-        const float *t = soup + (size_t)i * 12;
-        float ex[3] = {t[0], t[3], t[6]};
-        float ey[3] = {t[1], t[4], t[7]};
-        float ez[3] = {t[2], t[5], t[8]};
-        float cxx[4], cyy[4], czz[4];
-        float nx, ny, nz, nl, nd, sh;
-        int k, nv = 0;
+    bands = fz_band_cpu();
+    if (bands > FZ_BAND_MAX) bands = FZ_BAND_MAX;
+    { const char *eb = getenv("FZ_BANDS"); if (eb) bands = atoi(eb); }
+    if (ntris < 512) bands = 1;
+    j->bands = bands;
 
-        if (ortho) {
-            /* world -> light image, no clipping: the ortho box holds it all */
-            float px[3], py[3], pd[3];
-            for (k = 0; k < 3; k++) {
-                px[k] = (lm[0] * ex[k] + lm[1] * ey[k] + lm[2] * ez[k] + lm[3]) * (float)tw;
-                py[k] = (lm[4] * ex[k] + lm[5] * ey[k] + lm[6] * ez[k] + lm[7]) * (float)th_;
-                pd[k] = lm[8] * ex[k] + lm[9] * ey[k] + lm[10] * ez[k] + lm[11];
-            }
-            {
-                FzStri *s = &b->stri[nstri];
-                s->x0 = px[0]; s->y0 = py[0];
-                s->x1 = px[1]; s->y1 = py[1];
-                s->x2 = px[2]; s->y2 = py[2];
-                s->iw0 = pd[0]; s->iw1 = pd[1]; s->iw2 = pd[2];
-                s->r = s->g = s->b = 1.0f;
-                s->minx = px[0]; if (px[1] < s->minx) s->minx = px[1]; if (px[2] < s->minx) s->minx = px[2];
-                s->maxx = px[0]; if (px[1] > s->maxx) s->maxx = px[1]; if (px[2] > s->maxx) s->maxx = px[2];
-                s->miny = py[0]; if (py[1] < s->miny) s->miny = py[1]; if (py[2] < s->miny) s->miny = py[2];
-                s->maxy = py[0]; if (py[1] > s->maxy) s->maxy = py[1]; if (py[2] > s->maxy) s->maxy = py[2];
-                if (s->maxx < 0.0f || s->maxy < 0.0f ||
-                    s->minx > (float)tw || s->miny > (float)th_) continue;
-                nstri++;
-            }
-            continue;
+    /* a clipped triangle can produce two strips */
+    fz_gt_reserve(b, nt, ntris * 2 + 8, 1);
+
+    if (bands > 1) {
+        int bnd, total = 0;
+        double _t0 = fz_us_now();
+        fz_band_run(fz_gt_proj_band, bands);
+        for (bnd = 0; bnd < bands; bnd++) {
+            fz_prj_off[bnd] = total;
+            total += fz_prj_out[bnd].n;
         }
-
-        {
-            float vx[3], vy[3], vz[3];
-            for (k = 0; k < 3; k++) {
-                float dx = ex[k] - cx, dy = ey[k] - cy, dz = ez[k] - cz;
-                vx[k] = dx * rx + dy * ry + dz * rz;
-                vy[k] = dx * ux + dy * uy + dz * uz;
-                vz[k] = dx * fx_ + dy * fy_ + dz * fz_;
+        fz_prj_off[bands] = total;
+        if (total > b->stri_cap) fz_gt_reserve(b, nt, total, 1);
+        fz_band_run(fz_gt_proj_merge_band, bands);
+        nstri = total;
+        fz_gt_t[7] = fz_us_now() - _t0;
+    } else {
+        FzStri tmp[2];
+        for (i = 0; i < ntris; i++) {
+            int k = fz_gt_project_tri(tmp, soup + (size_t)i * 12, j);
+            if (k > 0) {
+                memcpy(&b->stri[nstri], tmp, sizeof(FzStri) * (size_t)k);
+                nstri += k;
             }
-            for (k = 0; k < 3; k++) {
-                int k2 = (k + 1) % 3;
-                int in0 = vz[k] >= 0.05f, in1 = vz[k2] >= 0.05f;
-                if (in0) { cxx[nv] = vx[k]; cyy[nv] = vy[k]; czz[nv] = vz[k]; nv++; }
-                if (in0 != in1) {
-                    float tt = (0.05f - vz[k]) / (vz[k2] - vz[k]);
-                    cxx[nv] = vx[k] + (vx[k2] - vx[k]) * tt;
-                    cyy[nv] = vy[k] + (vy[k2] - vy[k]) * tt;
-                    czz[nv] = 0.05f;
-                    nv++;
-                }
-            }
-        }
-        if (nv < 3) continue;
-
-        nx = (ex[1] - ex[0]) * (ez[2] - ez[0]) - (ez[1] - ez[0]) * (ey[2] - ey[0]);
-        ny = (ez[1] - ez[0]) * (ex[2] - ex[0]) - (ex[1] - ex[0]) * (ez[2] - ez[0]);
-        nz = (ex[1] - ex[0]) * (ey[2] - ey[0]) - (ey[1] - ey[0]) * (ex[2] - ex[0]);
-        nl = sqrtf(nx * nx + ny * ny + nz * nz);
-        if (nl > 1e-12f) { nx /= nl; ny /= nl; nz /= nl; }
-        nd = nx * lx + ny * ly + nz * lz;
-        if (nd < 0.0f) nd = -nd;
-        sh = amb + nd * (1.0f - amb);
-
-        for (k = 1; k + 1 < nv; k++) {
-            float px[3], py[3], pz[3];
-            int j, q[3];
-            FzStri *s;
-            q[0] = 0; q[1] = k; q[2] = k + 1;
-            for (j = 0; j < 3; j++) {
-                int vi = q[j];
-                pz[j] = czz[vi];
-                px[j] = (cxx[vi] / (czz[vi] * th * aspect) * 0.5f + 0.5f) * (float)w;
-                py[j] = (0.5f - cyy[vi] / (czz[vi] * th) * 0.5f) * (float)h;
-            }
-            fz_gt_reserve(b, nt, nstri + 1, 1);
-            s = &b->stri[nstri];
-            s->x0 = px[0]; s->y0 = py[0];
-            s->x1 = px[1]; s->y1 = py[1];
-            s->x2 = px[2]; s->y2 = py[2];
-            s->iw0 = 1.0f / pz[0];
-            s->iw1 = 1.0f / pz[1];
-            s->iw2 = 1.0f / pz[2];
-            s->r = t[9] * sh; s->g = t[10] * sh; s->b = t[11] * sh;
-            s->minx = px[0]; if (px[1] < s->minx) s->minx = px[1]; if (px[2] < s->minx) s->minx = px[2];
-            s->maxx = px[0]; if (px[1] > s->maxx) s->maxx = px[1]; if (px[2] > s->maxx) s->maxx = px[2];
-            s->miny = py[0]; if (py[1] < s->miny) s->miny = py[1]; if (py[2] < s->miny) s->miny = py[2];
-            s->maxy = py[0]; if (py[1] > s->maxy) s->maxy = py[1]; if (py[2] > s->maxy) s->maxy = py[2];
-            if (s->maxx < 0.0f || s->maxy < 0.0f ||
-                s->minx > (float)w || s->miny > (float)h) continue;
-            nstri++;
         }
     }
 
     b->stri_n = nstri;
     if (nstri == 0) return 0;
 
-    for (i = 0; i < nt; i++) b->cnt[i] = 0;
-    for (i = 0; i < nstri; i++) {
-        FzStri *s = &b->stri[i];
-        int tx0 = (int)s->minx / FZ_TILE, tx1 = (int)s->maxx / FZ_TILE;
-        int ty0 = (int)s->miny / FZ_TILE, ty1 = (int)s->maxy / FZ_TILE;
-        if (tx0 < 0) tx0 = 0;
-        if (ty0 < 0) ty0 = 0;
-        if (tx1 >= gt) tx1 = gt - 1;
-        if (ty1 >= gr) ty1 = gr - 1;
-        for (y = ty0; y <= ty1; y++)
-            for (x = tx0; x <= tx1; x++) b->cnt[y * gt + x]++;
-    }
-    acc = 0;
-    for (i = 0; i < nt; i++) { b->off[i] = acc; b->cur[i] = acc; acc += b->cnt[i]; }
-    b->off[nt] = acc;
-    fz_gt_reserve(b, nt, nstri, acc);
-    for (i = 0; i < nstri; i++) {
-        FzStri *s = &b->stri[i];
-        int tx0 = (int)s->minx / FZ_TILE, tx1 = (int)s->maxx / FZ_TILE;
-        int ty0 = (int)s->miny / FZ_TILE, ty1 = (int)s->maxy / FZ_TILE;
-        if (tx0 < 0) tx0 = 0;
-        if (ty0 < 0) ty0 = 0;
-        if (tx1 >= gt) tx1 = gt - 1;
-        if (ty1 >= gr) ty1 = gr - 1;
-        for (y = ty0; y <= ty1; y++)
-            for (x = tx0; x <= tx1; x++) {
-                int ti = y * gt + x;
-                b->lst[b->cur[ti]++] = i;
+    { double _tb = fz_us_now(); fz_gt_t[6] = 0.0;
+
+    /* per-band tile counts, then a deterministic merge: band b's strips land
+       in each tile in strip order, after every lower band's. */
+    if (bands > 1) {
+        size_t need = (size_t)bands * (size_t)nt;
+        if (need > (size_t)fz_prj_alloc) {
+            fz_prj_alloc = (int)need;
+            fz_prj.bcnt = (int *)fz_gt_realloc(fz_prj.bcnt, sizeof(int) * need, "tile bin");
+            fz_prj.bcur = (int *)fz_gt_realloc(fz_prj.bcur, sizeof(int) * need, "tile bin");
+        }
+        memset(fz_prj.bcnt, 0, sizeof(int) * need);
+        fz_band_run(fz_gt_bin_count_band, bands);
+        acc = 0;
+        for (i = 0; i < nt; i++) {
+            int bnd, t = 0;
+            for (bnd = 0; bnd < bands; bnd++) {
+                int c = fz_prj.bcnt[(size_t)bnd * (size_t)nt + i];
+                fz_prj.bcur[(size_t)bnd * (size_t)nt + i] = acc + t;
+                t += c;
             }
+            b->off[i] = acc;
+            acc += t;
+        }
+        b->off[nt] = acc;
+        fz_gt_reserve(b, nt, nstri, acc);
+        fz_band_run(fz_gt_bin_fill_band, bands);
+    } else {
+        for (i = 0; i < nt; i++) b->cnt[i] = 0;
+        for (i = 0; i < nstri; i++) {
+            FzStri *s2 = &b->stri[i];
+            int tx0 = (int)s2->minx / tile, tx1 = (int)s2->maxx / tile;
+            int ty0 = (int)s2->miny / tile, ty1 = (int)s2->maxy / tile;
+            int x, y;
+            if (tx0 < 0) tx0 = 0;
+            if (ty0 < 0) ty0 = 0;
+            if (tx1 >= gt) tx1 = gt - 1;
+            if (ty1 >= gr) ty1 = gr - 1;
+            for (y = ty0; y <= ty1; y++)
+                for (x = tx0; x <= tx1; x++) b->cnt[y * gt + x]++;
+        }
+        acc = 0;
+        for (i = 0; i < nt; i++) { b->off[i] = acc; b->cur[i] = acc; acc += b->cnt[i]; }
+        b->off[nt] = acc;
+        fz_gt_reserve(b, nt, nstri, acc);
+        for (i = 0; i < nstri; i++) {
+            FzStri *s2 = &b->stri[i];
+            int tx0 = (int)s2->minx / tile, tx1 = (int)s2->maxx / tile;
+            int ty0 = (int)s2->miny / tile, ty1 = (int)s2->maxy / tile;
+            int x, y;
+            if (tx0 < 0) tx0 = 0;
+            if (ty0 < 0) ty0 = 0;
+            if (tx1 >= gt) tx1 = gt - 1;
+            if (ty1 >= gr) ty1 = gr - 1;
+            for (y = ty0; y <= ty1; y++)
+                for (x = tx0; x <= tx1; x++) {
+                    int ti = y * gt + x;
+                    b->lst[b->cur[ti]++] = i;
+                }
+        }
     }
+    fz_gt_t[6] = fz_us_now() - _tb; }
     return nstri;
 }
 
@@ -6636,9 +7070,11 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
     if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
 
     /* ---- 1. shadow map ---------------------------------------------- */
+    fz_gt_t[10] = 0.0;
     if (fz_gt_sh_on) {
+        double _tsh = fz_us_now();
         int sres = fz_gt_sh_res;
-        int sgt = (sres + FZ_TILE - 1) / FZ_TILE;
+        int sgt = (sres + FZ_TILE_SH - 1) / FZ_TILE_SH;
         int ns;
         fz_cl_int e = 0;
         fz_cl_mem mShd = fz_gt_buf(&fz_gt_m_shd, sizeof(float) * (size_t)sres * (size_t)sres,
@@ -6646,11 +7082,13 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         const float *shsoup = fz_shsoup_n ? fz_shsoup : soup;
         int shntris = fz_shsoup_n ? fz_shsoup_n : ntris;
         fz_gt_light_matrix_vis(cam, soup, ntris, shsoup, shntris, lm);
+        { double _tsp = fz_us_now();
         ns = fz_gt_project(&fz_gt_shad, shsoup, shntris, cam, sres, sres, lm, 1, sres);
+        fz_gt_t[11] = fz_us_now() - _tsp; }
         /* clear to 2.0 */
         {
             FzClProg *pf = fz_cl_program_for("fz_fill_pass", FZ_GT_FILL_SRC, file, line);
-            fz_cl_kernel kf = fz_cl_CreateKernel(pf->prog, "fz_fill_pass", &e);
+            fz_cl_kernel kf = pf->kern;
             int nn = sres * sres;
             float two = 2.0f;
             if (!kf || e != FZ_CL_SUCCESS) fz_panic("no fill kernel", file, line);
@@ -6658,23 +7096,20 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_SetKernelArg(kf, 1, sizeof(int), &nn);
             fz_cl_SetKernelArg(kf, 2, sizeof(float), &two);
             gsz[0] = (size_t)nn; gsz[1] = 1;
-            fz_cl_EnqueueNDRange(fz_cl_q, kf, 1, NULL, gsz, NULL, 0, NULL, NULL);
+            fz_cl_nd("sh_fill", kf, 1, gsz);
         }
         if (ns > 0) {
             FzClProg *ps = fz_cl_program_for("fz_sh_raster", FZ_GT_SRC, file, line);
-            fz_cl_kernel ks = fz_cl_CreateKernel(ps->prog, "fz_sh_raster", &e);
+            fz_cl_kernel ks = ps->kern;
             fz_cl_mem mS = fz_gt_buf(&fz_gt_s_stri, sizeof(FzStri) * (size_t)ns, "shadow strip buffer");
             fz_cl_mem mO = fz_gt_buf(&fz_gt_s_off, sizeof(int) * (size_t)(sgt * sgt + 1), "shadow bin");
             fz_cl_mem mL = fz_gt_buf(&fz_gt_s_lst, sizeof(int) * (size_t)(fz_gt_shad.off[sgt * sgt] + 1), "shadow list");
             int nn = fz_gt_shad.off[sgt * sgt];
             if (!ks || e != FZ_CL_SUCCESS) fz_panic("no shadow kernel", file, line);
-            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_FALSE, 0, sizeof(FzStri) * (size_t)ns,
-                               fz_gt_shad.stri, 0, NULL, NULL);
-            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_FALSE, 0, sizeof(int) * (size_t)(sgt * sgt + 1),
-                               fz_gt_shad.off, 0, NULL, NULL);
+            fz_cl_wr("sh_upload", mS, sizeof(FzStri) * (size_t)ns, fz_gt_shad.stri);
+            fz_cl_wr("sh_upload", mO, sizeof(int) * (size_t)(sgt * sgt + 1), fz_gt_shad.off);
             if (nn > 0)
-                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_FALSE, 0, sizeof(int) * (size_t)nn,
-                                   fz_gt_shad.lst, 0, NULL, NULL);
+                fz_cl_wr("sh_upload", mL, sizeof(int) * (size_t)nn, fz_gt_shad.lst);
             ai = 0;
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mS);
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mO);
@@ -6682,19 +7117,24 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mShd);
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(int), &sres);
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(int), &sgt);
-            { int ts = FZ_TILE; fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(int), &ts); }
+            { int ts = FZ_TILE_SH; fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(int), &ts); }
             gsz[0] = (size_t)sres; gsz[1] = (size_t)sres;
-            e = fz_cl_EnqueueNDRange(fz_cl_q, ks, 2, NULL, gsz, NULL, 0, NULL, NULL);
+            e = fz_cl_nd("sh_raster", ks, 2, gsz);
             if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the shadow launch", file, line);
         }
+        fz_gt_t[10] = fz_us_now() - _tsh;
     }
 
     /* ---- 2. the main pass ------------------------------------------- */
     {
+        double _tp0 = fz_us_now();
         int ns = fz_gt_project(&fz_gt_main, soup, ntris, cam, w, h, lm, 0, 0);
+        fz_gt_t[3] = (double)ntris; fz_gt_t[4] = (double)ns;
+        fz_gt_t[5] = (double)(ns > 0 ? fz_gt_main.off[nt] : 0);
+        fz_gt_t[0] = fz_us_now() - _tp0;
         fz_cl_int e = 0;
         FzClProg *pg = fz_cl_program_for("fz_tile_raster", FZ_GT_SRC, file, line);
-        fz_cl_kernel k = fz_cl_CreateKernel(pg->prog, "fz_tile_raster", &e);
+        fz_cl_kernel k = pg->kern;
         fz_cl_mem mS, mO, mL, mDep, mShd, mLm;
         float skyr = cam[18], skyg = cam[19], skyb = cam[20];
         float gndr = cam[21], gndg = cam[22], gndb = cam[23];
@@ -6712,16 +7152,16 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         mShd = fz_gt_buf(&fz_gt_m_shd, sizeof(float) * (size_t)sres * (size_t)sres, "shadow map");
         mLm = fz_gt_buf(&fz_gt_m_lm, sizeof(float) * 16, "light matrix");
 
+        double _tu0 = fz_us_now();
         if (ns > 0) {
-            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_FALSE, 0, sizeof(FzStri) * (size_t)ns,
-                               fz_gt_main.stri, 0, NULL, NULL);
-            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_FALSE, 0, sizeof(int) * (size_t)(nt + 1),
-                               fz_gt_main.off, 0, NULL, NULL);
+            fz_cl_wr("main_upload", mS, sizeof(FzStri) * (size_t)ns, fz_gt_main.stri);
+            fz_cl_wr("main_upload", mO, sizeof(int) * (size_t)(nt + 1), fz_gt_main.off);
             if (nn > 0)
-                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_FALSE, 0, sizeof(int) * (size_t)nn,
-                                   fz_gt_main.lst, 0, NULL, NULL);
+                fz_cl_wr("main_upload", mL, sizeof(int) * (size_t)nn, fz_gt_main.lst);
         }
-        fz_cl_EnqueueWrite(fz_cl_q, mLm, FZ_CL_FALSE, 0, sizeof(float) * 16, lm, 0, NULL, NULL);
+        fz_cl_wr("main_upload", mLm, sizeof(float) * 16, lm);
+        fz_gt_t[1] = fz_us_now() - _tu0;
+        double _tl0 = fz_us_now();
 
         ai = 0;
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mS);
@@ -6770,13 +7210,14 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
           fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &shsoft); }
 
         gsz[0] = (size_t)w; gsz[1] = (size_t)h;
-        e = fz_cl_EnqueueNDRange(fz_cl_q, k, 2, NULL, gsz, NULL, 0, NULL, NULL);
+        e = fz_cl_nd("tile_raster", k, 2, gsz);
+        fz_gt_t[2] = fz_us_now() - _tl0;
         if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the raster launch", file, line);
 
         /* ---- 3. ambient occlusion over the depth buffer ---------------- */
         if (fz_gt_ao_on) {
             FzClProg *pa = fz_cl_program_for("fz_ao_pass", FZ_GT_SRC, file, line);
-            fz_cl_kernel ka = fz_cl_CreateKernel(pa->prog, "fz_ao_pass", &e);
+            fz_cl_kernel ka = pa->kern;
             float th = cam[12], aspect = cam[13];
             float str = fz_gt_ao_str, rad = fz_gt_ao_rad;
             if (!ka || e != FZ_CL_SUCCESS) fz_panic("no AO kernel", file, line);
@@ -6790,7 +7231,7 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &str);
             fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &rad);
             gsz[0] = (size_t)w; gsz[1] = (size_t)h;
-            e = fz_cl_EnqueueNDRange(fz_cl_q, ka, 2, NULL, gsz, NULL, 0, NULL, NULL);
+            e = fz_cl_nd("ao", ka, 2, gsz);
             if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the AO launch", file, line);
         }
     }
@@ -6832,7 +7273,7 @@ static void fz_gpu_post(FzMetal *fb, int w, int h, double vig, double contrast,
     fz_cl_boot();
     if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
     pp = fz_cl_program_for("fz_post_pass", FZ_GT_SRC, file, line);
-    kp = fz_cl_CreateKernel(pp->prog, "fz_post_pass", &e);
+    kp = pp->kern;
     if (!kp || e != FZ_CL_SUCCESS) fz_panic("no post kernel", file, line);
     fz_cl_SetKernelArg(kp, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &fb->mem);
     fz_cl_SetKernelArg(kp, (fz_cl_uint)ai++, sizeof(int), &w);
@@ -6842,7 +7283,7 @@ static void fz_gpu_post(FzMetal *fb, int w, int h, double vig, double contrast,
     fz_cl_SetKernelArg(kp, (fz_cl_uint)ai++, sizeof(float), &fs);
     fz_cl_SetKernelArg(kp, (fz_cl_uint)ai++, sizeof(float), &fbl);
     gsz[0] = (size_t)w; gsz[1] = (size_t)h;
-    e = fz_cl_EnqueueNDRange(fz_cl_q, kp, 2, NULL, gsz, NULL, 0, NULL, NULL);
+    e = fz_cl_nd("post", kp, 2, gsz);
     if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the post launch", file, line);
     /* no clFinish: the queue is in-order, the GPU pipelines these */
 }
@@ -6897,6 +7338,21 @@ static void fz_gpu_frame_soup(FzMetal *fb, int w, int h, FzFloatArr *cam,
 /* push a metal of packed ARGB ints straight to the window, skipping the
    thaw() copy: the device buffer is read into the SDL staging texture and
    presented in one go.  Zero pixels stay transparent, as gfx_blit() does. */
+/* checksum of what is actually on the render target (debug/verification) */
+static double fz_gfx_rt_hash(void) {
+    Uint32 *px;
+    size_t i, n;
+    unsigned long long h = 1469598103934665603ULL;
+    if (!fz_gfx_ren || fz_gfx_w <= 0 || fz_gfx_h <= 0) return 0.0;
+    n = (size_t)fz_gfx_w * (size_t)fz_gfx_h;
+    px = (Uint32 *)malloc(n * 4);
+    if (!px) return 0.0;
+    if (SDL_RenderReadPixels(fz_gfx_ren, NULL, SDL_PIXELFORMAT_ARGB8888, px,
+                             fz_gfx_w * 4) != 0) { free(px); return 0.0; }
+    for (i = 0; i < n; i++) h = (h ^ (unsigned long long)px[i]) * 1099511628211ULL;
+    free(px);
+    return (double)(h & 0x1FFFFFFFFFFFFFULL);
+}
 static void fz_gfx_blit_metal(FzMetal *m, int w, int h) {
     SDL_Rect dst;
     size_t n, i;
@@ -6914,15 +7370,29 @@ static void fz_gfx_blit_metal(FzMetal *m, int w, int h) {
         SDL_SetTextureBlendMode(fz_fb_tex, SDL_BLENDMODE_BLEND);
     }
     n = (size_t)w * (size_t)h;
-    fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
-                                    sizeof(int) * n, fz_fb_tmp, 0, NULL, NULL);
-    if (e != FZ_CL_SUCCESS) return;
-    fz_cl_Finish(fz_cl_q);
-    for (i = 0; i < n; i++) {
-        int c = (int)fz_fb_tmp[i];
-        fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+    /* read straight into the texture's pixels: lock, one blocking read, unlock.
+       The old path read into fz_fb_tmp and then SDL_UpdateTexture copied the
+       whole frame a second time. */
+    {
+        void *px = NULL;
+        int pitch = 0;
+        if (SDL_LockTexture(fz_fb_tex, NULL, &px, &pitch) != 0 || !px) return;
+        if (pitch == w * 4) {
+            fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                            sizeof(int) * n, px, 0, NULL, NULL);
+            if (e != FZ_CL_SUCCESS) { SDL_UnlockTexture(fz_fb_tex); return; }
+        } else {
+            fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                            sizeof(int) * n, fz_fb_tmp, 0, NULL, NULL);
+            int y;
+            if (e != FZ_CL_SUCCESS) { SDL_UnlockTexture(fz_fb_tex); return; }
+            for (y = 0; y < h; y++)
+                memcpy((char *)px + (size_t)y * (size_t)pitch,
+                       fz_fb_tmp + (size_t)y * (size_t)w, (size_t)w * 4);
+        }
+        SDL_UnlockTexture(fz_fb_tex);
     }
-    SDL_UpdateTexture(fz_fb_tex, NULL, fz_fb_tmp, w * 4);
+    (void)i;
     dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
     SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
 }
