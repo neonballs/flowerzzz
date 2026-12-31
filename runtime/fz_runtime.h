@@ -2599,6 +2599,15 @@ static void fz_sleep(long ms) {
    SDL picks its backend at runtime, so the same binary runs on X11, on Wayland
    natively (no XWayland), on KMSDRM from a bare console, and on `offscreen`
    for headless tests:  SDL_VIDEODRIVER=offscreen ./prog                       */
+/* ---- post FX: anti-aliasing strength -----------------------------------
+   fz_gfx_aa(amount): 0 = off (default), 0.5 subtle, 1.0 full.  Read by the
+   GPU post chain (fz_aa_pass) and by the CPU post_fb path. */
+static float fz_aa_amt = 0.0f;
+static void fz_gfx_aa(double amount) {
+    fz_aa_amt = (amount > 0.0) ? (float)amount : 0.0f;
+    if (fz_aa_amt > 1.0f) fz_aa_amt = 1.0f;
+}
+
 #ifdef FZ_GFX
 #include <SDL2/SDL.h>
 
@@ -2872,6 +2881,166 @@ static void fz_pfb_comp_band(int band, int bands) {
         }
 }
 
+/* ---- post FX: FXAA-style anti-aliasing ---------------------------------
+   Luminance edge detect + directional blend (the FXAA 3.11 "console"
+   recipe), banded across the pthread pool.  It runs on the composited
+   frame - after grade, bloom and vignette - and before the HUD is drawn,
+   so it smooths geometry and particles, not text.
+   fz_gfx_aa(amount): 0 = off (default), 0.5 subtle, 1.0 full. */
+static int  *fz_aa_src = NULL;
+static int   fz_aa_cap = 0;
+static const int *fz_aa_s;
+static int  *fz_aa_d;
+static int   fz_aa_w, fz_aa_h;
+static float fz_aa_k;
+static float *fz_aa_lp = NULL;   /* luma plane, filled once per frame */
+static int    fz_aa_lcap = 0;
+
+static inline float fz_aa_lum(int c) {
+    return 0.299f * (float)((c >> 16) & 255)
+         + 0.587f * (float)((c >> 8) & 255)
+         + 0.114f * (float)(c & 255);
+}
+
+static inline int fz_aa_mix2(int a, int b, float wb) {
+    float wa = 1.0f - wb;
+    int r  = (int)((float)((a >> 16) & 255) * wa + (float)((b >> 16) & 255) * wb + 0.5f);
+    int g  = (int)((float)((a >>  8) & 255) * wa + (float)((b >>  8) & 255) * wb + 0.5f);
+    int bl = (int)((float)(a & 255) * wa + (float)(b & 255) * wb + 0.5f);
+    return (int)(0xFF000000u | ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)bl);
+}
+
+/* bilinear tap, clamped to the frame */
+static inline int fz_aa_tap(const int *d, int w, int h, float x, float y) {
+    int x0, y0, x1, y1, p00, p10, p01, p11;
+    float fx, fy, w00, w10, w01, w11, r, g, b;
+    if (x < 0.0f) x = 0.0f;
+    if (y < 0.0f) y = 0.0f;
+    if (x > (float)(w - 1)) x = (float)(w - 1);
+    if (y > (float)(h - 1)) y = (float)(h - 1);
+    x0 = (int)x; y0 = (int)y;
+    x1 = x0 + 1 < w ? x0 + 1 : x0;
+    y1 = y0 + 1 < h ? y0 + 1 : y0;
+    fx = x - (float)x0; fy = y - (float)y0;
+    w00 = (1.0f - fx) * (1.0f - fy); w10 = fx * (1.0f - fy);
+    w01 = (1.0f - fx) * fy;          w11 = fx * fy;
+    p00 = d[y0 * w + x0]; p10 = d[y0 * w + x1];
+    p01 = d[y1 * w + x0]; p11 = d[y1 * w + x1];
+    r = (float)((p00 >> 16) & 255) * w00 + (float)((p10 >> 16) & 255) * w10
+      + (float)((p01 >> 16) & 255) * w01 + (float)((p11 >> 16) & 255) * w11;
+    g = (float)((p00 >>  8) & 255) * w00 + (float)((p10 >>  8) & 255) * w10
+      + (float)((p01 >>  8) & 255) * w01 + (float)((p11 >>  8) & 255) * w11;
+    b = (float)(p00 & 255) * w00 + (float)(p10 & 255) * w10
+      + (float)(p01 & 255) * w01 + (float)(p11 & 255) * w11;
+    return (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16)
+                              | ((unsigned)(int)(g + 0.5f) << 8)
+                              | (unsigned)(int)(b + 0.5f));
+}
+
+static void fz_aa_lp_band(int band, int bands) {
+    const int *s = fz_aa_s;
+    float *lp = fz_aa_lp;
+    int w = fz_aa_w, h = fz_aa_h, x, y;
+    int y0 = band * h / bands, y1 = (band + 1) * h / bands;
+    for (y = y0; y < y1; y++) {
+        const int *row = s + y * w;
+        float *out = lp + y * w;
+        for (x = 0; x < w; x++) out[x] = fz_aa_lum(row[x]);
+    }
+}
+
+static void fz_aa_band(int band, int bands) {
+    const int *s = fz_aa_s;
+    int *d = fz_aa_d;
+    int w = fz_aa_w, h = fz_aa_h, x, y;
+    float k = fz_aa_k;
+    const float *lp = fz_aa_lp;
+    int y0 = band * h / bands, y1 = (band + 1) * h / bands;
+    if (y0 >= y1) return;
+    for (y = y0; y < y1; y++) {
+        const int *row = s + y * w;
+        const int *rn  = s + (y > 0 ? y - 1 : 0) * w;
+        const int *rs  = s + (y < h - 1 ? y + 1 : h - 1) * w;
+        const float *lrow = lp + y * w;
+        const float *lrn  = lp + (y > 0 ? y - 1 : 0) * w;
+        const float *lrs  = lp + (y < h - 1 ? y + 1 : h - 1) * w;
+        int *out = d + y * w;
+        for (x = 0; x < w; x++) {
+            int c = row[x], xm = x > 0 ? x - 1 : 0, xp = x < w - 1 ? x + 1 : w - 1;
+            float lm, ln, ls, lw, le, lnw, lne, lsw, lse;
+            float lmin, lmax, range, thr, dirx, diry, reduce, adx, ady, mn, rcp, fx, fy;
+            int rgbA, rgbB, b1, b2, t, res;
+            float lb;
+            lm = lrow[x];
+            ln = lrn[x]; ls = lrs[x];
+            lw = lrow[xm]; le = lrow[xp];
+            lmin = lm; lmax = lm;
+            if (ln < lmin) lmin = ln; if (ln > lmax) lmax = ln;
+            if (ls < lmin) lmin = ls; if (ls > lmax) lmax = ls;
+            if (lw < lmin) lmin = lw; if (lw > lmax) lmax = lw;
+            if (le < lmin) lmin = le; if (le > lmax) lmax = le;
+            range = lmax - lmin;
+            thr = lmax * 0.125f;
+            if (thr < 0.0833f) thr = 0.0833f;
+            if (range < thr) { out[x] = c; continue; }
+            lnw = lrn[xm]; lne = lrn[xp];
+            lsw = lrs[xm]; lse = lrs[xp];
+            dirx = -((lnw + lne) - (lsw + lse));
+            diry =  ((lnw + lsw) - (lne + lse));
+            reduce = (lnw + lne + lsw + lse) * 0.03125f;
+            if (reduce < 0.0078125f) reduce = 0.0078125f;
+            adx = dirx < 0.0f ? -dirx : dirx;
+            ady = diry < 0.0f ? -diry : diry;
+            mn = adx < ady ? adx : ady;
+            rcp = 1.0f / (mn + reduce);
+            dirx *= rcp; diry *= rcp;
+            if (dirx >  8.0f) dirx =  8.0f;
+            if (dirx < -8.0f) dirx = -8.0f;
+            if (diry >  8.0f) diry =  8.0f;
+            if (diry < -8.0f) diry = -8.0f;
+            dirx *= 0.125f; diry *= 0.125f;
+            fx = (float)x; fy = (float)y;
+            rgbA = fz_aa_mix2(
+                fz_aa_tap(s, w, h, fx + dirx * (1.0f / 3.0f - 0.5f), fy + diry * (1.0f / 3.0f - 0.5f)),
+                fz_aa_tap(s, w, h, fx + dirx * (2.0f / 3.0f - 0.5f), fy + diry * (2.0f / 3.0f - 0.5f)),
+                0.5f);
+            b1 = fz_aa_tap(s, w, h, fx - dirx * 0.5f, fy - diry * 0.5f);
+            b2 = fz_aa_tap(s, w, h, fx + dirx * 0.5f, fy + diry * 0.5f);
+            t = fz_aa_mix2(b1, b2, 0.5f);
+            rgbB = fz_aa_mix2(rgbA, t, 0.5f);
+            lb = fz_aa_lum(rgbB);
+            res = (lb < lmin || lb > lmax) ? rgbA : rgbB;
+            out[x] = (k < 1.0f) ? fz_aa_mix2(c, res, k) : res;
+        }
+    }
+}
+
+static void fz_aa_apply(int *d, int w, int h) {
+    size_t n = (size_t)w * (size_t)h;
+    int nb;
+    if (fz_aa_amt <= 0.0f || !d) return;
+    if ((size_t)fz_aa_cap < n) {
+        free(fz_aa_src);
+        fz_aa_src = (int *)malloc(n * sizeof(int));
+        fz_aa_cap = fz_aa_src ? (int)n : 0;
+        if (!fz_aa_cap) return;
+    }
+    if ((size_t)fz_aa_lcap < n) {
+        free(fz_aa_lp);
+        fz_aa_lp = (float *)malloc(n * sizeof(float));
+        fz_aa_lcap = fz_aa_lp ? (int)n : 0;
+        if (!fz_aa_lcap) return;
+    }
+    memcpy(fz_aa_src, d, n * sizeof(int));
+    fz_aa_s = fz_aa_src; fz_aa_d = d; fz_aa_w = w; fz_aa_h = h;
+    fz_aa_k = fz_aa_amt;
+    nb = fz_band_cpu() * 4;
+    if (nb > h) nb = h;
+    if (nb < 1) nb = 1;
+    fz_band_run(fz_aa_lp_band, nb);
+    fz_band_run(fz_aa_band, nb);
+}
+
 static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
                            double vig, double contrast, double sat, double bloom) {
     int sw, sh, n3, x, y, i, k;
@@ -2954,6 +3123,7 @@ static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
         if (nb < 1) nb = 1;
         fz_band_run(fz_pfb_comp_band, nb);
     }
+    fz_aa_apply(d, w, h);
 }
 
 /* ---- textured triangle scan-convert --------------------------------------
@@ -6265,6 +6435,105 @@ static const char *FZ_GT_SRC =
 "    img[idx] = (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16) |\n"
 "                     ((unsigned)(int)(g + 0.5f) << 8) |\n"
 "                     (unsigned)(int)(b + 0.5f));\n"
+"}\n"
+"static inline float fzaa_lum(int c) {\n"
+"    return 0.299f * (float)((c >> 16) & 255) + 0.587f * (float)((c >> 8) & 255)\n"
+"         + 0.114f * (float)(c & 255);\n"
+"}\n"
+"static inline int fzaa_mix2(int a, int b, float wb) {\n"
+"    float wa = 1.0f - wb;\n"
+"    int r  = (int)((float)((a >> 16) & 255) * wa + (float)((b >> 16) & 255) * wb + 0.5f);\n"
+"    int g  = (int)((float)((a >>  8) & 255) * wa + (float)((b >>  8) & 255) * wb + 0.5f);\n"
+"    int bl = (int)((float)(a & 255) * wa + (float)(b & 255) * wb + 0.5f);\n"
+"    return (int)(0xFF000000u | ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)bl);\n"
+"}\n"
+"static inline int fzaa_tap(__global int *d, int w, int h, float x, float y) {\n"
+"    int x0, y0, x1, y1, p00, p10, p01, p11;\n"
+"    float fx, fy, w00, w10, w01, w11, r, g, b;\n"
+"    if (x < 0.0f) x = 0.0f;\n"
+"    if (y < 0.0f) y = 0.0f;\n"
+"    if (x > (float)(w - 1)) x = (float)(w - 1);\n"
+"    if (y > (float)(h - 1)) y = (float)(h - 1);\n"
+"    x0 = (int)x; y0 = (int)y;\n"
+"    x1 = x0 + 1 < w ? x0 + 1 : x0;\n"
+"    y1 = y0 + 1 < h ? y0 + 1 : y0;\n"
+"    fx = x - (float)x0; fy = y - (float)y0;\n"
+"    w00 = (1.0f - fx) * (1.0f - fy); w10 = fx * (1.0f - fy);\n"
+"    w01 = (1.0f - fx) * fy;          w11 = fx * fy;\n"
+"    p00 = d[y0 * w + x0]; p10 = d[y0 * w + x1];\n"
+"    p01 = d[y1 * w + x0]; p11 = d[y1 * w + x1];\n"
+"    r = (float)((p00 >> 16) & 255) * w00 + (float)((p10 >> 16) & 255) * w10\n"
+"      + (float)((p01 >> 16) & 255) * w01 + (float)((p11 >> 16) & 255) * w11;\n"
+"    g = (float)((p00 >>  8) & 255) * w00 + (float)((p10 >>  8) & 255) * w10\n"
+"      + (float)((p01 >>  8) & 255) * w01 + (float)((p11 >>  8) & 255) * w11;\n"
+"    b = (float)(p00 & 255) * w00 + (float)(p10 & 255) * w10\n"
+"      + (float)(p01 & 255) * w01 + (float)(p11 & 255) * w11;\n"
+"    return (int)(0xFF000000u | ((unsigned)(int)(r + 0.5f) << 16)\n"
+"                              | ((unsigned)(int)(g + 0.5f) << 8)\n"
+"                              | (unsigned)(int)(b + 0.5f));\n"
+"}\n"
+"/* FXAA-lite: luminance edge detect + directional blend, src -> dst so the\n"
+"   kernel never races with its own neighbourhood reads. */\n"
+"__kernel void fz_aa_pass(__global int *src, __global int *dst, int w, int h, float k) {\n"
+"    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
+"    int xm, xp, c, rgbA, rgbB, b1, b2, t, res;\n"
+"    float lm, ln, ls, lw, le, lmin, lmax, range, thr, dirx, diry, reduce;\n"
+"    float adx, ady, mn, rcp, fx, fy, lb;\n"
+"    if (px >= w || py >= h) return;\n"
+"    c = src[py * w + px];\n"
+"    xm = px > 0 ? px - 1 : 0;\n"
+"    xp = px < w - 1 ? px + 1 : w - 1;\n"
+"    lm = fzaa_lum(c);\n"
+"    ln = fzaa_lum(src[(py > 0 ? py - 1 : 0) * w + px]);\n"
+"    ls = fzaa_lum(src[(py < h - 1 ? py + 1 : h - 1) * w + px]);\n"
+"    lw = fzaa_lum(src[py * w + xm]);\n"
+"    le = fzaa_lum(src[py * w + xp]);\n"
+"    lmin = lm; lmax = lm;\n"
+"    if (ln < lmin) lmin = ln; if (ln > lmax) lmax = ln;\n"
+"    if (ls < lmin) lmin = ls; if (ls > lmax) lmax = ls;\n"
+"    if (lw < lmin) lmin = lw; if (lw > lmax) lmax = lw;\n"
+"    if (le < lmin) lmin = le; if (le > lmax) lmax = le;\n"
+"    range = lmax - lmin;\n"
+"    thr = lmax * 0.125f;\n"
+"    if (thr < 0.0833f) thr = 0.0833f;\n"
+"    if (range < thr) { dst[py * w + px] = c; return; }\n"
+"    {\n"
+"        float lnw = fzaa_lum(src[(py > 0 ? py - 1 : 0) * w + xm]);\n"
+"        float lne = fzaa_lum(src[(py > 0 ? py - 1 : 0) * w + xp]);\n"
+"        float lsw = fzaa_lum(src[(py < h - 1 ? py + 1 : h - 1) * w + xm]);\n"
+"        float lse = fzaa_lum(src[(py < h - 1 ? py + 1 : h - 1) * w + xp]);\n"
+"        dirx = -((lnw + lne) - (lsw + lse));\n"
+"        diry =  ((lnw + lsw) - (lne + lse));\n"
+"        reduce = (lnw + lne + lsw + lse) * 0.03125f;\n"
+"        if (reduce < 0.0078125f) reduce = 0.0078125f;\n"
+"        adx = dirx < 0.0f ? -dirx : dirx;\n"
+"        ady = diry < 0.0f ? -diry : diry;\n"
+"        mn = adx < ady ? adx : ady;\n"
+"        rcp = 1.0f / (mn + reduce);\n"
+"        dirx *= rcp; diry *= rcp;\n"
+"        if (dirx >  8.0f) dirx =  8.0f;\n"
+"        if (dirx < -8.0f) dirx = -8.0f;\n"
+"        if (diry >  8.0f) diry =  8.0f;\n"
+"        if (diry < -8.0f) diry = -8.0f;\n"
+"        dirx *= 0.125f; diry *= 0.125f;\n"
+"        fx = (float)px; fy = (float)py;\n"
+"        rgbA = fzaa_mix2(\n"
+"            fzaa_tap(src, w, h, fx + dirx * (1.0f / 3.0f - 0.5f), fy + diry * (1.0f / 3.0f - 0.5f)),\n"
+"            fzaa_tap(src, w, h, fx + dirx * (2.0f / 3.0f - 0.5f), fy + diry * (2.0f / 3.0f - 0.5f)),\n"
+"            0.5f);\n"
+"        b1 = fzaa_tap(src, w, h, fx - dirx * 0.5f, fy - diry * 0.5f);\n"
+"        b2 = fzaa_tap(src, w, h, fx + dirx * 0.5f, fy + diry * 0.5f);\n"
+"        t = fzaa_mix2(b1, b2, 0.5f);\n"
+"        rgbB = fzaa_mix2(rgbA, t, 0.5f);\n"
+"        lb = fzaa_lum(rgbB);\n"
+"        res = (lb < lmin || lb > lmax) ? rgbA : rgbB;\n"
+"        dst[py * w + px] = (k < 1.0f) ? fzaa_mix2(c, res, k) : res;\n"
+"    }\n"
+"}\n"
+"__kernel void fz_copy_pass(__global int *src, __global int *dst, int w, int h) {\n"
+"    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
+"    if (px >= w || py >= h) return;\n"
+"    dst[py * w + px] = src[py * w + px];\n"
 "}\n";
 typedef struct { fz_cl_mem m; size_t cap; } FzGtBuf;
 
@@ -6280,6 +6549,7 @@ static fz_cl_mem fz_gt_buf(FzGtBuf *b, size_t bytes, const char *what) {
 }
 
 static FzGtBuf fz_gt_m_off, fz_gt_m_lst, fz_gt_m_stri, fz_gt_m_dep, fz_gt_m_shd;
+static FzGtBuf fz_gt_m_aa;   /* AA scratch: the kernel reads src, writes here */
 static FzGtBuf fz_gt_s_off, fz_gt_s_lst, fz_gt_s_stri, fz_gt_m_lm;
 
 /* ---- the soup accumulator: world-space triangles built on the C side ---- */
@@ -7565,6 +7835,40 @@ static void fz_gpu_post(FzMetal *fb, int w, int h, double vig, double contrast,
     gsz[0] = (size_t)w; gsz[1] = (size_t)h;
     e = fz_cl_nd("post", kp, 2, gsz);
     if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the post launch", file, line);
+    /* anti-aliasing: FXAA on the graded frame.  src -> scratch -> back, so the
+       kernel never reads a pixel its neighbours are still writing. */
+    if (fz_aa_amt > 0.0f) {
+        FzClProg *ap;
+        fz_cl_kernel ak;
+        fz_cl_mem scratch;
+        int ai2 = 0;
+        float fk = fz_aa_amt;
+        ap = fz_cl_program_for("fz_aa_pass", FZ_GT_SRC, file, line);
+        ak = ap ? ap->kern : NULL;
+        scratch = fz_gt_buf(&fz_gt_m_aa, sizeof(int) * (size_t)w * (size_t)h, "AA scratch");
+        if (ak && scratch) {
+            fz_cl_SetKernelArg(ak, (fz_cl_uint)ai2++, sizeof(fz_cl_mem), &fb->mem);
+            fz_cl_SetKernelArg(ak, (fz_cl_uint)ai2++, sizeof(fz_cl_mem), &scratch);
+            fz_cl_SetKernelArg(ak, (fz_cl_uint)ai2++, sizeof(int), &w);
+            fz_cl_SetKernelArg(ak, (fz_cl_uint)ai2++, sizeof(int), &h);
+            fz_cl_SetKernelArg(ak, (fz_cl_uint)ai2++, sizeof(float), &fk);
+            e = fz_cl_nd("aa", ak, 2, gsz);
+            if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the AA launch", file, line);
+            {
+                FzClProg *cp = fz_cl_program_for("fz_copy_pass", FZ_GT_SRC, file, line);
+                fz_cl_kernel ck = cp ? cp->kern : NULL;
+                int ci = 0;
+                if (ck) {
+                    fz_cl_SetKernelArg(ck, (fz_cl_uint)ci++, sizeof(fz_cl_mem), &scratch);
+                    fz_cl_SetKernelArg(ck, (fz_cl_uint)ci++, sizeof(fz_cl_mem), &fb->mem);
+                    fz_cl_SetKernelArg(ck, (fz_cl_uint)ci++, sizeof(int), &w);
+                    fz_cl_SetKernelArg(ck, (fz_cl_uint)ci++, sizeof(int), &h);
+                    e = fz_cl_nd("aa_copy", ck, 2, gsz);
+                    if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the AA copy", file, line);
+                }
+            }
+        }
+    }
     /* no clFinish: the queue is in-order, the GPU pipelines these */
 }
 

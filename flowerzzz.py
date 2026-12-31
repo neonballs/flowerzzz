@@ -2121,6 +2121,7 @@ STDLIB = {
     'gfx_triq_clear':      {'args': [],
                           'ret': ('void',),
                           'tmpl': 'fz_gfx_triq_clear()'},
+    'gfx_aa':             {'args': [('float',)], 'ret': ('void',), 'tmpl': 'fz_gfx_aa((float)%s)'},
     'gfx_post_capture':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_post_capture()'},
     'gfx_post_present':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_post_present()'},
     'gfx_post_bloom':     {'args': [('int',), ('int',), ('float',)], 'ret': ('void',),
