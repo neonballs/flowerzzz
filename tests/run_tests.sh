@@ -444,6 +444,7 @@ checkerr e_metal_i64div "divides 64-bit integers"
 
 # ---- graphics: real SDL2, offscreen driver, no display required
 checkgfx t_gfx $'true\n200\n120\nCanvas 200x120\n24\n10\n0\ntrue\nfalse\ntrue\n0\nfalse'
+checkgfx t_gfx_rt_dump "no leak"
 checkgfx t_fz3d_tex $'10 20 30\n255 0 128\n4x4 16\n10\n255,0 0,255\n255 255\n255 200 40\n180 255 255\ntrue\n100 100 0\n155\ntrue\ntrue\n16x16 255 255\n0 255 255\n1 0 false\nfalse\ntrue 72\ntrue\ntrue 6\nfalse\ntrue\ntrue\ntrue\ntrue'
 checkgfx t_fz3d2 $'119\n97\n32\n27\n1073741904\n1073741906\n1073742049\n55\n-1\n0 1 2\n3 3\n1 0.5\n60 5\n4\n-100000\n3 4 4\n1.5\ntrue\ndone'
 checkgfx t_fz3d2_mesh $'-1\n-1\n0 1\n12\n2\n0 0 0\n0 1 2\nfalse\n-100000\n1 0.5 0\n2 3 1\ntrue 0.5\n60 3\n-100000\n5 5\n32 48 64\ntrue\ndone'

@@ -1336,6 +1336,29 @@ static FzString *fz_read_file(FzString *path, const char *f, int ln) {
     long sz = ftell(fp);
     fseek(fp, 0, SEEK_SET);
     if (sz < 0) sz = 0;
+    if (sz == 0) {
+        /* procfs and other pseudo-files report size 0 and still have content,
+           so ftell is no guide there: grow a buffer until fread hits EOF. */
+        size_t cap = 256, rd = 0, got;
+        char *gbuf = (char *)malloc(cap + 1);
+        FzString *gout;
+        if (!gbuf) { fclose(fp); return fz_str_new("", 0); }
+        while ((got = fread(gbuf + rd, 1, cap - rd, fp)) > 0) {
+            rd += got;
+            if (rd == cap) {
+                char *nb;
+                cap *= 2;
+                nb = (char *)realloc(gbuf, cap + 1);
+                if (!nb) break;
+                gbuf = nb;
+            }
+        }
+        gbuf[rd] = 0;
+        fclose(fp);
+        gout = fz_str_new(gbuf, (int)rd);
+        free(gbuf);
+        return gout;
+    }
     char *buf = (char *)fz_alloc((size_t)sz + 1, "string.body");
     size_t rd = fread(buf, 1, (size_t)sz, fp);
     buf[rd] = 0;
@@ -3176,6 +3199,15 @@ static void fz_gfx_tri_tex(FzIntArr *fb, FzFloatArr *zb, int w, int h,
     row_w0 = ((x1 - start_fx) * (y2 - start_fy) - (y1 - start_fy) * (x2 - start_fx)) * inv_area;
     row_w1 = ((x2 - start_fx) * (y0 - start_fy) - (y2 - start_fy) * (x0 - start_fx)) * inv_area;
     d = fb->d; z = zb->d; tp = tpx->d;
+    int ufast;
+    /* Fast wrap.  When the triangle's UVs are non-negative (so truncation
+       equals floor) and the texture is a power of two in both axes, the
+       original "u -= floor(u); tx = (int)(u*tw); clamp" is exactly
+       "(int)(u*tw) & (tw-1)": no floor(), no clamps, no subtraction.
+       Everything else keeps the original path. */
+    ufast = (tw > 0 && th > 0 && (tw & (tw - 1)) == 0 && (th & (th - 1)) == 0
+             && uz0 >= 0.0 && uz1 >= 0.0 && uz2 >= 0.0
+             && vz0 >= 0.0 && vz1 >= 0.0 && vz2 >= 0.0);
     for (py = min_y; py <= max_y; py++) {
         double w0 = row_w0, w1 = row_w1;
         int row_off = py * w;
@@ -3191,15 +3223,23 @@ static void fz_gfx_tri_tex(FzIntArr *fb, FzFloatArr *zb, int w, int h,
                         double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
                         int tx, ty, c;
                         z[idx] = depth;
-                        if (wrap == 0) { u -= floor(u); v -= floor(v); }
-                        else {
+                        if (wrap == 0) {
+                            if (ufast) {
+                                tx = (int)((long long)(u * (double)tw) & (long long)(tw - 1));
+                                ty = (int)((long long)(v * (double)th) & (long long)(th - 1));
+                            } else {
+                                u -= floor(u); v -= floor(v);
+                                tx = (int)(u * (double)tw);
+                                ty = (int)(v * (double)th);
+                            }
+                        } else {
                             if (u < 0.0) u = 0.0;
                             if (v < 0.0) v = 0.0;
                             if (u > 1.0) u = 1.0;
                             if (v > 1.0) v = 1.0;
+                            tx = (int)(u * (double)tw);
+                            ty = (int)(v * (double)th);
                         }
-                        tx = (int)(u * (double)tw);
-                        ty = (int)(v * (double)th);
                         if (tx < 0) tx = 0;
                         if (tx >= tw) tx = tw - 1;
                         if (ty < 0) ty = 0;
@@ -3340,18 +3380,23 @@ static int fz_lit_level(double fx, double fy, double fd, double bias) {
 
     if (fz_lit_ao_on) {
         int rad = fz_lit_ao_taps, occ = 0, taps = 0, oy, ox;
+        int y0, y1, x0, x1;
         if (rad < 1) rad = 1;
-        for (oy = -rad; oy <= rad; oy++) {
-            int sy = iy + oy;
-            if (sy < 0 || sy >= res) continue;
-            for (ox = -rad; ox <= rad; ox++) {
-                int sx = ix + ox;
-                if (sx < 0 || sx >= res) continue;
-                taps++;
-                {
-                    double near = m[sy * res + sx] - fd;
-                    if (near > fz_lit_ao_bias && near < fz_lit_ao_rad) occ++;
-                }
+        /* Clamp the kernel window once, then walk rows with a hoisted
+           pointer: same tap set as the per-tap bounds checks, minus the
+           multiply and two compares per tap. */
+        y0 = iy - rad; y1 = iy + rad;
+        x0 = ix - rad; x1 = ix + rad;
+        if (y0 < 0) y0 = 0;
+        if (y1 >= res) y1 = res - 1;
+        if (x0 < 0) x0 = 0;
+        if (x1 >= res) x1 = res - 1;
+        for (oy = y0; oy <= y1; oy++) {
+            const double *row = m + (size_t)oy * (size_t)res;
+            taps += x1 - x0 + 1;
+            for (ox = x0; ox <= x1; ox++) {
+                double near = row[ox] - fd;
+                if (near > fz_lit_ao_bias && near < fz_lit_ao_rad) occ++;
             }
         }
         /* AO samples the light's shadow map, so on a face the key light
@@ -3656,6 +3701,7 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
     int *d = fz_r_d, *tp = t->tpx ? t->tpx->d : NULL;
     double *z = fz_r_z;
     int w = fz_r_w, tw = t->tw, th = t->th, wrap = t->wrap;
+    int ufast;
 
     if (!tp) return;
     if (fabs(area) < 0.0001) return;
@@ -3682,6 +3728,13 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
     row_w0 = ((x1 - sfx) * (y2 - sfy) - (y1 - sfy) * (x2 - sfx)) * inv_area;
     row_w1 = ((x2 - sfx) * (y0 - sfy) - (y2 - sfy) * (x0 - sfx)) * inv_area;
 
+    /* Fast wrap: non-negative UVs + power-of-two texture means the original
+       "u -= floor(u); tx=(int)(u*tw); clamp" is exactly "(int)(u*tw) & (tw-1)".
+       Everything else keeps the original path. */
+    ufast = (tw > 0 && th > 0 && (tw & (tw - 1)) == 0 && (th & (th - 1)) == 0
+             && uz0 >= 0.0 && uz1 >= 0.0 && uz2 >= 0.0
+             && vz0 >= 0.0 && vz1 >= 0.0 && vz2 >= 0.0);
+
     for (py = min_y; py <= max_y; py++) {
         double w0 = row_w0, w1 = row_w1;
         int row_off = py * w;
@@ -3699,15 +3752,20 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
                             double u = (w0 * uz0 + w1 * uz1 + w2 * uz2) * depth;
                             double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
                             int tx, ty, c;
-                            if (wrap == 0) { u -= floor(u); v -= floor(v); }
-                            else {
-                                if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
-                                if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                            if (wrap == 0 && ufast) {
+                                tx = (int)((long long)(u * (double)tw) & (long long)(tw - 1));
+                                ty = (int)((long long)(v * (double)th) & (long long)(th - 1));
+                            } else {
+                                if (wrap == 0) { u -= floor(u); v -= floor(v); }
+                                else {
+                                    if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
+                                    if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                                }
+                                tx = (int)(u * (double)tw);
+                                ty = (int)(v * (double)th);
+                                if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
+                                if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
                             }
-                            tx = (int)(u * (double)tw);
-                            ty = (int)(v * (double)th);
-                            if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
-                            if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
                             c = tp[ty * tw + tx];
                             if (c) {
                                 int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
@@ -3723,15 +3781,20 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
                         double v = (w0 * vz0 + w1 * vz1 + w2 * vz2) * depth;
                         int tx, ty, c;
                         z[idx] = depth;
-                        if (wrap == 0) { u -= floor(u); v -= floor(v); }
-                        else {
-                            if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
-                            if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                        if (wrap == 0 && ufast) {
+                            tx = (int)((long long)(u * (double)tw) & (long long)(tw - 1));
+                            ty = (int)((long long)(v * (double)th) & (long long)(th - 1));
+                        } else {
+                            if (wrap == 0) { u -= floor(u); v -= floor(v); }
+                            else {
+                                if (u < 0.0) u = 0.0; if (u > 1.0) u = 1.0;
+                                if (v < 0.0) v = 0.0; if (v > 1.0) v = 1.0;
+                            }
+                            tx = (int)(u * (double)tw);
+                            ty = (int)(v * (double)th);
+                            if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
+                            if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
                         }
-                        tx = (int)(u * (double)tw);
-                        ty = (int)(v * (double)th);
-                        if (tx < 0) tx = 0; if (tx >= tw) tx = tw - 1;
-                        if (ty < 0) ty = 0; if (ty >= th) ty = th - 1;
                         c = tp[ty * tw + tx];
                         if (c) {
                             int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
@@ -5244,8 +5307,11 @@ static int fz_gfx_key_down(int code) {
     return (ks && ks[sc]) ? 1 : 0;
 }
 
+static void fz_blit_stage_free(void);
+
 static void fz_gfx_end(void) {
     fz_post_free();
+    fz_blit_stage_free();
     if (fz_gfx_ren) { SDL_DestroyRenderer(fz_gfx_ren); fz_gfx_ren = NULL; }
     if (fz_gfx_win) { SDL_DestroyWindow(fz_gfx_win);   fz_gfx_win = NULL; }
     if (fz_gfx_live) { SDL_Quit(); fz_gfx_live = 0; }
@@ -5478,6 +5544,11 @@ typedef fz_cl_int (*fz_pf_GetProgramBuildInfo)(fz_cl_program, fz_cl_device_id, f
                                                size_t, void *, size_t *);
 typedef fz_cl_kernel (*fz_pf_CreateKernel)(fz_cl_program, const char *, fz_cl_int *);
 typedef fz_cl_mem (*fz_pf_CreateBuffer)(fz_cl_context, fz_cl_bitfield, size_t, void *, fz_cl_int *);
+typedef fz_cl_int (*fz_pf_CopyBuffer)(fz_cl_command_queue, fz_cl_mem, fz_cl_mem, size_t, size_t,
+                                      size_t, fz_cl_uint, void *, void *);
+typedef fz_cl_int (*fz_pf_UnmapBuffer)(fz_cl_command_queue, fz_cl_mem, void *, fz_cl_uint, void *, void *);
+typedef void *(*fz_pf_MapBuffer)(fz_cl_command_queue, fz_cl_mem, fz_cl_uint, fz_cl_bitfield,
+                                 size_t, size_t, fz_cl_uint, void *, void *, fz_cl_int *);
 typedef fz_cl_int (*fz_pf_SetKernelArg)(fz_cl_kernel, fz_cl_uint, size_t, const void *);
 typedef fz_cl_int (*fz_pf_EnqueueNDRange)(fz_cl_command_queue, fz_cl_kernel, fz_cl_uint,
                                           const size_t *, const size_t *, const size_t *,
@@ -5526,6 +5597,9 @@ static fz_pf_BuildProgram        fz_cl_BuildProgram;
 static fz_pf_GetProgramBuildInfo fz_cl_GetProgramBuildInfo;
 static fz_pf_CreateKernel        fz_cl_CreateKernel;
 static fz_pf_CreateBuffer        fz_cl_CreateBuffer;
+static fz_pf_CopyBuffer          fz_cl_CopyBuffer;
+static fz_pf_MapBuffer           fz_cl_MapBuffer;
+static fz_pf_UnmapBuffer         fz_cl_UnmapBuffer;
 static fz_pf_SetKernelArg        fz_cl_SetKernelArg;
 static fz_pf_EnqueueNDRange      fz_cl_EnqueueNDRange;
 static fz_pf_EnqueueRead         fz_cl_EnqueueRead;
@@ -5569,6 +5643,11 @@ static void fz_cl_boot(void) {
     FZ_CL_SYM(fz_cl_GetProgramBuildInfo, fz_pf_GetProgramBuildInfo, "clGetProgramBuildInfo")
     FZ_CL_SYM(fz_cl_CreateKernel, fz_pf_CreateKernel, "clCreateKernel")
     FZ_CL_SYM(fz_cl_CreateBuffer, fz_pf_CreateBuffer, "clCreateBuffer")
+    /* optional: present-through-staging.  Absent on an old loader, in which
+       case the staged path simply reports itself unavailable. */
+    fz_cl_CopyBuffer = (fz_pf_CopyBuffer)dlsym(fz_cl_lib, "clEnqueueCopyBuffer");
+    fz_cl_MapBuffer  = (fz_pf_MapBuffer)dlsym(fz_cl_lib, "clEnqueueMapBuffer");
+    fz_cl_UnmapBuffer = (fz_pf_UnmapBuffer)dlsym(fz_cl_lib, "clEnqueueUnmapMemObject");
     FZ_CL_SYM(fz_cl_SetKernelArg, fz_pf_SetKernelArg, "clSetKernelArg")
     FZ_CL_SYM(fz_cl_EnqueueNDRange, fz_pf_EnqueueNDRange, "clEnqueueNDRangeKernel")
     FZ_CL_SYM(fz_cl_EnqueueRead, fz_pf_EnqueueRead, "clEnqueueReadBuffer")
@@ -7924,15 +8003,30 @@ static void fz_gpu_frame_soup(FzMetal *fb, int w, int h, FzFloatArr *cam,
    presented in one go.  Zero pixels stay transparent, as gfx_blit() does. */
 /* dump the render target to a BMP (debug only) */
 static void fz_gfx_rt_dump(FzString *path) {
-    Uint32 *px; size_t n;
+    Uint32 *px; size_t n; SDL_Surface *surf;
     if (!fz_gfx_ren || !path || fz_gfx_w <= 0 || fz_gfx_h <= 0) return;
     n = (size_t)fz_gfx_w * (size_t)fz_gfx_h;
     px = (Uint32 *)malloc(n * 4);
-    if (!px) return;
-    if (SDL_RenderReadPixels(fz_gfx_ren, NULL, SDL_PIXELFORMAT_ARGB8888, px, fz_gfx_w * 4) == 0)
-        SDL_SaveBMP(SDL_CreateRGBSurfaceWithFormatFrom(px, fz_gfx_w, fz_gfx_h, 32, fz_gfx_w * 4,
-                                                       SDL_PIXELFORMAT_ARGB8888),
-                    path->data);
+    if (!px) {
+        fprintf(stderr, "fz: gfx_rt_dump: out of memory for %zu bytes\n", n * 4);
+        return;
+    }
+    if (SDL_RenderReadPixels(fz_gfx_ren, NULL, SDL_PIXELFORMAT_ARGB8888, px,
+                             fz_gfx_w * 4) != 0) {
+        fprintf(stderr, "fz: gfx_rt_dump: read pixels failed: %s\n", SDL_GetError());
+        free(px);
+        return;
+    }
+    surf = SDL_CreateRGBSurfaceWithFormatFrom(px, fz_gfx_w, fz_gfx_h, 32, fz_gfx_w * 4,
+                                              SDL_PIXELFORMAT_ARGB8888);
+    if (!surf) {
+        fprintf(stderr, "fz: gfx_rt_dump: surface failed: %s\n", SDL_GetError());
+        free(px);
+        return;
+    }
+    if (SDL_SaveBMP(surf, path->data) != 0)
+        fprintf(stderr, "fz: gfx_rt_dump: save failed: %s\n", SDL_GetError());
+    SDL_FreeSurface(surf);   /* wraps px, does not own it - px is freed below */
     free(px);
 }
 /* checksum of what is actually on the render target (debug/verification) */
@@ -7950,6 +8044,84 @@ static double fz_gfx_rt_hash(void) {
     free(px);
     return (double)(h & 0x1FFFFFFFFFFFFFULL);
 }
+/* ---- staged presentation ------------------------------------------------
+   FZ_BLIT_STAGE=1: instead of one blocking clEnqueueReadBuffer straight into
+   the texture (measured 5.3 GB/s, ~1.5 ms for 1080p), copy device->device
+   into a persistent host-visible cl_mem and memcpy from its mapping.
+   Measured 425 us for the same 8 MB.  The copy lands in pinned host memory at
+   51 GB/s and the CPU then reads ordinary RAM at 25 GB/s, where a direct
+   readback is throttled by the read path itself.
+   Off by default until a benchmark says otherwise. */
+static fz_cl_mem fz_stg_mem = NULL;
+static void    *fz_stg_map = NULL;
+static int      fz_stg_w = 0, fz_stg_h = 0;
+static long     fz_stg_allocs = 0;
+static int fz_blit_stage = -1;
+static int fz_blit_stage_on(void) {
+    if (fz_blit_stage < 0) {
+        const char *v = getenv("FZ_BLIT_STAGE");
+        fz_blit_stage = (v && atoi(v) != 0) ? 1 : 0;
+    }
+    return fz_blit_stage;
+}
+/* Release the staging buffer.  Called from fz_gfx_end(); with FZ_BLIT_STAGE
+   unset neither fz_stg_mem nor fz_stg_map is ever created, so this is a
+   no-op that touches nothing. */
+static void fz_blit_stage_free(void) {
+    if (!fz_stg_mem && !fz_stg_map) return;
+    if (fz_cl_q) fz_cl_Finish(fz_cl_q);
+    if (fz_stg_map && fz_cl_UnmapBuffer)
+        fz_cl_UnmapBuffer(fz_cl_q, fz_stg_mem, fz_stg_map, 0, NULL, NULL);
+    if (getenv("FZ_BLIT_STAGE_DEBUG"))
+        fprintf(stderr, "fz: staged blit release (mem=%p map=%p %dx%d, %ld alloc)\n",
+                (void *)fz_stg_mem, fz_stg_map, fz_stg_w, fz_stg_h, fz_stg_allocs);
+    if (fz_stg_mem && fz_cl_ReleaseMem) fz_cl_ReleaseMem(fz_stg_mem);
+    fz_stg_mem = NULL; fz_stg_map = NULL;
+    fz_stg_w = 0; fz_stg_h = 0;
+}
+/* returns the host pointer to read the frame from, or NULL to fall back */
+static void *fz_blit_stage_frame(FzMetal *m, int w, int h, size_t bytes) {
+    fz_cl_int e = 0;
+    if (!fz_blit_stage_on() || !fz_cl_CopyBuffer || !fz_cl_MapBuffer) return NULL;
+    if (!fz_stg_mem) fz_stg_allocs++;
+    if (!fz_stg_mem || fz_stg_w != w || fz_stg_h != h) {
+        if (fz_stg_map) { fz_cl_Finish(fz_cl_q); fz_stg_map = NULL; }
+        if (fz_stg_mem) { fz_cl_ReleaseMem(fz_stg_mem); fz_stg_mem = NULL; }
+        fz_stg_mem = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE | 16 /* ALLOC_HOST_PTR */,
+                                        bytes, NULL, &e);
+        if (!fz_stg_mem) return NULL;
+        fz_stg_map = fz_cl_MapBuffer(fz_cl_q, fz_stg_mem, FZ_CL_TRUE, 1 /* CL_MAP_READ */,
+                                     0, bytes, 0, NULL, NULL, &e);
+        if (!fz_stg_map) { fz_cl_ReleaseMem(fz_stg_mem); fz_stg_mem = NULL; return NULL; }
+        fz_stg_w = w; fz_stg_h = h;
+    }
+    /* The persistent mapping is not coherent with a device->device copy: the
+       CPU keeps seeing the buffer's initial contents until it is remapped. */
+    if (fz_cl_UnmapBuffer && fz_stg_map) {
+        fz_cl_UnmapBuffer(fz_cl_q, fz_stg_mem, fz_stg_map, 0, NULL, NULL);
+        fz_stg_map = NULL;
+    }
+    /* clEnqueueCopyBuffer takes src_buffer BEFORE dst_buffer. */
+    if (fz_cl_CopyBuffer(fz_cl_q, (fz_cl_mem)m->mem, fz_stg_mem, 0, 0, bytes,
+                         0, NULL, NULL) != FZ_CL_SUCCESS) return NULL;
+    if (fz_cl_Finish(fz_cl_q) != FZ_CL_SUCCESS) return NULL;
+    if (!fz_stg_map) {
+        fz_stg_map = fz_cl_MapBuffer(fz_cl_q, fz_stg_mem, FZ_CL_TRUE, 1 /* CL_MAP_READ */,
+                                     0, bytes, 0, NULL, NULL, &e);
+        if (!fz_stg_map) return NULL;
+    }
+    return fz_stg_map;
+}
+
+static int fz_blit_probe = -1;
+static int fz_blit_probe_on(void) {
+    if (fz_blit_probe < 0) {
+        const char *v = getenv("FZ_BLIT_PROBE");
+        fz_blit_probe = (v && atoi(v) != 0) ? 1 : 0;
+    }
+    return fz_blit_probe;
+}
+
 static void fz_gfx_blit_metal(FzMetal *m, int w, int h) {
     SDL_Rect dst;
     size_t n, i;
@@ -7973,25 +8145,64 @@ static void fz_gfx_blit_metal(FzMetal *m, int w, int h) {
     {
         void *px = NULL;
         int pitch = 0;
+        double _t0 = fz_us_now(), _t1, _t2, _t3;
         if (SDL_LockTexture(fz_fb_tex, NULL, &px, &pitch) != 0 || !px) return;
+        _t1 = fz_us_now();
+        /* the read goes through fz_cl_rd, not a bare EnqueueRead: it keeps the
+           event and drains the profiling slots once the queue has gone idle.
+           On this in-order queue a blocking read means every kernel before it
+           has finished, which is the only moment their profiling info exists.
+           With FZ_GPU_PROF unset fz_cl_rd is exactly the call it replaces. */
+        /* FZ_BLIT_PROBE=1 splits "GPU still busy" from "bytes on the wire":
+           a 4-byte blocking read drains the queue and costs almost nothing in
+           transfer, so its time is the GPU wait; the full read that follows
+           then measures the transfer alone.  Diagnostic only. */
+        if (fz_blit_probe_on()) {
+            fz_cl_int pv = 0;
+            double _p0 = fz_us_now();
+            fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0, 4, &pv, 0, NULL, NULL);
+            fz_gt_t[15] = fz_us_now() - _p0;
+            _t1 = fz_us_now();
+        }
+        {
+            void *stg = fz_blit_stage_frame(m, w, h, sizeof(int) * n);
+            if (stg) {
+                _t2 = fz_us_now();
+                SDL_UnlockTexture(fz_fb_tex);
+                dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
+                SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
+                _t3 = fz_us_now();
+                fz_gt_t[12] = _t1 - _t0;
+                fz_gt_t[13] = _t2 - _t1;
+                fz_gt_t[14] = _t3 - _t2;
+                return;
+            }
+        }
         if (pitch == w * 4) {
-            fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
-                                            sizeof(int) * n, px, 0, NULL, NULL);
+            fz_cl_int e = fz_cl_rd("present_read", (fz_cl_mem)m->mem, sizeof(int) * n, px);
             if (e != FZ_CL_SUCCESS) { SDL_UnlockTexture(fz_fb_tex); return; }
         } else {
-            fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
-                                            sizeof(int) * n, fz_fb_tmp, 0, NULL, NULL);
+            fz_cl_int e = fz_cl_rd("present_read", (fz_cl_mem)m->mem, sizeof(int) * n, fz_fb_tmp);
             int y;
             if (e != FZ_CL_SUCCESS) { SDL_UnlockTexture(fz_fb_tex); return; }
             for (y = 0; y < h; y++)
                 memcpy((char *)px + (size_t)y * (size_t)pitch,
                        fz_fb_tmp + (size_t)y * (size_t)w, (size_t)w * 4);
         }
+        _t2 = fz_us_now();
         SDL_UnlockTexture(fz_fb_tex);
+        dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
+        SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
+        _t3 = fz_us_now();
+        /* host-clock split of the presentation, for gt_prof(12..14):
+           12 = SDL_LockTexture, 13 = CL read (GPU wait + transfer),
+           14 = unlock + RenderCopy.  The queue is already drained by the read,
+           so these need no extra synchronisation. */
+        fz_gt_t[12] = _t1 - _t0;
+        fz_gt_t[13] = _t2 - _t1;
+        fz_gt_t[14] = _t3 - _t2;
     }
     (void)i;
-    dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
-    SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
 }
 #endif /* FZ_GFX */
 

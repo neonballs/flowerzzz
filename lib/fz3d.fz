@@ -1077,10 +1077,16 @@ overt skeleton Renderer {
 		}
 	}
 
+	// Set by World when the frame will be rasterised on the GPU: the OpenCL
+	// tile rasteriser has its own depth buffer, so the CPU zbuf is never read
+	// and the 2M-float fill (8 MB memset) is pure waste.  The CPU path and
+	// the GPU readback path leave this false and clear as before.
+	overt bool no_zbuf_clear;
+
 	overt clear(int r, int g, int b) : void {
 		my.flush_tris();       // anything still queued belongs to the old frame
 		gfx_clear(r, g, b, 255);
-		my.zbuf.fill(1000000.0);
+		if (!my.no_zbuf_clear) { my.zbuf.fill(1000000.0); }
 	}
 
 	// Points the light somewhere else.  The direction is normalised, so the

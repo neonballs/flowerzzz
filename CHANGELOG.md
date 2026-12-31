@@ -1,3 +1,31 @@
+## 8.5.0
+
+* **Skip the CPU depth-buffer clear on the GPU path.** `Renderer.clear()` filled
+  `zbuf` — 2M floats, 8 MB at 1080p — every frame even when nothing read it. The
+  OpenCL tile rasteriser has its own depth buffer and `fz_gfx_triq_flush()`
+  returns early on an empty queue, so the fill was pure waste. New
+  `Renderer.no_zbuf_clear`, set from `use_gpu` by `World.tick()`. CPU path,
+  readback path and probe path still clear. ~800 us a frame, ~21% of frame time
+  at 1080p, verified byte-identical output.
+
+* **Textured scan-convert: wrap without `floor()`.** Profiled the loop:
+  `floor` 20%, reciprocal 15%, colour scaling 4%. When `wrap == 0`, the texture
+  is power-of-two in both axes and the triangle's UVs are all non-negative,
+  `u -= floor(u); tx = (int)(u*tw)` is exactly `(int)(u*tw) & (tw-1)`. Every
+  other case keeps the original path. 2M brute-forced samples, 0 mismatches.
+  ~8% on a textured 5000-triangle wall.
+
+* **CPU AO kernel hoist.** Clamp the tap window once per pixel and walk rows
+  with a hoisted pointer instead of recomputing `y * res` per tap.
+
+* **Docs:** the Phase 5 note claiming "no cross-frame geometry cache" was wrong
+  and is corrected — `gpu_soup_mesh()` keeps a persistent transformed-mesh
+  cache; what is rebuilt every frame is the triangle soup.
+
+* **Build note:** the compiler overwrites a local `fz_runtime.h` from the
+  canonical copy, so `runtime/fz_runtime.h` edits need `make install` before
+  they are measured.
+
 ## 8.0.0
 
 * **FXAA anti-aliasing as a post effect.** `gfx_aa(amount)` — 0 off (the

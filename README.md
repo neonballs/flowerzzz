@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **8.0.0**.  See `CHANGELOG.md` for what landed when.
+Current version: **8.5.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -69,6 +69,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [`lib/audiox.fz` — audio: oscillators, envelopes, WAV](#libaudioxfz--audio-oscillators-envelopes-wav)
 - [`lib/fzparticles.fz` — particles](#libfzparticlesfz--particles)
 - [`lib/fzgoodui.fz` — frosted-glass 2D UI](#libfzgooduifz--frosted-glass-2d-ui)
+- [Rendering performance (8.5.0)](#rendering-performance-850)
 - [Cleanup & Contracts](#cleanup--contracts)
 - [Try and catch (5.0.0)](#try-and-catch-500)
 - [Modules, Traits & Sum Types](#modules-traits--sum-types)
@@ -78,7 +79,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v8.0.0](#whats-not-in-v800)
+- [What's not in v8.5.0](#whats-not-in-v850)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -2475,6 +2476,40 @@ owns; `ui_clip_get` returns a string the caller frees.
 
 ---
 
+## Rendering performance (8.5.0)
+
+Three measured fixes in the `--gfx` software rasteriser. All of them are
+internal — no API changed and no output changed.
+
+**The CPU depth buffer is no longer cleared on the GPU path.** `Renderer.clear()`
+used to fill `zbuf` (one float per pixel, 2M floats / 8 MB at 1080p) on every
+frame, whether or not anything would read it. On the GPU path nothing does: the
+OpenCL tile rasteriser keeps its own depth buffer, and `fz_gfx_triq_flush()`
+returns immediately when the triangle queue is empty. `Renderer` now has a
+`no_zbuf_clear` flag, which `World.tick()` sets from `use_gpu`; the CPU path,
+the GPU readback path and the probe path still clear exactly as before.
+Worth ~800 us a frame at 1080p, about a fifth of frame time.
+
+**Texture wrap without `floor()`.** `u -= floor(u)` was the single most
+expensive operation in the textured scan-convert (20% of the loop, against 15%
+for the per-pixel reciprocal and 4% for the colour scaling). When `wrap == 0`,
+the texture is a power of two in both axes and all three of the triangle's UVs
+are non-negative, `u -= floor(u); tx = (int)(u*tw)` is exactly
+`(int)(u*tw) & (tw-1)` — so the rasteriser now uses the mask and skips the
+round-and-subtract. Every other case (negative UVs, non-power-of-two textures,
+clamp wrapping) takes the original path unchanged. ~8% on a textured 5000-triangle
+wall at 1080p.
+
+**AO kernel hoist.** The CPU ambient-occlusion tap loop clamped its window per
+tap and recomputed `y * res` for every sample; it now clamps once per pixel and
+walks rows with a hoisted pointer. Same taps, same result, a few percent faster.
+
+Note for anyone benchmarking this: the build **overwrites a local
+`fz_runtime.h` with the canonical copy**, so edits to `runtime/fz_runtime.h`
+only take effect after `make install` (which updates `~/.src/flowerzzz/runtime`
+and `~/.local/share/flowerzzz`). A/B runs that skip that step measure the same
+binary twice and report zero.
+
 ## Cleanup & Contracts
 
 * **`defer { ... }`:** Executes in LIFO order when leaving the enclosing block (including via `return`, `break`, or `continue`).
@@ -2899,7 +2934,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v8.0.0
+## What's not in v8.5.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*

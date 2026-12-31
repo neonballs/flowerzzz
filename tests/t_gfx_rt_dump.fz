@@ -1,0 +1,42 @@
+// t_gfx_rt_dump - gfx_rt_dump() must not leak.
+//
+// It used to wrap the pixel buffer in an SDL_Surface, hand it to SDL_SaveBMP
+// and never free it: one leaked SDL_Surface (plus its SDL_PixelFormat) per
+// call, unbounded.  Headless; the measure is resident memory across many
+// dumps, read from /proc/self/statm.
+
+use "../lib/gfx.fz";
+
+overt rss_kb() : int {
+    exists string s = read_file("/proc/self/statm");
+    exists string[] f = split(s, " ");
+    exists int v = to_int(f[1]) * 4;
+    free(f);
+    free(s);
+    return v;
+}
+
+overt run() : void {
+    exists Canvas c = new Canvas(160, 120, "t_gfx_rt_dump");
+    exists int i;
+    exists int a;
+    exists int b;
+    exists int d;
+    c.clear(12, 14, 24);
+    c.rect(10, 10, 20, 20, 255, 0, 0);
+    c.present();
+    for (i = 0; i < 200; i++) { gfx_rt_dump("/tmp/t_rt_dump.bmp"); }
+    a = rss_kb();
+    for (i = 0; i < 4000; i++) { gfx_rt_dump("/tmp/t_rt_dump.bmp"); }
+    b = rss_kb();
+    d = b - a;
+    if (d < 512) { println("no leak"); }
+    else {
+        exists string msg = "LEAK kb=" + to_string(d);
+        println(msg);
+        free(msg);
+    }
+    c.end();
+    free(c);
+}
+run();

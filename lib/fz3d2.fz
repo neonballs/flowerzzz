@@ -1034,6 +1034,9 @@ overt skeleton World {
 		my.clamp_pitch();
 
 		// --- clear
+		// On the GPU path the CPU zbuf is never read (the tile rasteriser
+		// keeps its own depth buffer), so skip the 8 MB fill.
+		my.ren.no_zbuf_clear = my.use_gpu;
 		my.ren.clear(my.sky_r, my.sky_g, my.sky_b);
 		return true;
 	}

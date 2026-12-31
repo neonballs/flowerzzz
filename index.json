@@ -1,5 +1,5 @@
 {
- "version": "8.0.0",
+ "version": "8.5.0",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -8703,6 +8703,19 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_aa",
+   "owner": "global",
+   "sig": "void gfx_aa(float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_begin",
    "owner": "global",
    "sig": "int gfx_begin(int, int, string)",
@@ -10628,6 +10641,88 @@
    "file": "fz.1",
    "returns": "float",
    "args": [
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_events",
+   "owner": "global",
+   "sig": "int tear_events()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_hit",
+   "owner": "global",
+   "sig": "int tear_hit()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_lost",
+   "owner": "global",
+   "sig": "int tear_lost()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_reset",
+   "owner": "global",
+   "sig": "void tear_reset()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_show",
+   "owner": "global",
+   "sig": "void tear_show()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_skip",
+   "owner": "global",
+   "sig": "void tear_skip()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "tear_tick",
+   "owner": "global",
+   "sig": "void tear_tick(float, float, float, float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float",
+    "float",
+    "float",
     "float"
    ]
   },
@@ -16598,6 +16693,9 @@
     "gfx_line",
     "gfx_now",
     "gfx_us",
+    "tear_hit",
+    "tear_lost",
+    "tear_events",
     "gt_prof",
     "gpu_prof_cnt",
     "gfx_paint_cam",
@@ -16673,6 +16771,7 @@
    "desc": "64-bit floating point, fmod and friends",
    "members": [
     "gfx_rt_hash",
+    "tear_tick",
     "gt_prof",
     "gpu_prof_us",
     "gfx_paint_cam",
@@ -16687,6 +16786,7 @@
     "gfx_lit_ao",
     "gfx_triq_flat",
     "gfx_triq_tex",
+    "gfx_aa",
     "gfx_post_bloom",
     "gfx_post_sharpen",
     "gfx_post_vignette",
@@ -16869,6 +16969,13 @@
     "gpu_finish",
     "gfx_rt_hash",
     "gfx_rt_dump",
+    "tear_tick",
+    "tear_hit",
+    "tear_lost",
+    "tear_events",
+    "tear_reset",
+    "tear_skip",
+    "tear_show",
     "gt_prof",
     "gpu_prof_us",
     "gpu_prof_cnt",
@@ -16910,6 +17017,7 @@
     "gfx_triq_flush",
     "gfx_triq_count",
     "gfx_triq_clear",
+    "gfx_aa",
     "gfx_post_capture",
     "gfx_post_present",
     "gfx_post_bloom",
