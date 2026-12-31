@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **7.8.4**.  See `CHANGELOG.md` for what landed when.
+Current version: **8.0.0**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -78,7 +78,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v7.8.4](#whats-not-in-v784)
+- [What's not in v8.0.0](#whats-not-in-v800)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -2256,6 +2256,7 @@ bloom keeps the grain sharp.
 | `gfx_post_invert()` | — | negate the frame (flashbang, hit reaction) |
 | `gfx_post_pixelate(size)` | int px | one flat colour per size×size block |
 | `gfx_post_feedback(amount)` | float 0..1 | mix in the previously presented frame (trails) |
+| `gfx_aa(amount)` | float 0..1 | FXAA anti-aliasing; 0 off (default), 0.5 subtle, 1.0 full |
 
 `gfx_blend(mode)` sets the SDL blend mode for everything drawn afterwards:
 **0** alpha (the default), **1** additive, **2** multiply, **3** none. Additive
@@ -2296,6 +2297,30 @@ Cost at 960×540 is about 1 ms a frame — the composite is banded across the
 thread pool, same as the rasteriser — and there is no readback.
 If you render at 960×540 into a 1920×1080 window, post is 1/4 the work it
 would be on the window buffer, and the upscale is the GPU's problem.
+
+### Anti-aliasing: `gfx_aa`
+
+```java
+gfx_aa(0.85);      // 0 = off (default), 0.5 subtle, 1.0 full
+```
+
+One global strength knob, set once after the world is created. It is FXAA — a
+luminance edge detect followed by a directional 5-tap blend along the edge — and
+it runs **after** the post chain (grade, bloom, vignette) and **before** the HUD,
+so geometry and particle sprites get smoothed while text stays crisp.
+
+Where it runs depends on the path you are on:
+
+* `gfx_post_fb` / `ren.post_fx` on the GPU path: the `fz_aa_pass` kernel, on the
+  frame buffer, then a copy back into it (src -> scratch -> src, so no pixel
+  reads a neighbour that is still being written).
+* the CPU `gfx_post_fb` fallback: the same edge detect and blend, banded across
+  the thread pool, with the luma plane computed once per frame instead of nine
+  times per pixel.
+
+Cost is not measurable at 1080p on the Arc A750 — 15-second runs of the arena
+benchmark give 737 frames with AA off and 737 with it on. The CPU fallback on a
+real scene (not noise) is about 1.2 ms a frame at 1080p.
 
 ### A real project: Lantern Hollow
 
@@ -2874,7 +2899,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v7.8.4
+## What's not in v8.0.0
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
