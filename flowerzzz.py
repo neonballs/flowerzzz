@@ -2270,6 +2270,7 @@ FSTDLIB = {
 METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit',
                   'gpu_frame', 'gpu_frame_soup', 'gpu_post',
                   'gpu_shadow', 'gpu_ao',
+                  'gpu_shadow_box', 'gpu_shadow_box_clear',
                   'gpu_soup_clear', 'gpu_soup_cam', 'gpu_soup_box',
                   'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw',
                   'gpu_soup_shadow', 'gpu_available',
@@ -3248,6 +3249,25 @@ class Compiler:
             else:
                 self.emit('fz_gpu_ao((int)(%s), %s, %s);'
                           % (parts[0], parts[1], parts[2]))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_shadow_box':
+            if len(args) != 6:
+                raise FzError('gpu_shadow_box takes a centre and three sizes: '
+                              'x, y, z, w, h, d', ln,
+                              help='`gpu_shadow_box(b.x, b.y, b.z, b.w, b.h, b.d)`')
+            parts = []
+            for a in args:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(double)(%s)' % c)
+            self.emit('fz_gpu_shadow_box(%s);' % ', '.join(parts))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_shadow_box_clear':
+            if len(args) != 0:
+                raise FzError('gpu_shadow_box_clear takes no arguments', ln)
+            self.emit('fz_gpu_shadow_box_clear();')
             return ('', ('void',), None)
 
         if nm == 'gpu_post':
@@ -7896,7 +7916,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '8.5.1'
+VERSION = '8.5.2'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

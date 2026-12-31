@@ -6265,6 +6265,49 @@ static const char *FZ_GT_SRC =
 "    *iw = w0 * S[si].p0 + w1 * S[si].p1 + w2 * S[si].p2;\n"
 "    return 1;\n"
 "}\n"
+"static inline float fz_shadow_box(__global const float *B, int nb,\n"
+"                                  float wx, float wy, float wz,\n"
+"                                  float lx, float ly, float lz)\n"
+"{\n"
+"    /* the light ray is traced against every caster box.  t0 is the entry\n"
+"       distance, so a hit needs t0 > eps: a surface never shadows itself,\n"
+"       which is what removes the acne a depth bias only trades away. */\n"
+"    for (int i = 0; i < nb; i++) {\n"
+"        float t0 = 0.0f, t1 = 1e30f, ta, tb, iv, sw;\n"
+"        float ax = B[i * 6], ay = B[i * 6 + 1], az = B[i * 6 + 2];\n"
+"        float bx = B[i * 6 + 3], by = B[i * 6 + 4], bz = B[i * 6 + 5];\n"
+"        if (lx > -1e-7f && lx < 1e-7f) {\n"
+"            if (wx < ax || wx > bx) continue;\n"
+"        } else {\n"
+"            iv = 1.0f / lx;\n"
+"            ta = (ax - wx) * iv; tb = (bx - wx) * iv;\n"
+"            if (ta > tb) { sw = ta; ta = tb; tb = sw; }\n"
+"            if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;\n"
+"            if (t0 > t1) continue;\n"
+"        }\n"
+"        if (ly > -1e-7f && ly < 1e-7f) {\n"
+"            if (wy < ay || wy > by) continue;\n"
+"        } else {\n"
+"            iv = 1.0f / ly;\n"
+"            ta = (ay - wy) * iv; tb = (by - wy) * iv;\n"
+"            if (ta > tb) { sw = ta; ta = tb; tb = sw; }\n"
+"            if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;\n"
+"            if (t0 > t1) continue;\n"
+"        }\n"
+"        if (lz > -1e-7f && lz < 1e-7f) {\n"
+"            if (wz < az || wz > bz) continue;\n"
+"        } else {\n"
+"            iv = 1.0f / lz;\n"
+"            ta = (az - wz) * iv; tb = (bz - wz) * iv;\n"
+"            if (ta > tb) { sw = ta; ta = tb; tb = sw; }\n"
+"            if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;\n"
+"            if (t0 > t1) continue;\n"
+"        }\n"
+"        if (t0 > 1e-3f && t1 > t0) return 0.0f;\n"
+"    }\n"
+"    return 1.0f;\n"
+"}\n"
+"\n"
 "static inline float fz_shadow(__global const float *shd, int shres,\n"
 "                            float wx, float wy, float wz,\n"
 "                            __global const float *LM, float bias, int soft)\n"
@@ -6329,7 +6372,9 @@ static const char *FZ_GT_SRC =
 "                             __global const float *shd,\n"
 "                             __global const float *LM,\n"
 "                             int shres, float shstr, float shbias, int shon,\n"
-"                             int shsoft)\n"
+"                             int shsoft,\n"
+"                             __global const float *B, int nbox,\n"
+"                             float ldx, float ldy, float ldz)\n"
 "{\n"
 "    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
 "    if (px >= w || py >= h) return;\n"
@@ -6356,6 +6401,8 @@ static const char *FZ_GT_SRC =
 "            float wy = camy + rgy * (u * z) + upy * (v * z) + fwy * z;\n"
 "            float wz = camz + rgz * (u * z) + upz * (v * z) + fwz * z;\n"
 "            float lit = fz_shadow(shd, shres, wx, wy, wz, LM, shbias, shsoft);\n"
+"            /* boxes are exact; the map is left with the props alone */\n"
+"            if (nbox > 0) { lit *= fz_shadow_box(B, nbox, wx, wy, wz, ldx, ldy, ldz); }\n"
 "            float k = 1.0f - shstr * (1.0f - lit);\n"
 "            r *= k; g *= k; b *= k;\n"
 "        }\n"
@@ -6640,6 +6687,17 @@ static int    fz_soup_n = 0, fz_soup_cap = 0;   /* fz_soup_n counts triangles */
    shadows pop out of existence as their caster leaves the screen. */
 static float *fz_shsoup = NULL;
 static int    fz_shsoup_n = 0, fz_shsoup_cap = 0;
+
+/* ---- analytic shadow casters ---------------------------------------------
+   Boxes handed over as world AABBs (min xyz, max xyz, 6 floats each).  When
+   this list is non-empty the kernel traces the light ray against them
+   directly instead of sampling the shadow map: exact, so a shadow edge is a
+   straight line at any angle, and a pure function of geometry + light
+   direction, so it cannot shimmer between frames.  The map stays as the
+   fallback for geometry that is not a box. */
+static float *fz_shbox = NULL;
+static int    fz_shbox_n = 0, fz_shbox_cap = 0;
+static FzGtBuf fz_gt_m_shbox;
 static float  fz_soup_cam[24];
 static int    fz_soup_cam_ok = 0;
 static int    fz_soup_nocull = 0;
@@ -6997,9 +7055,12 @@ static void fz_gt_light_matrix_vis(const float *cam,
     ulx = fly * rlz - flz * rly;
     uly = flz * rlx - flx * rlz;
     ulz = flx * rly - fly * rlx;
-    /* u/v from the visible soup */
-    for (i = 0; i < nvis; i++) {
-        const float *t = vis + (size_t)i * 12;
+    /* u/v from the casters when there are any.  The casters are the unculled
+       set, so the window holds still while the camera turns; fitting it to the
+       visible soup rescaled the map every frame, and every shadow edge slid by
+       a fraction of a texel - that is the shimmer. */
+    for (i = 0; i < (ncast > 0 ? ncast : nvis); i++) {
+        const float *t = (ncast > 0 ? cast : vis) + (size_t)i * 12;
         for (q = 0; q < 3; q++) {
             float wx = t[q * 3], wy = t[q * 3 + 1], wz = t[q * 3 + 2];
             float u = wx * rlx + wy * rly + wz * rlz;
@@ -7837,6 +7898,28 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &shon);
         { int shsoft = fz_gt_sh_soft;
           fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &shsoft); }
+        {
+            int nbox = fz_shbox_n;
+            fz_cl_mem mBox = mShd;
+            float bdx = 0.0f, bdy = 1.0f, bdz = 0.0f;
+            if (nbox > 0) {
+                double bl = sqrt(cam[14] * cam[14] + cam[15] * cam[15] +
+                                 cam[16] * cam[16]);
+                if (bl < 1e-9) bl = 1.0;
+                bdx = (float)(cam[14] / bl);
+                bdy = (float)(cam[15] / bl);
+                bdz = (float)(cam[16] / bl);
+                mBox = fz_gt_buf(&fz_gt_m_shbox, sizeof(float) * 6 * (size_t)nbox,
+                                 "shadow boxes");
+                fz_cl_wr("shadow_boxes", mBox, sizeof(float) * 6 * (size_t)nbox,
+                         fz_shbox);
+            }
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mBox);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &nbox);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &bdx);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &bdy);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &bdz);
+        }
 
         gsz[0] = (size_t)w; gsz[1] = (size_t)h;
         e = fz_cl_nd("tile_raster", k, 2, gsz);
@@ -7881,6 +7964,23 @@ static int fz_gpu_available(void) {
     fz_cl_boot();
     return fz_cl_ready == 1 ? 1 : 0;
 }
+
+static void fz_gpu_shadow_box(double x, double y, double z,
+                              double w, double h, double d) {
+    if (fz_shbox_n == fz_shbox_cap) {
+        int nc = fz_shbox_cap ? fz_shbox_cap * 2 : 64;
+        fz_shbox = (float *)realloc(fz_shbox, sizeof(float) * 6 * (size_t)nc);
+        if (!fz_shbox) fz_panic("out of memory", "?", 0);
+        fz_shbox_cap = nc;
+    }
+    {
+        float *q = fz_shbox + 6 * (size_t)fz_shbox_n++;
+        q[0] = (float)(x - w * 0.5); q[1] = (float)(y - h * 0.5); q[2] = (float)(z - d * 0.5);
+        q[3] = (float)(x + w * 0.5); q[4] = (float)(y + h * 0.5); q[5] = (float)(z + d * 0.5);
+    }
+}
+
+static void fz_gpu_shadow_box_clear(void) { fz_shbox_n = 0; }
 
 static void fz_gpu_ao(int on, double strength, double radius) {
     fz_gt_ao_on = on ? 1 : 0;

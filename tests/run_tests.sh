@@ -450,6 +450,7 @@ checkgfx t_fz3d2 $'119\n97\n32\n27\n1073741904\n1073741906\n1073742049\n55\n-1\n
 checkgfx t_fz3d2_mesh $'-1\n-1\n0 1\n12\n2\n0 0 0\n0 1 2\nfalse\n-100000\n1 0.5 0\n2 3 1\ntrue 0.5\n60 3\n-100000\n5 5\n32 48 64\ntrue\ndone'
 checkgfx t_fz3d_shadow $'false false\nfalse\ntrue\n0\n1\n1\nao near\nao open clean\nfalse false\ndone'
 checkgfx t_fz3d_pixel $'ao_alone_lit true\nshadow_dark true\nopen_kept true\nface_dark true'
+checkgfx t_shadow_box "PASS t_shadow_box"
 checkgfx t_fz3d2_gpu $'gpu true\nsky 1315605 floor 2960689 box 8140843\nshadow 921103 ao 2697516 cpu 5791090\nPASS t_fz3d2_gpu'
 check t_gpu_soup $'tris 24\nsky 78888 floor 35000 box 66241\nshadow floor 14000 box 26791\nao floor 33000 post floor 25000\nPASS t_gpu_soup'
 check t_audiox $'440\n523\n80 26000\ntrue\ntrue\n18000 21999\ntrue true\n0 true\ntrue\n6500 29999\n0 0\n150\n250\n200\n400 true\n1760\ntrue true\n400\ntrue\n800\ntrue\n0\n32767 -32768 7\n10'

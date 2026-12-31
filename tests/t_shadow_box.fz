@@ -1,0 +1,96 @@
+// t_shadow_box - analytic (ray-vs-AABB) shadows on the GPU path.
+//
+// A box on a floor under a fixed light casts a shadow that is pure geometry:
+// the boundary is a straight line, so a scanline crosses it at most twice,
+// and the shadow does not move when the camera does. A shadow map keyed to a
+// texel grid fails both - the edge steps in and out of texels (the zigzag)
+// and the grid slides as the camera turns (the flicker).
+use "fz3d2.fz";
+
+overt dark_count(int[] px, int y, int w) : int {
+	exists int c = 0;
+	for (exists int x = 0; x < w; x++) {
+		exists int p = px[y * w + x];
+		if (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255) < 110) { c = c + 1; }
+	}
+	return c;
+}
+
+overt left_edge(int[] px, int y, int w) : int {
+	for (exists int x = 0; x < w; x++) {
+		exists int p = px[y * w + x];
+		if (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255) < 110) { return x; }
+	}
+	return -1;
+}
+
+overt transitions(int[] px, int y, int w) : int {
+	exists int t = 0; exists int prev = -1;
+	for (exists int x = 0; x < w; x++) {
+		exists int p = px[y * w + x];
+		exists int cur = 0;
+		if (((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255) < 110) { cur = 1; }
+		if (prev >= 0 && cur != prev) { t = t + 1; }
+		prev = cur;
+	}
+	return t;
+}
+
+overt main() : void {
+	exists World w = new World(320, 200, "shbox");
+	if (!w.alive) { println("NO WINDOW"); return; }
+	w.add_floor(40.0, 70, 74, 86);
+	w.add_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 200, 90, 60);
+	w.shadows = true;
+	w.ao = false;
+	w.ren.shadow_soft = 0;
+	w.ren.shadow_res = 64;
+	w.set_light(0.45, 0.82, -0.35);
+	w.teleport(0.0, 4.0, 11.0);
+	w.look_at(0.0, 0.5, 0.0);
+	w.tick(); w.show();
+
+	exists int[] px = thaw_int(w.gfb);
+	// the shadow is on the floor: find the band where it lives
+	exists int worst = 0;
+	exists int total = 0;
+	// straightness: across the straight segment of the edge the left boundary
+	// must advance by the same number of pixels every row. A texel grid holds
+	// it still for several rows and then jumps, which is the zigzag.
+	exists int step0 = -999;
+	exists int bent = 0;
+	exists int prevl = left_edge(px, 112, 320);
+	for (exists int y = 112; y < 119; y++) {
+		exists int t = transitions(px, y, 320);
+		if (t > worst) { worst = t; }
+		total = total + dark_count(px, y, 320);
+		exists int l = left_edge(px, y + 1, 320);
+		exists int st = l - prevl;
+		if (step0 == -999) { step0 = st; }
+		if (st < step0 - 1 || st > step0 + 1) { bent = bent + 1; }
+		prevl = l;
+	}
+	free(px);
+
+	// camera nudged: the shadow is geometry, so its pixel area must not jump
+	w.teleport(0.05, 4.0, 11.0);
+	w.look_at(0.0, 0.5, 0.0);
+	w.tick(); w.show();
+	exists int[] qx = thaw_int(w.gfb);
+	exists int total2 = 0;
+	for (exists int y = 112; y < 119; y++) { total2 = total2 + dark_count(qx, y, 320); }
+	exists int delta = total2 - total;
+	if (delta < 0) { delta = -delta; }
+	free(qx);
+
+	if (worst <= 4 && bent == 0 && total > 0 && delta <= 4) {
+		println("PASS t_shadow_box");
+	} else {
+		println("FAIL t_shadow_box trans=" + to_string(worst) +
+			" bent=" + to_string(bent) +
+			" pix=" + to_string(total) + " delta=" + to_string(delta));
+	}
+
+	w.close();
+	free(w);
+}

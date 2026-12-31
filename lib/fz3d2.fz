@@ -1157,12 +1157,33 @@ overt skeleton World {
 			// world, not to what the camera happens to be looking at. Cull
 			// them and shadows vanish the moment their caster leaves the
 			// frustum, and the map rescales as you turn.
-			if (my.shadows || my.ao) {
-				gpu_soup_shadow(1);
+			// Analytic shadow casters: every shadow-casting box as a world
+			// AABB. The kernel traces the light ray against these directly,
+			// so a box shadow is exact - straight edges at any angle, no
+			// texel grid, no bias, nothing to shimmer. Props stay in the
+			// soup and fall back to the shadow map.
+			gpu_shadow_box_clear();
+			if (my.shadows) {
 				for (exists int gi = 0; gi < my.boxes.len; gi++) {
 					if (!my.boxes[gi].visible) { continue; }
 					if (!my.boxes[gi].shadow_cast) { continue; }
-					my.paint_box(gi);
+					gpu_shadow_box(my.boxes[gi].x, my.boxes[gi].y, my.boxes[gi].z,
+						my.boxes[gi].w, my.boxes[gi].h, my.boxes[gi].d);
+				}
+			}
+			if (my.shadows || my.ao) {
+				gpu_soup_shadow(1);
+				// Boxes go in only when the analytic list is not carrying
+				// them: with shadows on they are exact in the kernel, and
+				// leaving them out of the soup keeps the shadow map for the
+				// props alone (AO is a separate pass on the depth buffer, so
+				// it does not care).
+				if (!my.shadows) {
+					for (exists int gi = 0; gi < my.boxes.len; gi++) {
+						if (!my.boxes[gi].visible) { continue; }
+						if (!my.boxes[gi].shadow_cast) { continue; }
+						my.paint_box(gi);
+					}
 				}
 				for (exists int gi = 0; gi < my.props.len; gi++) {
 					if (!my.props[gi].visible) { continue; }

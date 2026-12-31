@@ -1,3 +1,29 @@
+## 8.5.2
+
+* **Box shadows are now exact, not sampled.** The GPU path traced them through
+  a 1024² shadow map fitted to the visible soup, so a shadow edge was
+  quantised to the texel grid (the zigzag) and the grid rescaled every time the
+  camera turned (the flicker). Boxes are axis-aligned, so the light ray is now
+  traced against the caster AABBs directly in the tile kernel: `fz_shadow_box()`
+  returns 0/1 from a slab test, and a hit needs an entry distance above an
+  epsilon, so a surface cannot shadow itself and no depth bias is involved.
+  A shadow edge is a straight line at any angle, and the result is a pure
+  function of geometry and light direction — there is no grid left to shimmer.
+
+  - `gpu_shadow_box(x, y, z, w, h, d)` / `gpu_shadow_box_clear()` are the new
+    builtins; `fz3d2.flush3d()` feeds every visible `shadow_cast` box to them
+    when `w.shadows` is on.
+  - With boxes carried analytically they leave the shadow soup, so the map is
+    left to the props and still multiplies in. AO is a separate pass on the
+    depth buffer and is unaffected.
+  - The map path itself also stopped rescaling: `fz_gt_light_matrix_vis()` now
+    fits u/v to the casters (the unculled set) instead of the visible soup, so
+    the window holds still while the camera turns.
+
+* **Test:** `tests/t_shadow_box.fz` — a box on a floor, the left shadow edge
+  must advance by the same number of pixels every row across the straight
+  segment, and the shadow pixel area must not jump when the camera nudges.
+
 ## 8.5.1
 
 * **Fix: a module reached through two paths is now included once.** `use`
