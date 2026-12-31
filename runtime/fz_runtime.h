@@ -6906,6 +6906,9 @@ static int fz_gt_project(FzBin *b, const float *soup, int ntris,
         if (total > b->stri_cap) fz_gt_reserve(b, nt, total, 1);
         fz_band_run(fz_gt_proj_merge_band, bands);
         nstri = total;
+        /* the bin bands split on this: it must be the merged strip count,
+           not the per-band counter */
+        fz_prj.nstri = nstri;
         fz_gt_t[7] = fz_us_now() - _t0;
     } else {
         FzStri tmp[2];
@@ -7338,6 +7341,19 @@ static void fz_gpu_frame_soup(FzMetal *fb, int w, int h, FzFloatArr *cam,
 /* push a metal of packed ARGB ints straight to the window, skipping the
    thaw() copy: the device buffer is read into the SDL staging texture and
    presented in one go.  Zero pixels stay transparent, as gfx_blit() does. */
+/* dump the render target to a BMP (debug only) */
+static void fz_gfx_rt_dump(FzString *path) {
+    Uint32 *px; size_t n;
+    if (!fz_gfx_ren || !path || fz_gfx_w <= 0 || fz_gfx_h <= 0) return;
+    n = (size_t)fz_gfx_w * (size_t)fz_gfx_h;
+    px = (Uint32 *)malloc(n * 4);
+    if (!px) return;
+    if (SDL_RenderReadPixels(fz_gfx_ren, NULL, SDL_PIXELFORMAT_ARGB8888, px, fz_gfx_w * 4) == 0)
+        SDL_SaveBMP(SDL_CreateRGBSurfaceWithFormatFrom(px, fz_gfx_w, fz_gfx_h, 32, fz_gfx_w * 4,
+                                                       SDL_PIXELFORMAT_ARGB8888),
+                    path->data);
+    free(px);
+}
 /* checksum of what is actually on the render target (debug/verification) */
 static double fz_gfx_rt_hash(void) {
     Uint32 *px;

@@ -2034,6 +2034,7 @@ STDLIB = {
     'gpu_prof_reset': {'args': [], 'ret': ('void',), 'tmpl': 'fz_gpu_prof_reset()'},
     'gpu_finish':     {'args': [], 'ret': ('void',), 'tmpl': 'fz_gpu_finish()'},
     'gfx_rt_hash':     {'args': [], 'ret': ('float',), 'tmpl': 'fz_gfx_rt_hash()'},
+    'gfx_rt_dump':     {'args': [('string',)], 'ret': ('void',), 'tmpl': 'fz_gfx_rt_dump(%s)'},
     'gt_prof':        {'args': [('int',)], 'ret': ('float',), 'tmpl': 'fz_gt_prof(%s)'},
     'gpu_prof_us':    {'args': [('string',)], 'ret': ('float',), 'tmpl': 'fz_gpu_prof_us(%s)'},
     'gpu_prof_cnt':   {'args': [('string',)], 'ret': ('int',), 'tmpl': 'fz_gpu_prof_cnt(%s)'},
