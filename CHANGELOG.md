@@ -1,3 +1,30 @@
+## 7.8.8
+
+* **Tear watch is now opt-in.** `fz_tw_sample()` returns immediately unless
+  `FZ_TEARWATCH` is set (`fz_tw_on` is probed once from `getenv`). The
+  detector's heuristic - a tile that had strips last frame and none this frame,
+  with <0.7 deg of yaw/pitch change - fires on ordinary fast camera motion
+  with no bug behind it, and each false positive froze the game. The binning
+  bug it was built for is fixed, so it now costs a bin snapshot every frame and
+  buys nothing. `FZ_TEARWATCH=1 ./play.sh` restores the whole harness: ring,
+  `/dev/shm/fzring/event_N/` bundle, freeze-on-hit.
+
+* **Band cursor and completion counter are indexed by generation.**
+  `fz_band_next` / `fz_band_fin` were single globals shared by every
+  generation of a `fz_band_run()`. A worker descheduled across the barrier
+  could wake, grab band 0 of the *new* generation and run the *old* `fn` on it
+  - `bin_count` running during `bin_fill`, or a stale merge reading
+  half-written counts. That is what dropped ~35% of the tile entries in the
+  captured tear. Both are now `[FZ_BAND_GENS]` arrays indexed by
+  `gen % FZ_BAND_GENS`, and a worker re-checks `fz_band_gen` before each band
+  and drops the queue if it has moved on.
+
+* **Reject a false positive without losing the run.** `tear_skip()` (builtin
+  `fz_tear_skip()`) clears the freeze, disarms until the camera actually moves
+  again, and renames the bundle to `reject_N` so it is not mistaken for a
+  catch. `tear_show()` (`fz_tw_img_show()`) paints the captured frame as a
+  still.
+
 ## 7.8.6
 
 * **GPU render path: profile first, then five real fixes.** Measured on NEON

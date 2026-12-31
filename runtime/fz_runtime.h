@@ -3215,7 +3215,15 @@ static int  fz_band_gen = 0;
 static int  fz_band_fin = 0;    /* atomic: bands finished this generation */
 static int  fz_band_quit = 0;
 static int  fz_band_bands = 1;
-static int  fz_band_next = 0;
+/* The band cursor and the completion counter are indexed by generation.
+   A worker that is descheduled across a barrier must never touch the next
+   generation's queue: with a single shared cursor it woke up, grabbed band 0
+   of the NEW generation, and ran the OLD fn on it (bin_count running during
+   bin_fill, or a stale merge reading half-written counts).  That is what
+   dropped ~35% of the tile entries in the captured tear. */
+#define FZ_BAND_GENS 64
+static int  fz_band_next_g[FZ_BAND_GENS];
+static int  fz_band_fin_g[FZ_BAND_GENS];
 static void (*fz_band_fn)(int, int) = NULL;
 
 static void *fz_band_worker(void *arg) {
@@ -3232,11 +3240,17 @@ static void *fz_band_worker(void *arg) {
         fn = fz_band_fn;
         bands = fz_band_bands;
         pthread_mutex_unlock(&fz_band_mu);
-        for (;;) {
-            int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
-            if (b >= bands) break;
-            fn(b, bands);
-            __atomic_fetch_add(&fz_band_fin, 1, __ATOMIC_RELEASE);
+        {   int slot = seen % FZ_BAND_GENS;
+            for (;;) {
+                int b;
+                /* the generation moved on while we were parked here: the
+                   queue in front of us is somebody else's now, so drop it */
+                if (__atomic_load_n(&fz_band_gen, __ATOMIC_ACQUIRE) != seen) break;
+                b = __atomic_fetch_add(&fz_band_next_g[slot], 1, __ATOMIC_RELAXED);
+                if (b >= bands) break;
+                fn(b, bands);
+                __atomic_fetch_add(&fz_band_fin_g[slot], 1, __ATOMIC_RELEASE);
+            }
         }
     }
     return NULL;
@@ -3266,25 +3280,27 @@ static void fz_band_run(void (*fn)(int, int), int bands) {
     /* 4x oversubscription from the callers must survive: the work-stealing
        loop in fz_band_worker is what balances dense bands. */
     if (bands <= 1) { fn(0, 1); return; }
+    {   int mygen, slot;
     pthread_mutex_lock(&fz_band_mu);
     fz_band_fn = fn;
     fz_band_bands = bands;
-    __atomic_store_n(&fz_band_fin, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&fz_band_next, 0, __ATOMIC_RELAXED);
-    fz_band_gen++;
+    mygen = ++fz_band_gen;
+    slot = mygen % FZ_BAND_GENS;
+    __atomic_store_n(&fz_band_next_g[slot], 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&fz_band_fin_g[slot], 0, __ATOMIC_RELAXED);
     pthread_cond_broadcast(&fz_band_go);
     pthread_mutex_unlock(&fz_band_mu);
     for (;;) {
-        int b = __atomic_fetch_add(&fz_band_next, 1, __ATOMIC_RELAXED);
+        int b = __atomic_fetch_add(&fz_band_next_g[slot], 1, __ATOMIC_RELAXED);
         if (b >= bands) break;
         fn(b, bands);
-        __atomic_fetch_add(&fz_band_fin, 1, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&fz_band_fin_g[slot], 1, __ATOMIC_RELEASE);
     }
     /* wait only for the bands that were actually handed out; a worker that
        has not woken yet simply finds an empty queue when it does. */
     {
         int spin = 0;
-        while (__atomic_load_n(&fz_band_fin, __ATOMIC_ACQUIRE) < bands) {
+        while (__atomic_load_n(&fz_band_fin_g[slot], __ATOMIC_ACQUIRE) < bands) {
             if (++spin < 20000) {
 #if defined(__x86_64__) || defined(__i386__)
                 __builtin_ia32_pause();
@@ -3293,6 +3309,7 @@ static void fz_band_run(void (*fn)(int, int), int bands) {
                 sched_yield();
             }
         }
+    }
     }
 }
 
@@ -6875,9 +6892,12 @@ typedef struct {
 
 static FzTwRec fz_tw_ring[FZ_TW_RING];
 static int fz_tw_wr = 0, fz_tw_frame = 0, fz_tw_hit = 0, fz_tw_events = 0;
+static int fz_tw_on = -1;   /* -1 = not probed yet, 0 = off, 1 = FZ_TEARWATCH set */
 static int fz_tw_lost = 0, fz_tw_gained = 0, fz_tw_nstri = 0, fz_tw_nn = 0;
 static int fz_tw_ready = 0, fz_tw_ticked = 0, fz_tw_cap = 0;
 static int *fz_tw_prev = NULL, *fz_tw_now = NULL;
+static int *fz_tw_expect = NULL;
+static int fz_tw_bad = 0;
 static float fz_tw_yaw = 0.0f, fz_tw_pitch = 0.0f, fz_tw_px = 0.0f, fz_tw_pz = 0.0f;
 static float fz_tw_pyaw = 0.0f, fz_tw_ppitch = 0.0f, fz_tw_ppx = 0.0f, fz_tw_ppz = 0.0f;
 
@@ -6894,6 +6914,63 @@ static int  fz_tear_hit(void)    { return fz_tw_hit; }
 static int  fz_tear_lost(void)   { return fz_tw_lost; }
 static int  fz_tear_events(void) { return fz_tw_events; }
 static void fz_tear_reset(void)  { fz_tw_hit = 0; }
+static int fz_tw_armed = 1;
+static void fz_tw_img_reset(void);
+/* user says: that frame was NOT a tear. drop the freeze, disarm until the
+   camera actually moves again (otherwise a still camera re-fires instantly),
+   and file the bundle under reject_N so it is not mistaken for a catch. */
+static void fz_tear_skip(void) {
+    char a[256], b[256];
+    fz_tw_hit = 0;
+    fz_tw_armed = 0;
+    fz_tw_img_reset();
+    snprintf(a, sizeof a, "/dev/shm/fzring/event_%d", fz_tw_events);
+    snprintf(b, sizeof b, "/dev/shm/fzring/reject_%d", fz_tw_events);
+    rename(a, b);
+}
+
+/* ---- show the captured frame as a still ------------------------------- */
+static unsigned char *fz_tw_img = NULL;
+static int fz_tw_img_w = 0, fz_tw_img_h = 0;
+
+static void fz_tw_img_reset(void) {
+    free(fz_tw_img); fz_tw_img = NULL; fz_tw_img_w = fz_tw_img_h = 0;
+}
+
+/* read /dev/shm/fzring/event_<n>/frame.bmp into ARGB8888, top-down */
+static int fz_tw_img_load(void) {
+    char p[300]; FILE *f; unsigned char *d; long n; int w, h, off, y, stride;
+    fz_tw_img_reset();
+    snprintf(p, sizeof p, "/dev/shm/fzring/event_%d/frame.bmp", fz_tw_events);
+    f = fopen(p, "rb"); if (!f) return 0;
+    fseek(f, 0, SEEK_END); n = ftell(f); rewind(f);
+    if (n < 138) { fclose(f); return 0; }
+    d = (unsigned char *)malloc((size_t)n);
+    if (!d || fread(d, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(d); return 0; }
+    fclose(f);
+    memcpy(&off, d + 10, 4); memcpy(&w, d + 18, 4); memcpy(&h, d + 22, 4);
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
+        (long)off + (long)w * (long)h * 4 > n) { free(d); return 0; }
+    stride = w * 4;
+    fz_tw_img = (unsigned char *)malloc((size_t)stride * (size_t)h);
+    if (!fz_tw_img) { free(d); return 0; }
+    for (y = 0; y < h; y++)
+        memcpy(fz_tw_img + (size_t)y * stride, d + off + (size_t)(h - 1 - y) * stride, (size_t)stride);
+    free(d);
+    { size_t k; for (k = 3; k < (size_t)stride * (size_t)h; k += 4) fz_tw_img[k] = 255; }
+    fz_tw_img_w = w; fz_tw_img_h = h;
+    return 1;
+}
+
+/* blit it over the whole window, scaled */
+static void fz_tw_img_show(void) {
+#ifdef FZ_GFX
+    FzIntArr a;
+    if (!fz_tw_img && !fz_tw_img_load()) return;
+    a.rc = 0; a.d = (int *)fz_tw_img; a.len = fz_tw_img_w * fz_tw_img_h; a.cap = a.len;
+    fz_gfx_blit(&a, fz_tw_img_w, fz_tw_img_h);
+#endif
+}
 
 static void fz_tw_blob(const char *dir, const char *name, const void *p, size_t n) {
     char path[512]; FILE *f;
@@ -6938,8 +7015,52 @@ static void fz_tw_dump(const FzBin *b, const float *soup, int ntris,
                 fz_tw_frame, w, h, gt, gr, nt, ntris, b->stri_n, nn, fz_tw_lost, fz_tw_gained);
         fclose(f);
     }
-    fprintf(stderr, "TEARWATCH hit event=%d frame=%d lost=%d gained=%d nstri=%d yaw=%.5f\n",
-            fz_tw_events, fz_tw_frame, fz_tw_lost, fz_tw_gained, b->stri_n, fz_tw_yaw);
+    fprintf(stderr, "TEARWATCH hit event=%d frame=%d lost=%d gained=%d bad=%d nstri=%d yaw=%.5f\n",
+            fz_tw_events, fz_tw_frame, fz_tw_lost, fz_tw_gained, fz_tw_bad, b->stri_n, fz_tw_yaw);
+}
+
+/* Hard invariant: recompute every tile's expected strip count straight from
+   the strip bounds and compare it with what the bin actually produced.  This
+   is camera-independent - it fires on a binning bug even while you are
+   turning, which the old "camera barely moved" gate could never do. */
+static int fz_tw_verify(const FzBin *b, int gt, int gr, int nt, int tile)
+{
+    int i, x, y, bad = 0;
+    if (!fz_tw_expect || !b->off || !b->stri) return 0;
+    memset(fz_tw_expect, 0, sizeof(int) * (size_t)nt);
+    for (i = 0; i < b->stri_n; i++) {
+        const FzStri *s = &b->stri[i];
+        int tx0 = (int)s->minx / tile, tx1 = (int)s->maxx / tile;
+        int ty0 = (int)s->miny / tile, ty1 = (int)s->maxy / tile;
+        if (tx0 < 0) tx0 = 0;
+        if (ty0 < 0) ty0 = 0;
+        if (tx1 >= gt) tx1 = gt - 1;
+        if (ty1 >= gr) ty1 = gr - 1;
+        if (tx1 < tx0 || ty1 < ty0) continue;
+        for (y = ty0; y <= ty1; y++)
+            for (x = tx0; x <= tx1; x++) fz_tw_expect[y * gt + x]++;
+    }
+    for (i = 0; i < nt; i++)
+        if (b->off[i + 1] - b->off[i] != fz_tw_expect[i]) bad++;
+    /* and check the lists themselves: every entry in tile i must be a strip
+       whose bounds actually cover tile i */
+    if (b->lst && bad == 0) {
+        for (i = 0; i < nt && bad < 64; i++) {
+            int a = b->off[i], e = b->off[i + 1];
+            int tx = i % gt, ty = i / gt;
+            for (x = a; x < e; x++) {
+                int si = b->lst[x];
+                const FzStri *s;
+                if (si < 0 || si >= b->stri_n) { bad++; break; }
+                s = &b->stri[si];
+                if (tx * tile > (int)s->maxx || (tx + 1) * tile - 1 < (int)s->minx ||
+                    ty * tile > (int)s->maxy || (ty + 1) * tile - 1 < (int)s->miny) {
+                    bad++; break;
+                }
+            }
+        }
+    }
+    return bad;
 }
 
 static void fz_tw_sample(const FzBin *b, const float *soup, int ntris,
@@ -6947,12 +7068,21 @@ static void fz_tw_sample(const FzBin *b, const float *soup, int ntris,
 {
     int nt = gt * gr, i, lost = 0, gained = 0, nn = 0;
     double dyaw, dpitch, dpos;
+    /* OFF by default. The tearwatch detector is a debugging harness: it
+       snapshots the bin every frame, and its heuristics (lost/gained tile
+       deltas) fire on ordinary fast camera motion. The binning bug it was
+       built to catch is fixed, so the detector now costs frames and freezes
+       on false positives. Set FZ_TEARWATCH=1 to bring it back. */
+    if (fz_tw_on < 0) fz_tw_on = getenv("FZ_TEARWATCH") ? 1 : 0;
+    if (!fz_tw_on) return;
     fz_tw_frame++;
     if (nt <= 0) return;
     if (nt > fz_tw_cap) {
         int *pv = (int *)realloc(fz_tw_prev, sizeof(int) * (size_t)nt);
         int *nw = (int *)realloc(fz_tw_now, sizeof(int) * (size_t)nt);
         if (!pv || !nw) { fz_tw_cap = 0; fz_tw_ready = 0; return; }
+        fz_tw_expect = (int *)realloc(fz_tw_expect, sizeof(int) * (size_t)nt);
+        if (!fz_tw_expect) { fz_tw_cap = 0; fz_tw_ready = 0; return; }
         fz_tw_prev = pv; fz_tw_now = nw;
         memset(fz_tw_prev, 0, sizeof(int) * (size_t)nt);
         memset(fz_tw_now, 0, sizeof(int) * (size_t)nt);
@@ -6980,8 +7110,18 @@ static void fz_tw_sample(const FzBin *b, const float *soup, int ntris,
         r->yaw = fz_tw_yaw; r->pitch = fz_tw_pitch;
         r->x = fz_tw_px; r->z = fz_tw_pz;
         fz_tw_wr++; }
-    if (fz_tw_ready && !fz_tw_hit && fz_tw_ticked && lost >= 6 &&
-        dyaw < 0.0122 && dpitch < 0.0122 && dpos < 0.35) {
+    {   int tile = (gt > 0) ? ((w + gt - 1) / gt) : 16;
+        fz_tw_bad = fz_tw_verify(b, gt, gr, nt, tile); }
+    if (!fz_tw_armed && (dyaw > 0.05 || dpitch > 0.05 || dpos > 0.5)) fz_tw_armed = 1;
+    /* two ways in now:
+       - fz_tw_bad > 0  : the bin contradicts its own strip list (a real bug,
+                          no matter where the camera is pointing)
+       - mass collapse  : the frame lost far more tiles than it gained, which
+                          is a pan tearing geometry away, not a camera pan    */
+    if (fz_tw_ready && fz_tw_armed && !fz_tw_hit && fz_tw_ticked &&
+        (fz_tw_bad > 0 ||
+         (lost >= 64 && gained * 4 < lost) ||
+         (lost >= 6 && dyaw < 0.0122 && dpitch < 0.0122 && dpos < 0.35))) {
         fz_tw_events++;
         fz_tw_hit = 1;
         fz_tw_ring[(fz_tw_wr - 1) % FZ_TW_RING].hit = 1;

@@ -2040,6 +2040,8 @@ STDLIB = {
     'tear_lost':   {'args': [], 'ret': ('int',), 'tmpl': 'fz_tear_lost()'},
     'tear_events': {'args': [], 'ret': ('int',), 'tmpl': 'fz_tear_events()'},
     'tear_reset':  {'args': [], 'ret': ('void',), 'tmpl': 'fz_tear_reset()'},
+    'tear_skip':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_tear_skip()'},
+    'tear_show':   {'args': [], 'ret': ('void',), 'tmpl': 'fz_tw_img_show()'},
     'gt_prof':        {'args': [('int',)], 'ret': ('float',), 'tmpl': 'fz_gt_prof(%s)'},
     'gpu_prof_us':    {'args': [('string',)], 'ret': ('float',), 'tmpl': 'fz_gpu_prof_us(%s)'},
     'gpu_prof_cnt':   {'args': [('string',)], 'ret': ('int',), 'tmpl': 'fz_gpu_prof_cnt(%s)'},
