@@ -3239,7 +3239,8 @@ static void fz_band_run(void (*fn)(int, int), int bands) {
         }
         fz_band_n = i;
     }
-    if (bands > fz_band_n + 1) bands = fz_band_n + 1;
+    /* 4x oversubscription from the callers must survive: the work-stealing
+       loop in fz_band_worker is what balances dense bands. */
     if (bands <= 1) { fn(0, 1); return; }
     pthread_mutex_lock(&fz_band_mu);
     fz_band_fn = fn;
@@ -5081,7 +5082,7 @@ static FzMetal *fz_metal_forge_s(const char *kname, const char *src, int elem,
     size_t gsz = n ? n : 1;
     e = fz_cl_EnqueueNDRange(fz_cl_q, k, 1, NULL, &gsz, NULL, 0, NULL, NULL);
     if (e != FZ_CL_SUCCESS) fz_panic("the GPU rejected the launch", file, line);
-    fz_cl_Finish(fz_cl_q);
+    /* no clFinish: the queue is in-order, the GPU pipelines these */
     fz_cl_ReleaseKernel(k);
     return out;
 }
@@ -5176,7 +5177,7 @@ static FzMetal *fz_metal_forge_x(const char *kname, const char *src, int elem,
     size_t gsz = n ? n : 1;
     e = fz_cl_EnqueueNDRange(fz_cl_q, k, 1, NULL, &gsz, NULL, 0, NULL, NULL);
     if (e != FZ_CL_SUCCESS) fz_panic("the GPU rejected the launch", file, line);
-    fz_cl_Finish(fz_cl_q);
+    /* no clFinish: the queue is in-order, the GPU pipelines these */
     return out;
 }
 
@@ -5612,38 +5613,42 @@ static void fz_gpu_soup_cam(FzFloatArr *cam) {
     fz_soup_cam_ok = 1;
 }
 
-/* reject a world AABB against the frustum implied by fz_soup_cam */
+/* Reject a world AABB against the frustum implied by fz_soup_cam.
+   This is a plane-vs-AABB test, not a corner test.  A corner test is wrong
+   for any box that straddles the near plane: a 180-unit floor under your
+   feet has its four far corners all projecting below the bottom of the
+   screen, so "every corner is off the bottom" reads as "cull it" while the
+   floor fills the frame.  That is what made the ground vanish (and its
+   shadows with it) the moment you looked down. */
 static int fz_soup_cull(float x0, float y0, float z0,
                         float x1, float y1, float z1) {
-    float cx, cy, cz, rx, ry, rz, ux, uy, uz, fx, fy, fz, th, aspect;
-    float px[8], py[8], pz[8];
-    int i, any_in = 0, all_right = 1, all_left = 1, all_top = 1, all_bot = 1;
+    float rx, ry, rz, ux, uy, uz, fx, fy, fz, th, tA;
+    float mx, my, mz, ex, ey, ez, r;
+    float pn[5][3], pd[5];
+    int i;
     if (!fz_soup_cam_ok || fz_soup_nocull) return 0;
-    cx = fz_soup_cam[0]; cy = fz_soup_cam[1]; cz = fz_soup_cam[2];
     rx = fz_soup_cam[3]; ry = fz_soup_cam[4]; rz = fz_soup_cam[5];
     ux = fz_soup_cam[6]; uy = fz_soup_cam[7]; uz = fz_soup_cam[8];
     fx = fz_soup_cam[9]; fy = fz_soup_cam[10]; fz = fz_soup_cam[11];
-    th = fz_soup_cam[12]; aspect = fz_soup_cam[13];
-    for (i = 0; i < 8; i++) {
-        float wx = (i & 1) ? x1 : x0;
-        float wy = (i & 2) ? y1 : y0;
-        float wz = (i & 4) ? z1 : z0;
-        float dx = wx - cx, dy = wy - cy, dz = wz - cz;
-        px[i] = dx * rx + dy * ry + dz * rz;
-        py[i] = dx * ux + dy * uy + dz * uz;
-        pz[i] = dx * fx + dy * fy + dz * fz;
-        if (pz[i] >= 0.05f) any_in = 1;
+    th = fz_soup_cam[12]; tA = th * fz_soup_cam[13];
+    /* inside = dot(p - cam, n) + d >= 0 */
+    pn[0][0] = fx * tA - rx; pn[0][1] = fy * tA - ry; pn[0][2] = fz * tA - rz; pd[0] = 0.0f; /* right */
+    pn[1][0] = fx * tA + rx; pn[1][1] = fy * tA + ry; pn[1][2] = fz * tA + rz; pd[1] = 0.0f; /* left  */
+    pn[2][0] = fx * th - ux; pn[2][1] = fy * th - uy; pn[2][2] = fz * th - uz; pd[2] = 0.0f; /* top   */
+    pn[3][0] = fx * th + ux; pn[3][1] = fy * th + uy; pn[3][2] = fz * th + uz; pd[3] = 0.0f; /* bot   */
+    pn[4][0] = fx;           pn[4][1] = fy;           pn[4][2] = fz;           pd[4] = -0.05f; /* near */
+    mx = (x0 + x1) * 0.5f - fz_soup_cam[0];
+    my = (y0 + y1) * 0.5f - fz_soup_cam[1];
+    mz = (z0 + z1) * 0.5f - fz_soup_cam[2];
+    ex = (x1 - x0) * 0.5f; ey = (y1 - y0) * 0.5f; ez = (z1 - z0) * 0.5f;
+    for (i = 0; i < 5; i++) {
+        float nx = pn[i][0], ny = pn[i][1], nz = pn[i][2];
+        r = mx * nx + my * ny + mz * nz + pd[i]
+            + (nx < 0.0f ? -nx : nx) * ex
+            + (ny < 0.0f ? -ny : ny) * ey
+            + (nz < 0.0f ? -nz : nz) * ez;
+        if (r < 0.0f) return 1;   /* the whole box is outside one plane */
     }
-    if (!any_in) return 1;
-    for (i = 0; i < 8; i++) {
-        float hx = pz[i] * th * aspect, hy = pz[i] * th;
-        if (pz[i] < 0.05f) continue;
-        if (px[i] < hx) all_right = 0;
-        if (px[i] > -hx) all_left = 0;
-        if (py[i] < hy) all_top = 0;
-        if (py[i] > -hy) all_bot = 0;
-    }
-    if (all_right || all_left || all_top || all_bot) return 1;
     return 0;
 }
 
@@ -5782,6 +5787,94 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
 static int fz_gpu_soup_count(void) { return fz_soup_n; }
 
 /* ---- project + bin ------------------------------------------------------ */
+
+static void fz_gt_light_matrix(const float *cam, const float *soup,
+                               int ntris, float *lm);
+
+/* Same light basis, but the u/v window is fitted to what the CAMERA can see
+   (the render soup) and the depth window to everything that can cast or
+   receive.  Fitting u/v to the whole caster set spans the entire world, so a
+   2048 map covers 100+ units and every shadow edge lands on a 5cm texel -
+   that is the stair-stepping.  An orthographic light projects a caster onto
+   the same u,v its shadow falls on, so a caster outside the visible window
+   cannot shade anything visible: dropping it from the window costs nothing. */
+static void fz_gt_light_matrix_vis(const float *cam,
+                                   const float *vis, int nvis,
+                                   const float *cast, int ncast, float *lm) {
+    float lx = cam[14], ly = cam[15], lz = cam[16];
+    float nl, flx, fly, flz, rlx, rly, rlz, ulx, uly, ulz;
+    float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
+    float dmin = 1e30f, dmax = -1e30f;
+    int i, q;
+    if (nvis <= 0 && ncast <= 0) {
+        fz_gt_light_matrix(cam, vis, 0, lm);
+        return;
+    }
+    nl = sqrtf(lx * lx + ly * ly + lz * lz);
+    if (nl < 1e-6f) { lx = 0.0f; ly = 1.0f; lz = 0.0f; nl = 1.0f; }
+    lx /= nl; ly /= nl; lz /= nl;
+    flx = -lx; fly = -ly; flz = -lz;
+    rlx = flz; rly = 0.0f; rlz = -flx;
+    nl = sqrtf(rlx * rlx + rly * rly + rlz * rlz);
+    if (nl < 1e-6f) { rlx = 1.0f; rly = 0.0f; rlz = 0.0f; nl = 1.0f; }
+    rlx /= nl; rly /= nl; rlz /= nl;
+    ulx = fly * rlz - flz * rly;
+    uly = flz * rlx - flx * rlz;
+    ulz = flx * rly - fly * rlx;
+    /* u/v from the visible soup */
+    for (i = 0; i < nvis; i++) {
+        const float *t = vis + (size_t)i * 12;
+        for (q = 0; q < 3; q++) {
+            float wx = t[q * 3], wy = t[q * 3 + 1], wz = t[q * 3 + 2];
+            float u = wx * rlx + wy * rly + wz * rlz;
+            float v = wx * ulx + wy * uly + wz * ulz;
+            float d = wx * flx + wy * fly + wz * flz;
+            if (u < umin) umin = u; if (u > umax) umax = u;
+            if (v < vmin) vmin = v; if (v > vmax) vmax = v;
+            if (d < dmin) dmin = d; if (d > dmax) dmax = d;
+        }
+    }
+    /* depth also has to cover every caster, including the ones outside the
+       window (their depth is written into texels that are inside it) */
+    for (i = 0; i < ncast; i++) {
+        const float *t = cast + (size_t)i * 12;
+        for (q = 0; q < 3; q++) {
+            float wx = t[q * 3], wy = t[q * 3 + 1], wz = t[q * 3 + 2];
+            float d = wx * flx + wy * fly + wz * flz;
+            if (d < dmin) dmin = d; if (d > dmax) dmax = d;
+        }
+    }
+    if (nvis <= 0) {   /* no visible soup: fall back to the casters for u/v */
+        for (i = 0; i < ncast; i++) {
+            const float *t = cast + (size_t)i * 12;
+            for (q = 0; q < 3; q++) {
+                float wx = t[q * 3], wy = t[q * 3 + 1], wz = t[q * 3 + 2];
+                float u = wx * rlx + wy * rly + wz * rlz;
+                float v = wx * ulx + wy * uly + wz * ulz;
+                if (u < umin) umin = u; if (u > umax) umax = u;
+                if (v < vmin) vmin = v; if (v > vmax) vmax = v;
+            }
+        }
+    }
+    if (umax - umin < 1e-4f) { umin -= 0.5f; umax += 0.5f; }
+    if (vmax - vmin < 1e-4f) { vmin -= 0.5f; vmax += 0.5f; }
+    if (dmax - dmin < 1e-4f) { dmin -= 0.5f; dmax += 0.5f; }
+    /* one texel of slack all round so a caster sitting exactly on the window
+       edge still lands inside the map */
+    {
+        float mu = (umax - umin) * 0.02f, mv = (vmax - vmin) * 0.02f;
+        float md = (dmax - dmin) * 0.02f;
+        umin -= mu; umax += mu; vmin -= mv; vmax += mv;
+        dmin -= md; dmax += md;
+    }
+    {
+        float su = 1.0f / (umax - umin), sv = 1.0f / (vmax - vmin);
+        float sd = 1.0f / (dmax - dmin);
+        lm[0] = rlx * su; lm[1] = rly * su; lm[2] = rlz * su; lm[3] = -umin * su;
+        lm[4] = ulx * sv; lm[5] = uly * sv; lm[6] = ulz * sv; lm[7] = -vmin * sv;
+        lm[8] = flx * sd; lm[9] = fly * sd; lm[10] = flz * sd; lm[11] = -dmin * sd;
+    }
+}
 
 static int fz_gt_project(FzBin *b, const float *soup, int ntris,
                          const float *cam, int w, int h,
@@ -6028,7 +6121,7 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
                                    "the GPU would not allocate the shadow map");
         const float *shsoup = fz_shsoup_n ? fz_shsoup : soup;
         int shntris = fz_shsoup_n ? fz_shsoup_n : ntris;
-        fz_gt_light_matrix(cam, shsoup, shntris, lm);
+        fz_gt_light_matrix_vis(cam, soup, ntris, shsoup, shntris, lm);
         ns = fz_gt_project(&fz_gt_shad, shsoup, shntris, cam, sres, sres, lm, 1, sres);
         /* clear to 2.0 */
         {
@@ -6227,7 +6320,7 @@ static void fz_gpu_post(FzMetal *fb, int w, int h, double vig, double contrast,
     gsz[0] = (size_t)w; gsz[1] = (size_t)h;
     e = fz_cl_EnqueueNDRange(fz_cl_q, kp, 2, NULL, gsz, NULL, 0, NULL, NULL);
     if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the post launch", file, line);
-    fz_cl_Finish(fz_cl_q);
+    /* no clFinish: the queue is in-order, the GPU pipelines these */
 }
 
 static void fz_gpu_frame(FzMetal *fb, FzFloatArr *tris, int ntris, int w, int h,
@@ -6255,7 +6348,7 @@ static void fz_gpu_frame(FzMetal *fb, FzFloatArr *tris, int ntris, int w, int h,
     for (i = 0; i < (int)nf; i++) narrow[i] = (float)tris->d[i];
     fz_gt_render(fb, w, h, c, narrow, ntris, file, line);
     free(narrow);
-    fz_cl_Finish(fz_cl_q);
+    /* no clFinish: the queue is in-order, the GPU pipelines these */
 }
 
 static void fz_gpu_frame_soup(FzMetal *fb, int w, int h, FzFloatArr *cam,
@@ -6273,7 +6366,7 @@ static void fz_gpu_frame_soup(FzMetal *fb, int w, int h, FzFloatArr *cam,
         fz_panic("gpu_frame_soup() size is out of range", file, line);
     for (i = 0; i < 24; i++) c[i] = (float)cam->d[i];
     fz_gt_render(fb, w, h, c, fz_soup, fz_soup_n, file, line);
-    fz_cl_Finish(fz_cl_q);
+    /* no clFinish: the queue is in-order, the GPU pipelines these */
 }
 
 #ifdef FZ_GFX
