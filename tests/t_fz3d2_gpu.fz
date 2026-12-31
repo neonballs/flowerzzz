@@ -1,0 +1,58 @@
+use "fz3d2.fz";
+// fz3d2's automatic GPU path: with use_gpu on, flush3d() builds the soup on
+// the C side, renders on the tile rasteriser and reads the picture back into
+// ren.fb.  Checks that the frame is actually drawn (sky, floor, box), that
+// shadows and AO darken the floor, and that the CPU path still works.
+overt lum(int p) : int {
+	return ((p >> 16) & 255) * 299 + ((p >> 8) & 255) * 587 + (p & 255) * 114;
+}
+overt probe(World w, int x, int y) : int {
+	w.probe_x = x;
+	w.probe_y = y;
+	w.tick();
+	w.flush3d();
+	return w.probe_rgb;
+}
+overt main() : void {
+	exists World w = new World(320, 200, "t_fz3d2_gpu");
+	w.set_light(0.6, 0.7, -0.4);
+	w.teleport(0.0, 3.0, 12.0);
+	w.look_at(0.0, 1.0, 0.0);
+	w.tick();
+	w.shadows = false;
+	w.ao = false;
+	w.add_floor(40.0, 110, 110, 120);
+	w.add_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 200, 90, 70);
+
+	exists bool gpu = w.use_gpu;
+	exists int sky = probe(w, 4, 4);
+	exists int floor_lit = probe(w, 40, 150);   // open floor
+	exists int box_lit = probe(w, 160, 80);     // the box's front face
+
+	w.shadows = true;
+	exists int floor_sh = probe(w, 200, 116);   // floor inside the box's shadow
+	w.shadows = false;
+	w.ao = true;
+	exists int floor_ao = probe(w, 40, 150);
+	w.ao = false;
+
+	w.use_gpu = false;
+	exists int cpu_floor = probe(w, 40, 150);
+	w.use_gpu = true;
+
+	println("gpu " + to_string(gpu));
+	println("sky " + to_string(sky) + " floor " + to_string(floor_lit) + " box " + to_string(box_lit));
+	println("shadow " + to_string(floor_sh) + " ao " + to_string(floor_ao) + " cpu " + to_string(cpu_floor));
+
+	exists int bad = 0;
+	if (gpu == false) { println("FAIL no GPU"); bad = bad + 1; }
+	if (lum(sky) < 10000) { println("FAIL sky missing"); bad = bad + 1; }
+	if (lum(floor_lit) < 10000) { println("FAIL floor missing"); bad = bad + 1; }
+	if (floor_lit == box_lit) { println("FAIL box not drawn"); bad = bad + 1; }
+	if (lum(floor_sh) >= lum(floor_lit)) { println("FAIL shadows did nothing"); bad = bad + 1; }
+	if (lum(floor_sh) < lum(floor_lit) / 5) { println("FAIL shadow too dark"); bad = bad + 1; }
+	if (lum(floor_ao) >= lum(floor_lit)) { println("FAIL ao did nothing"); bad = bad + 1; }
+	if (lum(cpu_floor) < 10000) { println("FAIL cpu path broken"); bad = bad + 1; }
+	if (bad == 0) { println("PASS t_fz3d2_gpu"); }
+	free(w);
+}

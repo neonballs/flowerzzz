@@ -40,8 +40,11 @@ overt main() : void {
 	w.probe_x = px0; w.probe_y = py0; w.tick(); w.show(); ao0 = lum(w.probe_rgb);
 	w.probe_x = px1; w.probe_y = py1; w.tick(); w.show(); ao1 = lum(w.probe_rgb);
 
-	// ao alone must not draw the shadow: the shadow pixel stays at floor level
-	println("ao_alone_lit " + to_string(ao1 == off1));
+	// ao alone must not draw the shadow: the shadow pixel stays at floor level.
+	// The GPU path's AO is screen-space, so it leaves a little contact
+	// darkening next to the box - 10% is the tolerance, the shadow itself is
+	// a 70% drop.
+	println("ao_alone_lit " + to_string(ao1 * 100 >= off1 * 90));
 	// shadows alone must darken the shadow pixel and leave the open floor
 	println("shadow_dark " + to_string(sh1 < off1));
 	println("open_kept " + to_string(sh0 == off0));

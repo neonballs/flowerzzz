@@ -242,7 +242,19 @@ overt skeleton World {
 	                          // as a single quad. Bigger boxes are cut into a
 	                          // grid so the affine shadow lookup cannot bow.
 	                          // 0 disables tessellation entirely.
-	overt bool use_gpu;       // route box geometry through the OpenCL path
+	// True = render the whole frame with the GPU tile rasteriser.  The soup
+	// is built on the C side (gpu_soup_box / gpu_soup_mesh), rendered into a
+	// metal, read back into ren.fb and then handed to the normal tail -
+	// so particles, post_fx, probe and the HUD all keep working.  Falls back
+	// to the CPU rasteriser on its own if no GPU is available.
+	overt bool use_gpu;
+	overt metal gfb;         // the GPU framebuffer metal (null when on CPU)
+	overt float[] gcam;      // the 24-float camera the GPU path reads
+	overt bool gpu_fast;     // true = blit the metal straight, skip the readback
+	// The GPU path builds its shadow map on the GPU.  The CPU shadow map is
+	// still built when shadows/ao are on so shadow_at()/ao_at() keep answering
+	// - set this false if you never query them and want the CPU time back.
+	overt bool cpu_shadow;
 	overt Box scratch;        // reused by draw_box(), so it allocates nothing
 	overt Mesh[] meshes;      // every mesh loaded by add_mesh()/add_model()
 	overt Prop[] props;       // every mesh instance added by add_prop()/add_model()
@@ -306,7 +318,14 @@ overt skeleton World {
 		// allocate a dozen arrays per draw call, which only pays off on
 		// meshes with thousands of vertices - a 24-vertex cube never
 		// recovers it.  Turn it on for make_torus_knot() and friends.
-		my.use_gpu = false;
+		my.gpu_fast = false;
+		my.cpu_shadow = true;
+		my.gcam = [];
+		for (exists int gi = 0; gi < 24; gi++) { my.gcam.push(0.0); }
+		my.use_gpu = (gpu_available() == 1);
+		if (my.use_gpu) {
+			my.gfb = metal_alloc(w * h, "int");
+		}
 		my.meshes = [];
 		my.props = [];
 		my.prop_solids = [];
@@ -630,7 +649,8 @@ overt skeleton World {
 		my.scratch_e.sy = scale;
 		my.scratch_e.sz = scale;
 		if (my.use_gpu) {
-			gpu_draw_entity(my.ren, my.scratch_e, my.meshes[mesh], my.gpu_meshes[mesh], my.cam);
+			gpu_soup_mesh(my.meshes[mesh].verts, my.meshes[mesh].tris,
+				my.meshes[mesh].colors, x, y, z, yaw, scale, 1.0, 1.0, 1.0);
 		} else {
 			my.scratch_e.draw(my.ren, my.meshes[mesh], my.cam);
 		}
@@ -648,7 +668,9 @@ overt skeleton World {
 		my.scratch_e.sz = my.props[i].scale;
 		exists int mi = my.props[i].mesh;
 		if (my.use_gpu) {
-			gpu_draw_entity(my.ren, my.scratch_e, my.meshes[mi], my.gpu_meshes[mi], my.cam);
+			gpu_soup_mesh(my.meshes[mi].verts, my.meshes[mi].tris,
+				my.meshes[mi].colors, my.props[i].x, my.props[i].y, my.props[i].z,
+				my.props[i].ry, my.props[i].scale, 1.0, 1.0, 1.0);
 		} else {
 			my.scratch_e.draw(my.ren, my.meshes[mi], my.cam);
 		}
@@ -725,12 +747,15 @@ overt skeleton World {
 	overt paint_mesh(int r, int g, int b, int segs) : void {
 		// the index has to be computed first: the bounds check on the array
 		// happens before the subscript expression is evaluated
-		exists int mi = my.mesh_index(r, g, b, segs);
 		if (my.use_gpu) {
-			gpu_draw_entity(my.ren, my.scratch_e, my.mesh_pool[mi], my.gpu_mesh_pool[mi], my.cam);
-		} else {
-			my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
+			gpu_soup_box_yaw(my.scratch_e.x, my.scratch_e.y, my.scratch_e.z,
+				my.scratch_e.sx * 2.0, my.scratch_e.sy * 2.0, my.scratch_e.sz * 2.0,
+				my.scratch_e.ry,
+				to_float(r) / 255.0, to_float(g) / 255.0, to_float(b) / 255.0);
+			return;
 		}
+		exists int mi = my.mesh_index(r, g, b, segs);
+		my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
 	}
 
 	// Renders the scene depth from the light's point of view.  Called by
@@ -977,9 +1002,70 @@ overt skeleton World {
 	// Everything show() does up to the blit, and no present. Use it to draw
 	// 2D on TOP of the 3D: flush3d(), then your rects and text, then
 	// present(). Anything drawn before the blit is painted over by it.
+	// Fills gcam[] - the 24 floats the GPU rasteriser reads.  Same convention
+	// as Camera3D: yaw 0 looks down -z, positive pitch looks down.
+	overt gpu_fill_cam() : void {
+		exists float cp = cos(my.cam.pitch);
+		exists float sp = sin(my.cam.pitch);
+		exists float cy = cos(my.cam.yaw);
+		exists float sy = sin(my.cam.yaw);
+		my.gcam[0] = my.cam.x;
+		my.gcam[1] = my.cam.y;
+		my.gcam[2] = my.cam.z;
+		my.gcam[3] = cy;
+		my.gcam[4] = 0.0;
+		my.gcam[5] = -sy;
+		my.gcam[6] = sp * sy;
+		my.gcam[7] = cp;
+		my.gcam[8] = sp * cy;
+		my.gcam[9] = cp * sy;
+		my.gcam[10] = -sp;
+		my.gcam[11] = cp * cy;
+		my.gcam[12] = 1.0 / my.ren.fov;
+		my.gcam[13] = to_float(my.ren.width) / to_float(my.ren.height);
+		my.gcam[14] = my.ren.light_dir.x;
+		my.gcam[15] = my.ren.light_dir.y;
+		my.gcam[16] = my.ren.light_dir.z;
+		my.gcam[17] = (my.ren.amb_sky_r + my.ren.amb_sky_g + my.ren.amb_sky_b) / 3.0;
+		my.gcam[18] = to_float(my.sky_r) / 255.0;
+		my.gcam[19] = to_float(my.sky_g) / 255.0;
+		my.gcam[20] = to_float(my.sky_b) / 255.0;
+		my.gcam[21] = my.ren.amb_gnd_r * 0.6;
+		my.gcam[22] = my.ren.amb_gnd_g * 0.6;
+		my.gcam[23] = my.ren.amb_gnd_b * 0.6;
+	}
+
 	overt flush3d() : void {
 		my.ren.shadows = my.shadows;
 		my.ren.ao = my.ao;
+
+		if (my.use_gpu) {
+			// build the soup, render on the tile rasteriser, read it back
+			if (my.cpu_shadow && (my.shadows || my.ao)) { my.build_shadow_map(); }
+			my.gpu_fill_cam();
+			gpu_soup_cam(my.gcam);
+			gpu_shadow(my.shadows ? 1 : 0, my.ren.shadow_res,
+				my.ren.shadow_strength, my.ren.shadow_bias);
+			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius);
+			for (exists int gi = 0; gi < my.boxes.len; gi++) {
+				if (my.boxes[gi].visible) { my.paint_box(gi); }
+			}
+			for (exists int gi = 0; gi < my.props.len; gi++) {
+				if (my.props[gi].visible) { my.paint_prop(gi); }
+			}
+			gpu_frame_soup(my.gfb, my.ren.width, my.ren.height, my.gcam);
+			gpu_soup_clear();
+			metal_read_into(my.gfb, my.ren.fb);
+			my.ren.probe_x = my.probe_x;
+			my.ren.probe_y = my.probe_y;
+			if (my.post_on) {
+				my.ren.post_fx(my.post_vig, my.post_contrast, my.post_sat, my.post_bloom);
+			}
+			my.ren.fb_flush();
+			my.probe_rgb = my.ren.probe_rgb;
+			return;
+		}
+
 		if (my.shadows || my.ao) { my.build_shadow_map(); }
 
 		for (exists int i = 0; i < my.boxes.len; i++) {

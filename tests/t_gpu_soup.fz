@@ -1,0 +1,78 @@
+// gpu_frame_soup + gpu_shadow + gpu_ao + gpu_post: the C-side soup path.
+// Renders a floor and a box with no window at all, thaws the metal and checks
+// that the picture is not empty and that shadows actually darken a pixel.
+overt lum(int px) : int {
+	return ((px >> 16) & 255) * 299 + ((px >> 8) & 255) * 587 + (px & 255) * 114;
+}
+overt main() : void {
+	exists int W = 320;
+	exists int H = 200;
+	exists float[] cam = [];
+	for (exists int i = 0; i < 24; i++) { cam.push(0.0); }
+	// camera at (0, 3, 12) looking down -z, no yaw or pitch
+	cam[0] = 0.0; cam[1] = 3.0; cam[2] = 12.0;
+	cam[3] = 1.0; cam[4] = 0.0; cam[5] = 0.0;
+	cam[6] = 0.0; cam[7] = 1.0; cam[8] = 0.0;
+	cam[9] = 0.0; cam[10] = 0.0; cam[11] = -1.0;
+	cam[12] = 0.4142;            // tan(45 / 2)
+	cam[13] = 1.6;               // aspect
+	cam[14] = 0.6; cam[15] = 0.7; cam[16] = -0.4;   // light toward +y
+	cam[17] = 0.25;              // ambient
+	cam[18] = 0.45; cam[19] = 0.55; cam[20] = 0.75;
+	cam[21] = 0.20; cam[22] = 0.20; cam[23] = 0.22;
+
+	exists metal fb = metal_alloc(W * H, "int");
+
+	gpu_soup_cam(cam);
+	gpu_soup_clear();
+	gpu_soup_box(0.0, -0.5, 0.0, 40.0, 1.0, 40.0, 0.45, 0.45, 0.45);
+	gpu_soup_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 0.8, 0.35, 0.25);
+	exists int n = gpu_soup_count();
+
+	gpu_shadow(0, 1024, 0.6, 0.0025);
+	gpu_ao(0, 0.3, 1.0);
+	gpu_frame_soup(fb, W, H, cam);
+	exists int[] px = thaw_int(fb);
+	exists int open_l = lum(px[150 * W + 40]);
+	exists int sky = lum(px[4 * W + 4]);
+	exists int box = lum(px[80 * W + 160]);
+
+	gpu_shadow(1, 512, 0.6, 0.0025);
+	gpu_frame_soup(fb, W, H, cam);
+	exists int[] px2 = thaw_int(fb);
+	exists int sh_l = lum(px2[150 * W + 40]);
+	exists int sh_box = lum(px2[80 * W + 160]);
+
+	gpu_shadow(0, 1024, 0.6, 0.0025);
+	gpu_ao(1, 0.4, 1.0);
+	gpu_frame_soup(fb, W, H, cam);
+	exists int[] px3 = thaw_int(fb);
+	// screen-space ao only bites where geometry is close, so look around the
+	// base of the box rather than at open floor
+	exists int ao_l = 99999999;
+	for (exists int ax = 90; ax <= 230; ax = ax + 10) {
+		for (exists int ay = 95; ay <= 135; ay = ay + 5) {
+			exists int v = lum(px3[ay * W + ax]);
+			if (v < ao_l) { ao_l = v; }
+		}
+	}
+
+	gpu_post(fb, W, H, 0.35, 1.06, 1.03, 0.32);
+	exists int[] px4 = thaw_int(fb);
+	exists int post_l = lum(px4[150 * W + 40]);
+
+	println("tris " + to_string(n));
+	println("sky " + to_string(sky) + " floor " + to_string(open_l) + " box " + to_string(box));
+	println("shadow floor " + to_string(sh_l) + " box " + to_string(sh_box));
+	println("ao floor " + to_string(ao_l) + " post floor " + to_string(post_l));
+
+	exists int bad = 0;
+	if (n != 24) { println("FAIL soup count"); bad = bad + 1; }
+	if (sky < 100) { println("FAIL sky too dark"); bad = bad + 1; }
+	if (open_l < 100) { println("FAIL floor missing"); bad = bad + 1; }
+	if (box < 100) { println("FAIL box missing"); bad = bad + 1; }
+	if (sh_l >= open_l) { println("FAIL shadows did nothing"); bad = bad + 1; }
+	if (ao_l >= open_l) { println("FAIL ao did nothing"); bad = bad + 1; }
+	if (post_l == open_l) { println("FAIL post did nothing"); bad = bad + 1; }
+	if (bad == 0) { println("PASS t_gpu_soup"); }
+}

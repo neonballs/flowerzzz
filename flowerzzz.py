@@ -2234,8 +2234,11 @@ FSTDLIB = {
 # blacksmith: the GPU builtins. Kept out of STDLIB because forge() has to
 # generate a kernel from a procedure you wrote, which a C template cannot do.
 METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit',
-                  'gpu_frame',
-                  'thaw', 'thaw_int', 'thaw_i64',
+                  'gpu_frame', 'gpu_frame_soup', 'gpu_post',
+                  'gpu_shadow', 'gpu_ao',
+                  'gpu_soup_clear', 'gpu_soup_cam', 'gpu_soup_box',
+                  'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw', 'gpu_available',
+                  'thaw', 'thaw_int', 'thaw_i64', 'metal_read_into',
                   'thaw_float', 'metal_len', 'metal_device')
 
 # task builtins: real builtins, but a task handle is a compiler-only type, so
@@ -3190,6 +3193,162 @@ class Compiler:
                       % (fb, sp, nt, w, h, cm, self.srcname(), node['line']))
             return ('', ('void',), None)
 
+        if nm in ('gpu_shadow', 'gpu_ao'):
+            if nm == 'gpu_shadow' and len(args) != 4:
+                raise FzError('gpu_shadow takes on, res, strength and bias', ln,
+                              help='`gpu_shadow(1, 1024, 0.55, 0.0025)`')
+            if nm == 'gpu_ao' and len(args) != 3:
+                raise FzError('gpu_ao takes on, strength and radius', ln,
+                              help='`gpu_ao(1, 0.30, 1.0)`')
+            parts = []
+            for a in args:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(double)(%s)' % c)
+            if nm == 'gpu_shadow':
+                self.emit('fz_gpu_shadow((int)(%s), (int)(%s), %s, %s);'
+                          % (parts[0], parts[1], parts[2], parts[3]))
+            else:
+                self.emit('fz_gpu_ao((int)(%s), %s, %s);'
+                          % (parts[0], parts[1], parts[2]))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_post':
+            if len(args) != 7:
+                raise FzError('gpu_post takes a framebuffer metal, w, h, vig, '
+                              'contrast, sat and bloom', ln,
+                              help='`gpu_post(fb, 960, 540, 0.35, 1.06, 1.03, 0.32)`')
+            fb, fbt, _ = self.expr(args[0], env)
+            self.need(fb, args[0])
+            if fbt != ('metal',):
+                raise FzError('gpu_post wants the framebuffer metal first, not %s'
+                              % tname(fbt), ln)
+            parts = []
+            for a in args[1:]:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(double)(%s)' % c)
+            self.emit('fz_gpu_post(%s, (int)(%s), (int)(%s), %s, %s, %s, %s, "%s", %d);'
+                      % (fb, parts[0], parts[1], parts[2], parts[3], parts[4],
+                         parts[5], self.srcname(), node['line']))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_frame_soup':
+            if len(args) != 4:
+                raise FzError('gpu_frame_soup takes a framebuffer metal, w, h and '
+                              'a cam[]', ln,
+                              help='`gpu_frame_soup(fb, 960, 540, cam)`',
+                              notes=['the soup is whatever gpu_soup_box() and '
+                                     'gpu_soup_mesh() have accumulated since '
+                                     'gpu_soup_clear()'])
+            fb, fbt, _ = self.expr(args[0], env)
+            self.need(fb, args[0])
+            if fbt != ('metal',):
+                raise FzError('gpu_frame_soup wants the framebuffer metal first, '
+                              'not %s' % tname(fbt), ln)
+            w, wt, _ = self.expr(args[1], env)
+            self.need(w, args[1])
+            h, ht, _ = self.expr(args[2], env)
+            self.need(h, args[2])
+            if wt != ('int',) or ht != ('int',):
+                raise FzError('gpu_frame_soup wants int width and height', ln)
+            cm, cmt, _ = self.expr(args[3], env)
+            self.need(cm, args[3])
+            if cmt != ('array', ('float',)):
+                raise FzError('gpu_frame_soup wants a float[] cam of 24 floats, '
+                              'not %s' % tname(cmt), ln)
+            self.emit('fz_gpu_frame_soup(%s, %s, %s, %s, "%s", %d);'
+                      % (fb, w, h, cm, self.srcname(), node['line']))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_soup_clear':
+            if len(args) != 0:
+                raise FzError('gpu_soup_clear takes no arguments', ln)
+            self.emit('fz_gpu_soup_clear();')
+            return ('', ('void',), None)
+
+        if nm == 'gpu_available':
+            if len(args) != 0:
+                raise FzError('gpu_available takes no arguments', ln)
+            return self.hold('fz_gpu_available()', ('int',))
+
+        if nm == 'gpu_soup_box_yaw':
+            if len(args) != 10:
+                raise FzError('gpu_soup_box_yaw takes x, y, z, w, h, d, yaw, r, g, b',
+                              ln,
+                              help='`gpu_soup_box_yaw(x, y, z, 2.0, 4.0, 2.0, 0.7, 1.0, 0.4, 0.3)`')
+            parts = []
+            for a in args:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(float)(%s)' % c)
+            self.emit('fz_gpu_soup_box_yaw(%s);' % ', '.join(parts))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_soup_count':
+            if len(args) != 0:
+                raise FzError('gpu_soup_count takes no arguments', ln)
+            return self.hold('fz_gpu_soup_count()', ('int',))
+
+        if nm == 'gpu_soup_cam':
+            if len(args) != 1:
+                raise FzError('gpu_soup_cam takes one float[] cam of 24 floats', ln,
+                              help='`gpu_soup_cam(cam)` - sets the frustum the '
+                                   'soup builders cull against')
+            c, t, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            if t != ('array', ('float',)):
+                raise FzError('gpu_soup_cam wants a float[] cam, not %s'
+                              % tname(t), ln)
+            self.emit('fz_gpu_soup_cam(%s);' % c)
+            return ('', ('void',), None)
+
+        if nm == 'gpu_soup_box':
+            if len(args) != 9:
+                raise FzError('gpu_soup_box takes x, y, z, w, h, d, r, g, b', ln,
+                              help='`gpu_soup_box(x, y, z, 6.0, 5.5, 6.0, 0.2, 0.22, 0.24)`',
+                              notes=['x, y, z is the centre; r, g, b are 0..1'])
+            parts = []
+            for a in args:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(float)(%s)' % c)
+            self.emit('fz_gpu_soup_box(%s);' % ', '.join(parts))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_soup_mesh':
+            if len(args) != 11:
+                raise FzError('gpu_soup_mesh takes verts, tris, colors, x, y, z, '
+                              'yaw, scale, r, g, b', ln,
+                              help='`gpu_soup_mesh(m.verts, m.tris, m.colors, x, y, z, yaw, 1.0, 1.0, 1.0, 1.0)`',
+                              notes=['colors may be an empty int[] to use the '
+                                     'tint alone',
+                                     'the mesh is transformed, frustum culled and '
+                                     'appended to the C-side soup'])
+            vc, vt, _ = self.expr(args[0], env)
+            self.need(vc, args[0])
+            if vt != ('array', ('float',)):
+                raise FzError('gpu_soup_mesh wants the verts float[] first, not %s'
+                              % tname(vt), ln)
+            tc, tt, _ = self.expr(args[1], env)
+            self.need(tc, args[1])
+            if tt != ('array', ('int',)):
+                raise FzError('gpu_soup_mesh wants the tris int[] second, not %s'
+                              % tname(tt), ln)
+            cc, ct, _ = self.expr(args[2], env)
+            self.need(cc, args[2])
+            if ct != ('array', ('int',)):
+                raise FzError('gpu_soup_mesh wants the colors int[] third, not %s'
+                              % tname(ct), ln)
+            parts = []
+            for a in args[3:]:
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
+                parts.append('(float)(%s)' % c)
+            self.emit('fz_gpu_soup_mesh(%s, %s, %s, %s);'
+                      % (vc, tc, cc, ', '.join(parts)))
+            return ('', ('void',), None)
+
         if nm == 'metal_of':
             if len(args) != 1:
                 raise FzError('metal_of takes exactly one array', ln)
@@ -3214,6 +3373,26 @@ class Compiler:
                 raise FzError('metal_len wants a metal, not %s' % tname(t), ln)
             if tmp: self.escape(tmp)
             return ('fz_metal_len(%s)' % c, ('int',), None)
+
+        if nm == 'metal_read_into':
+            if len(args) != 2:
+                raise FzError('metal_read_into takes a metal and an int[] to '
+                              'fill', ln, help='`metal_read_into(m, my_int_array)`',
+                              notes=['no allocation - the same readback as '
+                                     'thaw_int(), written into an array you '
+                                     'already own'])
+            mc, mt, _ = self.expr(args[0], env)
+            self.need(mc, args[0])
+            if mt != ('metal',):
+                raise FzError('metal_read_into wants a metal first, not %s'
+                              % tname(mt), ln)
+            dc, dt, _ = self.expr(args[1], env)
+            self.need(dc, args[1])
+            if dt != ('array', ('int',)):
+                raise FzError('metal_read_into wants an int[] to fill, not %s'
+                              % tname(dt), ln)
+            self.emit('fz_metal_read_into(%s, %s);' % (mc, dc))
+            return ('', ('void',), None)
 
         if nm == 'thaw' or nm.startswith('thaw_'):
             if len(args) != 1:
@@ -7647,7 +7826,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.7.0'
+VERSION = '7.8.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

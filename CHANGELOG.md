@@ -1,3 +1,35 @@
+## 7.8.0
+
+* **`lib/fz3d2.fz`: a `World` now renders on the GPU by itself.** `use_gpu`
+  defaults to on whenever OpenCL is available and falls back to the CPU
+  rasteriser silently when it is not. `flush3d()` builds the triangle soup on
+  the C side, renders it with the tile rasteriser, reads the frame back into
+  `ren.fb` and then runs the normal tail, so `probe_rgb`, `post_fx`, particles
+  and the 2D HUD keep working untouched.
+* **No ceilings left in the GPU path.** The strip list, the tile bin and the
+  tile counts are heap arrays that grow on demand (`fz_gt_reserve`), the tile
+  size is 32x32, and the partial-tile edge is `ceil(w/32)*ceil(h/32)` instead
+  of the old `(w/16)*(h/16)` - a 1080p frame used to lose its bottom 8 rows.
+  Scene size is now limited by memory, not by `FZ_GT_MAXTRI`/`MAXENT`.
+* **`gpu_soup_*`: the soup is built in C, not in fz.** `gpu_soup_box`,
+  `gpu_soup_box_yaw`, `gpu_soup_mesh`, `gpu_soup_cam`, `gpu_soup_clear`,
+  `gpu_soup_count` and `gpu_frame_soup` transform, frustum-cull and append
+  without a single fz-level allocation - ~80k triangles per frame is now
+  cheap to rebuild.
+* **`gpu_shadow(on, res, strength, bias)`** - a real shadow map. The soup is
+  projected from the light into an ortho depth buffer and sampled with a 3x3
+  PCF in the raster kernel.
+* **`gpu_ao(on, strength, radius)`** - screen-space ambient occlusion over the
+  depth buffer the raster pass writes, no readback.
+* **`gpu_post(fb, w, h, vig, contrast, sat, bloom)`** - the `post_fx` chain as
+  a kernel, so a GPU frame keeps its vignette and bloom.
+* **`metal_read_into(m, dst)`** - `thaw_int()` without the allocation, for
+  per-frame readback into an `int[]` you already own.
+* **`gpu_available()`** - whether the device came up.
+* Tests: `tests/t_fz3d2_gpu.fz` (GPU path end to end: sky, floor, box, shadow
+  darkening, AO, CPU fallback) and `tests/t_gpu_soup.fz` (soup, shadow, AO and
+  post with no window at all).
+
 ## 7.7.0
 
 * **`lib/fz3dgpu.fz`: the GPU renderer is now a tile rasteriser, not a ray
