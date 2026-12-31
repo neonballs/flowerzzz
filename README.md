@@ -78,7 +78,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v7.8.0](#whats-not-in-v780)
+- [What's not in v7.8.4](#whats-not-in-v784)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -1541,6 +1541,8 @@ and sleeps `frame_ms` (nothing, by default — vsync does the pacing).
 | `w.roll_limit` | `0.6` | roll is clamped to +-this, radians |
 | `w.shadows`, `w.ao` | `true` | shadow map and ambient occlusion passes |
 | `w.post_on` | `false` | full-frame grade; `post_vig`, `post_contrast`, `post_sat`, `post_bloom` tune it |
+| `w.use_gpu` | on if a GPU exists | render on the OpenCL tile rasteriser — see [The GPU path](#the-gpu-path) |
+| `w.cull` | `true` | skip objects wholly outside the view frustum; never skips a shadow caster |
 
 There are no movement fields any more — no `speed`, `gravity`, `fly`,
 `eye_height`, `on_ground`, `vy` or `auto_physics`. The camera is the only thing
@@ -1796,6 +1798,34 @@ and fits the light matrix and shadow pass to that, so a shadow survives its cast
 leaving the screen. `w.cull` only thins the camera pass. Building it by hand is the low-level API: `shadow_begin(cx, cy,
 cz, radius)`, `shadow_add(mesh, model)`, `shadow_end()`, then `shadow_at(wx, wy,
 wz)` and `ao_at(wx, wy, wz)` return 1.0 = lit, 0.0 = dark for any world point.
+
+### The GPU path
+
+`use_gpu` is **on by default** when a GPU is present (`gpu_available() == 1`).
+The frame is then rendered by the OpenCL tile rasteriser instead of the CPU
+rasteriser: `flush3d()` pushes every visible box and prop into a triangle soup
+(`gpu_soup_box`, `gpu_soup_mesh`), renders it into a `metal`, and reads the
+picture back into `ren.fb` — so particles, `post_fx`, `probe_rgb` and your 2D
+layer all still work. No GPU, or `w.use_gpu = false`, falls back to the CPU
+rasteriser with nothing else to change.
+
+| field | default | what |
+|---|---|---|
+| `w.use_gpu` | `gpu_available() == 1` | render on the tile rasteriser |
+| `w.gpu_fast` | `false` | true = blit the metal straight, skip the readback |
+| `w.cpu_shadow` | `!use_gpu` | keep the CPU shadow map. Only needed if you call `shadow_at()` / `ao_at()`; the GPU path builds its own map, so leaving it on costs a second full pass per frame |
+| `w.cull` | `true` | skip anything wholly outside the view frustum *before* it is tessellated |
+| `w.cull_dist` | `0.0` | `> 0` also drops anything further than this many units |
+| `w.cull_skipped` | counted | how many objects were dropped last frame |
+
+**Culling never removes a shadow caster.** The camera pass is culled; the shadow
+map is not. `flush3d()` pushes every visible `shadow_cast` box and prop into a
+separate unculled soup (`gpu_soup_shadow(1)` selects it), and the light matrix
+and shadow pass are fitted to *that* list — so a shadow survives its caster
+leaving the screen, and the map stays tight because it is fitted to casters
+alone rather than to the whole floor. If you drive the GPU path by hand, do the
+same: `gpu_soup_shadow(1)`, push the casters, `gpu_soup_shadow(0)`, push the
+rest.
 
 ### Lighting
 
@@ -2844,7 +2874,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v7.8.0
+## What's not in v7.8.4
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
