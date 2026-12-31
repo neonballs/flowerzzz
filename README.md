@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **7.8.3**.  See `CHANGELOG.md` for what landed when.
+Current version: **7.8.4**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1790,7 +1790,10 @@ texel. `fz3d2`'s `World` defaults to `0`; a bare `Renderer` defaults to `1`.
 
 The map is rebuilt in `show()` from every visible box and prop, centred on the
 scene's bounding box, so a mesh added mid-run is shadowed on the next frame with
-nothing to call. Building it by hand is the low-level API: `shadow_begin(cx, cy,
+nothing to call. **Culling never removes a caster**: the GPU path pushes every
+visible `shadow_cast` box and prop into its own unculled soup (`gpu_soup_shadow(1)`)
+and fits the light matrix and shadow pass to that, so a shadow survives its caster
+leaving the screen. `w.cull` only thins the camera pass. Building it by hand is the low-level API: `shadow_begin(cx, cy,
 cz, radius)`, `shadow_add(mesh, model)`, `shadow_end()`, then `shadow_at(wx, wy,
 wz)` and `ao_at(wx, wy, wz)` return 1.0 = lit, 0.0 = dark for any world point.
 

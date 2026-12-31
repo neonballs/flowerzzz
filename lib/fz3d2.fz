@@ -1148,6 +1148,25 @@ overt skeleton World {
 				my.ren.shadow_strength, my.ren.shadow_bias,
 				my.ren.shadow_soft);
 			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius);
+			// Shadow casters go into their own soup, unculled: the light
+			// matrix and the shadow map are fitted to every caster in the
+			// world, not to what the camera happens to be looking at. Cull
+			// them and shadows vanish the moment their caster leaves the
+			// frustum, and the map rescales as you turn.
+			if (my.shadows || my.ao) {
+				gpu_soup_shadow(1);
+				for (exists int gi = 0; gi < my.boxes.len; gi++) {
+					if (!my.boxes[gi].visible) { continue; }
+					if (!my.boxes[gi].shadow_cast) { continue; }
+					my.paint_box(gi);
+				}
+				for (exists int gi = 0; gi < my.props.len; gi++) {
+					if (!my.props[gi].visible) { continue; }
+					if (!my.props[gi].shadow_cast) { continue; }
+					my.paint_prop(gi);
+				}
+				gpu_soup_shadow(0);
+			}
 			for (exists int gi = 0; gi < my.boxes.len; gi++) {
 				if (!my.boxes[gi].visible) { continue; }
 				if (my.cull && !my.cull_box(gi)) { my.cull_skipped = my.cull_skipped + 1; continue; }

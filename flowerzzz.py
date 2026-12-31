@@ -2237,7 +2237,8 @@ METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit'
                   'gpu_frame', 'gpu_frame_soup', 'gpu_post',
                   'gpu_shadow', 'gpu_ao',
                   'gpu_soup_clear', 'gpu_soup_cam', 'gpu_soup_box',
-                  'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw', 'gpu_available',
+                  'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw',
+                  'gpu_soup_shadow', 'gpu_available',
                   'thaw', 'thaw_int', 'thaw_i64', 'metal_read_into',
                   'thaw_float', 'metal_len', 'metal_device')
 
@@ -3267,6 +3268,16 @@ class Compiler:
             if len(args) != 0:
                 raise FzError('gpu_soup_clear takes no arguments', ln)
             self.emit('fz_gpu_soup_clear();')
+            return ('', ('void',), None)
+
+        if nm == 'gpu_soup_shadow':
+            if len(args) != 1:
+                raise FzError('gpu_soup_shadow takes one argument: 1 = the '
+                              'following pushes are unculled shadow casters',
+                              ln, help='`gpu_soup_shadow(1)`')
+            c, t, tmp = self.expr(args[0], env)
+            self.need(c, args[0])
+            self.emit('fz_gpu_soup_shadow((int)(%s));' % c)
             return ('', ('void',), None)
 
         if nm == 'gpu_available':

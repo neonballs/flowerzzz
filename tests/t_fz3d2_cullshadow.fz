@@ -1,0 +1,54 @@
+use "fz3d2.fz";
+// A shadow must not vanish when its caster leaves the camera frustum.  A tall
+// pillar sits off to the right, outside the view, and its shadow falls on the
+// floor in the middle of the screen.  With culling on the pillar is skipped -
+// the shadow has to stay.
+overt lum(int p) : int {
+	return ((p >> 16) & 255) * 299 + ((p >> 8) & 255) * 587 + (p & 255) * 114;
+}
+overt main() : void {
+	exists World w = new World(320, 200, "t_fz3d2_cullshadow");
+	w.set_light(0.6, 0.7, 0.4);
+	w.add_floor(80.0, 110, 110, 120);
+	w.add_box(25.0, 30.0, 0.0, 2.0, 60.0, 2.0, 200, 90, 70);   // off-screen pillar
+	w.teleport(0.0, 3.0, 12.0);
+	w.look_at(0.0, 1.0, 0.0);
+	w.shadows = true;
+	w.tick();
+
+	// find the shadow with culling off
+	w.cull = false;
+	w.flush3d();
+	exists int best = 99999999;
+	exists int bx = 0;
+	exists int by = 0;
+	for (exists int y = 60; y < 190; y = y + 4) {
+		for (exists int x = 0; x < 320; x = x + 4) {
+			w.probe_x = x; w.probe_y = y; w.flush3d();
+			exists int l = lum(w.probe_rgb);
+			if (l < best) { best = l; bx = x; by = y; }
+		}
+	}
+	// an unshadowed floor pixel for reference
+	w.probe_x = 8; w.probe_y = 190; w.flush3d();
+	exists int open_l = lum(w.probe_rgb);
+
+	// same camera, culling on
+	w.cull = true;
+	w.probe_x = bx; w.probe_y = by; w.flush3d();
+	exists int sh_on = lum(w.probe_rgb);
+	exists int skipped = w.cull_skipped;
+
+	println("shadow at " + to_string(bx) + "," + to_string(by)
+		+ "  off=" + to_string(best) + "  on=" + to_string(sh_on)
+		+ "  open=" + to_string(open_l) + "  skipped=" + to_string(skipped));
+
+	exists int bad = 0;
+	// a real shadow is well over 2.5x darker than open floor; a vignette
+	// corner is not, so this rejects "found a dark pixel, not a shadow"
+	if (best * 5 >= open_l * 2) { println("FAIL no deep shadow to test"); bad = bad + 1; }
+	if (sh_on >= open_l) { println("FAIL shadow gone when caster is culled"); bad = bad + 1; }
+	if (skipped < 1) { println("FAIL cull skipped nothing"); bad = bad + 1; }
+	if (bad == 0) { println("PASS t_fz3d2_cullshadow"); }
+	free(w);
+}

@@ -1,3 +1,19 @@
+## 7.8.4
+
+* **Shadows vanished when their caster left the camera frustum, and the whole
+  scene's lighting shifted as you turned.** The GPU shadow map was built from
+  the same triangle soup the camera renders, so culled geometry stopped casting
+  and the light matrix - which is fitted to the soup - was refitted to whatever
+  happened to be on screen. Look down and the fit collapsed onto the floor.
+* Shadow casters now go into their own soup: `gpu_soup_shadow(1)` switches the
+  `gpu_soup_box` / `gpu_soup_mesh` pushes to an unculled caster list, and the
+  light matrix and shadow pass are fitted to that list instead. `fz3d2` pushes
+  every visible `shadow_cast` box and prop there before the camera-culled render
+  pass. The map is now fitted to casters only, which is also tighter than the
+  old fit over receivers.
+* New test `tests/t_fz3d2_cullshadow.fz`: a pillar off-screen casts a shadow into
+  view; the shadow must survive culling the pillar.
+
 ## 7.8.3
 
 * **`shadow_soft` did nothing on the GPU path, and its modes meant different

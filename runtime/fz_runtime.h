@@ -5566,20 +5566,44 @@ static FzGtBuf fz_gt_s_off, fz_gt_s_lst, fz_gt_s_stri, fz_gt_m_lm;
 
 static float *fz_soup = NULL;
 static int    fz_soup_n = 0, fz_soup_cap = 0;   /* fz_soup_n counts triangles */
+/* Shadow casters live in their own list: the shadow map must be built from
+   every caster in the world, not just the ones inside the camera frustum, or
+   shadows pop out of existence as their caster leaves the screen. */
+static float *fz_shsoup = NULL;
+static int    fz_shsoup_n = 0, fz_shsoup_cap = 0;
 static float  fz_soup_cam[24];
 static int    fz_soup_cam_ok = 0;
+static int    fz_soup_nocull = 0;
+
+/* push target: whichever soup gpu_soup_shadow() selected */
+static float **fz_soup_tgt = &fz_soup;
+static int    *fz_soup_ntgt = &fz_soup_n;
+static int    *fz_soup_ctgt = &fz_soup_cap;
 
 static void fz_soup_need(int ntris) {
-    if (ntris > fz_soup_cap) {
-        int cap = fz_soup_cap ? fz_soup_cap : 65536;
+    if (ntris > *fz_soup_ctgt) {
+        int cap = *fz_soup_ctgt ? *fz_soup_ctgt : 65536;
         while (cap < ntris) cap += cap / 2 + 4096;
-        fz_soup = (float *)fz_gt_realloc(fz_soup, sizeof(float) * 12 * (size_t)cap,
-                                         "triangle soup");
-        fz_soup_cap = cap;
+        *fz_soup_tgt = (float *)fz_gt_realloc(*fz_soup_tgt,
+                                             sizeof(float) * 12 * (size_t)cap,
+                                             "triangle soup");
+        *fz_soup_ctgt = cap;
     }
 }
 
-static void fz_gpu_soup_clear(void) { fz_soup_n = 0; }
+/* gpu_soup_shadow(on): 1 = following soup_box/mesh pushes go to the shadow
+   caster list and are NOT frustum-culled; 0 = back to the render soup. */
+static void fz_gpu_soup_shadow(int on) {
+    if (on) {
+        fz_soup_tgt = &fz_shsoup; fz_soup_ntgt = &fz_shsoup_n;
+        fz_soup_ctgt = &fz_shsoup_cap; fz_soup_nocull = 1;
+    } else {
+        fz_soup_tgt = &fz_soup; fz_soup_ntgt = &fz_soup_n;
+        fz_soup_ctgt = &fz_soup_cap; fz_soup_nocull = 0;
+    }
+}
+
+static void fz_gpu_soup_clear(void) { fz_soup_n = 0; fz_shsoup_n = 0; }
 
 static void fz_gpu_soup_cam(FzFloatArr *cam) {
     int i;
@@ -5594,7 +5618,7 @@ static int fz_soup_cull(float x0, float y0, float z0,
     float cx, cy, cz, rx, ry, rz, ux, uy, uz, fx, fy, fz, th, aspect;
     float px[8], py[8], pz[8];
     int i, any_in = 0, all_right = 1, all_left = 1, all_top = 1, all_bot = 1;
-    if (!fz_soup_cam_ok) return 0;
+    if (!fz_soup_cam_ok || fz_soup_nocull) return 0;
     cx = fz_soup_cam[0]; cy = fz_soup_cam[1]; cz = fz_soup_cam[2];
     rx = fz_soup_cam[3]; ry = fz_soup_cam[4]; rz = fz_soup_cam[5];
     ux = fz_soup_cam[6]; uy = fz_soup_cam[7]; uz = fz_soup_cam[8];
@@ -5628,13 +5652,13 @@ static void fz_soup_tri(float ax, float ay, float az,
                         float cx_, float cy_, float cz_,
                         float r, float g, float b) {
     float *t;
-    fz_soup_need(fz_soup_n + 1);
-    t = fz_soup + (size_t)fz_soup_n * 12;
+    fz_soup_need(*fz_soup_ntgt + 1);
+    t = *fz_soup_tgt + (size_t)*fz_soup_ntgt * 12;
     t[0] = ax; t[1] = ay; t[2] = az;
     t[3] = bx; t[4] = by; t[5] = bz;
     t[6] = cx_; t[7] = cy_; t[8] = cz_;
     t[9] = r; t[10] = g; t[11] = b;
-    fz_soup_n++;
+    (*fz_soup_ntgt)++;
 }
 
 /* gpu_soup_box(x, y, z, w, h, d, r, g, b) - centre + extents, axis aligned */
@@ -5727,10 +5751,10 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
         if (wz < z0) z0 = wz; if (wz > z1) z1 = wz;
     }
     if (fz_soup_cull(x0, y0, z0, x1, y1, z1)) return;
-    fz_soup_need(fz_soup_n + nt);
+    fz_soup_need(*fz_soup_ntgt + nt);
     for (i = 0; i < nt; i++) {
         int a = tris->d[i * 3], b = tris->d[i * 3 + 1], c = tris->d[i * 3 + 2];
-        float *t = fz_soup + (size_t)fz_soup_n * 12;
+        float *t = *fz_soup_tgt + (size_t)*fz_soup_ntgt * 12;
         float cr = tr, cg = tg, cb = tb;
         if (a < 0 || b < 0 || c < 0 || a >= nv || b >= nv || c >= nv) continue;
         if (colors && colors->len >= (i + 1) * 3) {
@@ -5751,7 +5775,7 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
             }
         }
         t[9] = cr; t[10] = cg; t[11] = cb;
-        fz_soup_n++;
+        (*fz_soup_ntgt)++;
     }
 }
 
@@ -6002,8 +6026,10 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         fz_cl_int e = 0;
         fz_cl_mem mShd = fz_gt_buf(&fz_gt_m_shd, sizeof(float) * (size_t)sres * (size_t)sres,
                                    "the GPU would not allocate the shadow map");
-        fz_gt_light_matrix(cam, soup, ntris, lm);
-        ns = fz_gt_project(&fz_gt_shad, soup, ntris, cam, sres, sres, lm, 1, sres);
+        const float *shsoup = fz_shsoup_n ? fz_shsoup : soup;
+        int shntris = fz_shsoup_n ? fz_shsoup_n : ntris;
+        fz_gt_light_matrix(cam, shsoup, shntris, lm);
+        ns = fz_gt_project(&fz_gt_shad, shsoup, shntris, cam, sres, sres, lm, 1, sres);
         /* clear to 2.0 */
         {
             FzClProg *pf = fz_cl_program_for("fz_fill_pass", FZ_GT_FILL_SRC, file, line);
