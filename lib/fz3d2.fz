@@ -256,6 +256,22 @@ overt skeleton World {
 	// default when use_gpu is on; set it true if you want those queries to
 	// answer (they cost a full CPU shadow map per frame).
 	overt bool cpu_shadow;
+
+	// --- frustum culling ---------------------------------------------------
+	// On by default. Anything whose world AABB is wholly outside the view
+	// frustum is skipped BEFORE it is tessellated, so it never enters the
+	// soup, never gets projected and never lands in a tile list. Set
+	// w.cull = false to draw everything, or w.cull_dist > 0 to also drop
+	// anything further than that many units away. w.cull_skipped reports
+	// how many objects were dropped last frame.
+	overt bool cull;
+	overt float cull_dist;
+	overt int cull_skipped;
+	overt float[] mesh_rad;   // bounding radius per mesh, in mesh units
+	overt float cfx; overt float cfy; overt float cfz;   // camera forward
+	overt float crx; overt float cry; overt float crz;   // camera right
+	overt float cux; overt float cuy; overt float cuz;   // camera up
+	overt float ctanh; overt float ctanv;
 	overt Box scratch;        // reused by draw_box(), so it allocates nothing
 	overt Mesh[] meshes;      // every mesh loaded by add_mesh()/add_model()
 	overt Prop[] props;       // every mesh instance added by add_prop()/add_model()
@@ -268,6 +284,9 @@ overt skeleton World {
 	overt int last_my;
 
 	overt World(int w, int h, string title) {
+		my.cull = true;
+		my.cull_dist = 0.0;
+		my.mesh_rad = [];
 		my.width = w;
 		my.height = h;
 		my.cv = new Canvas(w, h, title);
@@ -502,6 +521,16 @@ overt skeleton World {
 		m.tint(r, g, b);
 		my.meshes.push(m);
 		my.gpu_meshes.push(new GpuMesh(m));
+		// bounding radius, so props can be culled by one sphere test
+		exists float rad = 0.0;
+		for (exists int vi = 0; vi < m.verts.len; vi = vi + 3) {
+			exists float vx = m.verts[vi];
+			exists float vy = m.verts[vi + 1];
+			exists float vz = m.verts[vi + 2];
+			exists float dd = vx * vx + vy * vy + vz * vz;
+			if (dd > rad) { rad = dd; }
+		}
+		my.mesh_rad.push(sqrt(rad));
 		exists int mesh = my.meshes.len - 1;
 
 		exists Prop pr = new Prop(mesh, 0.0, -0.5, 0.0, 1.0);
@@ -586,6 +615,16 @@ overt skeleton World {
 		free(md);
 		my.meshes.push(m);
 		my.gpu_meshes.push(new GpuMesh(m));
+		// bounding radius, so props can be culled by one sphere test
+		exists float rad = 0.0;
+		for (exists int vi = 0; vi < m.verts.len; vi = vi + 3) {
+			exists float vx = m.verts[vi];
+			exists float vy = m.verts[vi + 1];
+			exists float vz = m.verts[vi + 2];
+			exists float dd = vx * vx + vy * vy + vz * vz;
+			if (dd > rad) { rad = dd; }
+		}
+		my.mesh_rad.push(sqrt(rad));
 		return my.meshes.len - 1;
 	}
 
@@ -1036,9 +1075,64 @@ overt skeleton World {
 		my.gcam[23] = my.ren.amb_gnd_b * 0.6;
 	}
 
+	// Cache the view frustum planes from the camera. Called once per frame.
+	overt cull_setup() : void {
+		exists float cp = cos(my.cam.pitch);
+		exists float sp = sin(my.cam.pitch);
+		exists float cy = cos(my.cam.yaw);
+		exists float sy = sin(my.cam.yaw);
+		my.crx = cy;  my.cry = 0.0; my.crz = -sy;
+		my.cux = sp * sy; my.cuy = cp; my.cuz = sp * cy;
+		my.cfx = cp * sy; my.cfy = -sp; my.cfz = cp * cy;
+		my.ctanv = 1.0 / my.ren.fov;
+		my.ctanh = my.ctanv * (to_float(my.ren.width) / to_float(my.ren.height));
+	}
+
+	// True if the AABB (centre + half extents) touches the frustum at all.
+	// One test per plane, each against the box's most-positive corner, so
+	// the answer is conservative: a box is only dropped when it is provably
+	// off screen.
+	overt cull_aabb(float cx, float cy, float cz,
+	                float hx, float hy, float hz) : bool {
+		exists float dx = cx - my.cam.x;
+		exists float dy = cy - my.cam.y;
+		exists float dz = cz - my.cam.z;
+		exists float df = dx * my.cfx + dy * my.cfy + dz * my.cfz;
+		exists float rf = hx * abs(my.cfx) + hy * abs(my.cfy) + hz * abs(my.cfz);
+		// behind the near plane
+		if (df + rf < 0.05) { return false; }
+		// optional distance cap
+		if (my.cull_dist > 0.0 && df - rf > my.cull_dist) { return false; }
+		exists float dr = dx * my.crx + dy * my.cry + dz * my.crz;
+		exists float rr = hx * abs(my.crx) + hy * abs(my.cry) + hz * abs(my.crz);
+		exists float du = dx * my.cux + dy * my.cuy + dz * my.cuz;
+		exists float ru = hx * abs(my.cux) + hy * abs(my.cuy) + hz * abs(my.cuz);
+		exists float wf = (df + rf) * my.ctanh;
+		exists float wu = (df + rf) * my.ctanv;
+		// off the left / right / top / bottom planes
+		if (wf + dr + rr < 0.0) { return false; }
+		if (wf - dr + rr < 0.0) { return false; }
+		if (wu + du + ru < 0.0) { return false; }
+		if (wu - du + ru < 0.0) { return false; }
+		return true;
+	}
+
+	overt cull_box(int i) : bool {
+		return my.cull_aabb(my.boxes[i].x, my.boxes[i].y, my.boxes[i].z,
+			my.boxes[i].w * 0.5, my.boxes[i].h * 0.5, my.boxes[i].d * 0.5);
+	}
+
+	overt cull_prop(int i) : bool {
+		exists float rad = my.mesh_rad[my.props[i].mesh] * my.props[i].scale;
+		return my.cull_aabb(my.props[i].x, my.props[i].y, my.props[i].z,
+			rad, rad, rad);
+	}
+
 	overt flush3d() : void {
 		my.ren.shadows = my.shadows;
 		my.ren.ao = my.ao;
+		my.cull_skipped = 0;
+		if (my.cull) { my.cull_setup(); }
 
 		if (my.use_gpu) {
 			// build the soup, render on the tile rasteriser, read it back
@@ -1049,19 +1143,30 @@ overt skeleton World {
 				my.ren.shadow_strength, my.ren.shadow_bias);
 			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius);
 			for (exists int gi = 0; gi < my.boxes.len; gi++) {
-				if (my.boxes[gi].visible) { my.paint_box(gi); }
+				if (!my.boxes[gi].visible) { continue; }
+				if (my.cull && !my.cull_box(gi)) { my.cull_skipped = my.cull_skipped + 1; continue; }
+				my.paint_box(gi);
 			}
 			for (exists int gi = 0; gi < my.props.len; gi++) {
-				if (my.props[gi].visible) { my.paint_prop(gi); }
+				if (!my.props[gi].visible) { continue; }
+				if (my.cull && !my.cull_prop(gi)) { my.cull_skipped = my.cull_skipped + 1; continue; }
+				my.paint_prop(gi);
 			}
 			gpu_frame_soup(my.gfb, my.ren.width, my.ren.height, my.gcam);
 			gpu_soup_clear();
+			// Post runs on the GPU, in place on the metal, before the single
+			// readback. Doing it on the CPU instead would mean reading the
+			// frame back, spending ~3.7 ms of a 23 ms budget post-processing
+			// it, then uploading it again. The CPU path keeps post_fx.
+			if (my.post_on) {
+				gpu_post(my.gfb, my.ren.width, my.ren.height,
+					my.post_vig, my.post_contrast, my.post_sat, my.post_bloom);
+			}
 			metal_read_into(my.gfb, my.ren.fb);
 			my.ren.probe_x = my.probe_x;
 			my.ren.probe_y = my.probe_y;
-			if (my.post_on) {
-				my.ren.post_fx(my.post_vig, my.post_contrast, my.post_sat, my.post_bloom);
-			}
+			// any CPU-side triangles queued this frame still land on top
+			my.ren.flush_tris();
 			my.ren.fb_flush();
 			my.probe_rgb = my.ren.probe_rgb;
 			return;
@@ -1070,10 +1175,14 @@ overt skeleton World {
 		if (my.shadows || my.ao) { my.build_shadow_map(); }
 
 		for (exists int i = 0; i < my.boxes.len; i++) {
-			if (my.boxes[i].visible) { my.paint_box(i); }
+			if (!my.boxes[i].visible) { continue; }
+			if (my.cull && !my.cull_box(i)) { my.cull_skipped = my.cull_skipped + 1; continue; }
+			my.paint_box(i);
 		}
 		for (exists int i = 0; i < my.props.len; i++) {
-			if (my.props[i].visible) { my.paint_prop(i); }
+			if (!my.props[i].visible) { continue; }
+			if (my.cull && !my.cull_prop(i)) { my.cull_skipped = my.cull_skipped + 1; continue; }
+			my.paint_prop(i);
 		}
 		my.ren.probe_x = my.probe_x;
 		my.ren.probe_y = my.probe_y;

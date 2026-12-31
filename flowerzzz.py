@@ -7826,7 +7826,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.8.0'
+VERSION = '7.8.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

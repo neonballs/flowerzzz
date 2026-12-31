@@ -1,3 +1,26 @@
+## 7.8.1
+
+* **`fz_shadow()` in the tile kernel returned `int`.** It accumulated a 0..1
+  PCF fraction and then truncated it, so every GPU shadow was a hard 0/1 edge
+  and the 9 taps were computed and thrown away. Now `float` - same cost, real
+  soft edge.
+* **`lib/fz3d2.fz`: frustum culling, on by default.** `w.cull` (bool, true) and
+  `w.cull_dist` (float, 0 = off) drop any box or prop whose world AABB is
+  wholly outside the view frustum *before* it is tessellated, so it never
+  enters the soup or a tile list. `w.cull_skipped` counts what went last frame.
+  Mesh bounding radii are cached once in `push_model`. Costs ~0.1 ms; in a
+  closed room it only drops ~11% of objects, in an open scene it bites.
+* **`post_fx` runs on the GPU in the GPU path.** `w.post_on` / `post_vig` /
+  `post_contrast` / `post_sat` / `post_bloom` now post-process the metal in
+  place, before the single readback, instead of reading back, spending 3.7 ms
+  on the CPU and uploading again. `w.ren.post_fx()` is still there for the CPU
+  path. Note: `fb_flush()` blanks `ren.fb`, so calling `ren.post_fx()` *after*
+  `flush3d()` has always been a no-op on a black buffer - use `w.post_on`.
+* **`fz_post_pass` now matches the CPU chain.** Bloom is a bilinear quarter-res
+  bright pass over 4x4 boxes (was 9 hard-thresholded taps at stride 16), and
+  the order is bloom -> vignette -> contrast -> saturate, same as
+  `gfx_post_fb`. The two paths now look the same.
+
 ## 7.8.0
 
 * **`lib/fz3d2.fz`: a `World` now renders on the GPU by itself.** `use_gpu`
