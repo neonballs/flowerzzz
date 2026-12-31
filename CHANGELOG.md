@@ -1,3 +1,15 @@
+## 7.8.2
+
+* **A `metal` or `bytes` field in a skeleton leaked when the skeleton was freed.**
+  The generated `<Skel>_free()` tested a hand-written list of owned field types
+  (`string`, `array`, `class`, `map`) instead of the compiler's own
+  `is_owned()`, so it skipped `metal` and `bytes` and the field's `fz_metal_free`
+  / `fz_bytes_free` was never emitted. `free(w)` on a `World` therefore released
+  the world and left every `GpuMesh.mx/my_v/mz` and the GPU framebuffer metal
+  alive - 10 leaked metals in `t_fz3d2_mesh`. Now generated from `is_owned()`.
+  `fz_metal_free` is already idempotent, so an explicit `free(mesh.mx)` before
+  `free(world)` stays safe.
+
 ## 7.8.1
 
 * **`fz_shadow()` in the tile kernel returned `int`.** It accumulated a 0..1

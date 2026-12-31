@@ -5142,7 +5142,7 @@ class Compiler:
         out.append('    if (!my) return;')
         for f in s['fields']:
             t = f['type']
-            if t == ('string',) or t[0] in ('array', 'class', 'map'):
+            if is_owned(t):
                 out.append('    ' + free_stmt('my->f_' + f['name'], t))
         out.append('    fz_untrack(my);')
         out.append('    free(my);')
@@ -7826,7 +7826,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.8.1'
+VERSION = '7.8.2'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
