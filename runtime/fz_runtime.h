@@ -2961,6 +2961,13 @@ static void fz_gfx_post_fb(FzIntArr *fb, int w, int h,
    across the row, 1/z depth, perspective-correct uv, tint), but in C so a
    full scene doesn't spend its life in checked array accesses and doubles
    that gcc can't fold.  fb is 0xAARRGGBB, zb holds 1/z depths. */
+/* microsecond clock for the gfx_us() builtin */
+static double fz_us_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec / 1e3;
+}
+
 static void fz_gfx_tri_tex(FzIntArr *fb, FzFloatArr *zb, int w, int h,
                            double x0, double y0, double iz0, double uz0, double vz0,
                            double x1, double y1, double iz1, double uz1, double vz1,
@@ -3058,8 +3065,24 @@ typedef struct FzTri {
     double miny, maxy;
 } FzTri;
 
-static FzTri *fz_tq = NULL;
-static int    fz_tq_n = 0, fz_tq_cap = 0;
+/* One triangle queue per worker thread.  Painting is fanned out over the
+   horseback pool, so each worker appends to its own slot and the band pass
+   walks every slot.  No lock, no merge copy. */
+#define FZ_TQ_SLOTS 64
+typedef struct { FzTri *d; int n, cap; } FzTqSlot;
+static FzTqSlot fz_tq_slots[FZ_TQ_SLOTS];
+static _Thread_local int fz_tq_slot = 0;
+static int fz_tq_nslot = 1;
+
+static int fz_tq_total(void) {
+    int i, t = 0;
+    for (i = 0; i < fz_tq_nslot; i++) t += fz_tq_slots[i].n;
+    return t;
+}
+static void fz_tq_reset(void) {
+    int i;
+    for (i = 0; i < fz_tq_nslot; i++) fz_tq_slots[i].n = 0;
+}
 
 /* lighting state, set once per frame */
 static FzFloatArr *fz_lit_map = NULL;
@@ -3530,13 +3553,18 @@ static void fz_raster_tex(const FzTri *t, int by0, int by1) {
 static void fz_triq_band(int band, int bands) {
     int y0 = band * fz_r_h / bands;
     int y1 = (band + 1) * fz_r_h / bands;
-    int i;
+    int i, q;
     if (y0 >= y1) return;
-    for (i = 0; i < fz_tq_n; i++) {
-        FzTri *t = &fz_tq[i];
-        if (t->maxy < (double)y0 || t->miny >= (double)y1) continue;
-        if (t->kind == 0) fz_raster_flat(t, y0, y1);
-        else fz_raster_tex(t, y0, y1);
+    for (q = 0; q < fz_tq_nslot; q++) {
+        FzTri *qd = fz_tq_slots[q].d;
+        int qn = fz_tq_slots[q].n;
+        if (!qd) continue;
+        for (i = 0; i < qn; i++) {
+            FzTri *t = &qd[i];
+            if (t->maxy < (double)y0 || t->miny >= (double)y1) continue;
+            if (t->kind == 0) fz_raster_flat(t, y0, y1);
+            else fz_raster_tex(t, y0, y1);
+        }
     }
 }
 
@@ -3566,15 +3594,28 @@ static void fz_lgrid_band(int band, int bands) {
 }
 
 static FzTri *fz_tq_push(void) {
-    if (fz_tq_n >= fz_tq_cap) {
-        int nc = fz_tq_cap ? fz_tq_cap * 2 : 1024;
-        FzTri *p = (FzTri *)realloc(fz_tq, (size_t)nc * sizeof(FzTri));
+    FzTqSlot *q = &fz_tq_slots[fz_tq_slot];
+    if (q->n >= q->cap) {
+        int nc = q->cap ? q->cap * 2 : 1024;
+        FzTri *p = (FzTri *)realloc(q->d, (size_t)nc * sizeof(FzTri));
         if (!p) return NULL;
-        fz_tq = p;
-        fz_tq_cap = nc;
+        q->d = p;
+        q->cap = nc;
     }
-    return &fz_tq[fz_tq_n++];
+    return &q->d[q->n++];
 }
+
+/* Called on a pool worker before it paints; gives the thread its own queue.
+   The main thread keeps slot 0. */
+static int fz_gfx_triq_worker_begin(void) {
+    static int next = 1;
+    int s = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
+    if (s >= FZ_TQ_SLOTS) s = 0;
+    fz_tq_slot = s;
+    if (s + 1 > fz_tq_nslot) fz_tq_nslot = s + 1;
+    return s;
+}
+static void fz_gfx_triq_worker_end(void) { fz_tq_slot = 0; }
 
 static void fz_gfx_triq_flat(double x0, double y0, double z0,
                              double x1, double y1, double z1,
@@ -3601,6 +3642,7 @@ static void fz_gfx_triq_flat(double x0, double y0, double z0,
     hy = y0 > y1 ? (y2 > y0 ? y2 : y0) : (y2 > y1 ? y2 : y1);
     t->miny = ly; t->maxy = hy;
 }
+
 
 static void fz_gfx_triq_tex(double x0, double y0, double iz0, double u0, double v0,
                             double x1, double y1, double iz1, double u1, double v1,
@@ -3809,18 +3851,19 @@ static void fz_gfx_shadow_flush(FzFloatArr *buf, int res, int threads) {
     fz_sq_n = 0;
 }
 
+
 static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int threads) {
     int bands;
-    if (fz_tq_n <= 0) return;
-    if (!fb || !zb || !fb->d || !zb->d) { fz_tq_n = 0; return; }
-    if (fb->len < w * h || zb->len < w * h) { fz_tq_n = 0; return; }
+    if (fz_tq_total() <= 0) return;
+    if (!fb || !zb || !fb->d || !zb->d) { fz_tq_reset(); return; }
+    if (fb->len < w * h || zb->len < w * h) { fz_tq_reset(); return; }
     fz_r_d = fb->d;
     fz_r_z = zb->d;
     fz_r_w = w;
     fz_r_h = h;
     bands = threads > 0 ? threads : fz_band_cpu();
     if (bands < 1) bands = 1;
-    if (fz_tq_n < 2) bands = 1;       /* a 2-tri floor still fills 2M pixels */
+    if (fz_tq_total() < 2) bands = 1; /* a 2-tri floor still fills 2M pixels */
     else {
         /* four bands per worker so a scene that is dense at the bottom of
            the screen and empty at the top still balances out */
@@ -3833,7 +3876,7 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
         /* nothing to light: one pass, depth and color together */
         fz_r_mode = 0;
         fz_band_run(fz_triq_band, bands);
-        fz_tq_n = 0;
+        fz_tq_reset();
         return;
     }
 
@@ -3843,7 +3886,7 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
            corners by 1-2 px, and a 2x2 block of a hard edge is a blur. */
         fz_r_mode = 0;
         fz_band_run(fz_triq_band, bands);
-        fz_tq_n = 0;
+        fz_tq_reset();
         return;
     }
 
@@ -3856,7 +3899,7 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
         fz_r_lb = (float *)malloc((size_t)w * h * sizeof(float));
         fz_r_lx_w = w; fz_r_lx_h = h;
     }
-    if (!fz_r_lx || !fz_r_ly || !fz_r_ld || !fz_r_lb) { fz_tq_n = 0; return; }
+    if (!fz_r_lx || !fz_r_ly || !fz_r_ld || !fz_r_lb) { fz_tq_reset(); return; }
     fz_r_lgw = (w + 1) / 2;
     fz_r_lgh = (h + 1) / 2;
     if (!fz_r_lg) {
@@ -3866,7 +3909,7 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
                             (size_t)fz_r_lgw * fz_r_lgh);
         if (p) fz_r_lg = p;
     }
-    if (!fz_r_lg) { fz_tq_n = 0; return; }
+    if (!fz_r_lg) { fz_tq_reset(); return; }
 
     fz_r_mode = 1;
     fz_band_run(fz_triq_band, bands);
@@ -3874,11 +3917,26 @@ static void fz_gfx_triq_flush(FzIntArr *fb, FzFloatArr *zb, int w, int h, int th
     fz_r_mode = 2;
     fz_band_run(fz_triq_band, bands);
     fz_r_mode = 0;
-    fz_tq_n = 0;
+    fz_tq_reset();
 }
 
-static int fz_gfx_triq_count(void) { return fz_tq_n; }
-static void fz_gfx_triq_clear(void) { fz_tq_n = 0; }
+
+static int fz_gfx_triq_count(void) { return fz_tq_total(); }
+static void fz_gfx_triq_clear(void) { fz_tq_reset(); }
+
+static FzIntArr *fz_blit_px = NULL;
+static void fz_blit_band(int band, int bands) {
+    int y0 = band * fz_fb_h / bands;
+    int y1 = (band + 1) * fz_fb_h / bands;
+    size_t i, e;
+    if (y0 >= y1) return;
+    i = (size_t)y0 * (size_t)fz_fb_w;
+    e = (size_t)y1 * (size_t)fz_fb_w;
+    for (; i < e; i++) {
+        int c = fz_blit_px->d[i];
+        fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+    }
+}
 
 static void fz_gfx_blit(FzIntArr *px, int w, int h) {
     SDL_Rect dst;
@@ -3896,14 +3954,20 @@ static void fz_gfx_blit(FzIntArr *px, int w, int h) {
         SDL_SetTextureBlendMode(fz_fb_tex, SDL_BLENDMODE_BLEND);
     }
     n = (size_t)w * (size_t)h;
-    for (i = 0; i < n; i++) {
-        int c = px->d[i];
-        fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+    if (n >= 65536) {
+        fz_blit_px = px;
+        fz_band_run(fz_blit_band, fz_band_cpu() * 4);
+    } else {
+        for (i = 0; i < n; i++) {
+            int c = px->d[i];
+            fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+        }
     }
     SDL_UpdateTexture(fz_fb_tex, NULL, fz_fb_tmp, w * 4);
     dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
     SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
 }
+
 
 static void fz_gfx_line(int x1, int y1, int x2, int y2, int r, int g, int b, int a) {
     if (!fz_gfx_ren) return;
@@ -4380,6 +4444,11 @@ static void fz_gfx_mouse_capture(int on) {
 }
 
 /* ms since the first successful begin(); 0 before that */
+static double fz_gfx_us_t0 = 0;
+static int fz_gfx_us(void) {
+    if (fz_gfx_us_t0 == 0) fz_gfx_us_t0 = fz_us_now();
+    return (int)(fz_us_now() - fz_gfx_us_t0);
+}
 static int fz_gfx_now(void) {
     if (!fz_gfx_live) return 0;
     return (int)(SDL_GetTicks64() - fz_gfx_t0);
