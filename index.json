@@ -1,5 +1,5 @@
 {
- "version": "7.8.2",
+ "version": "7.8.5",
  "generated_from": [
   "flowerzzz.py",
   "man/fz.1",
@@ -2102,7 +2102,7 @@
    "name": "draw_view",
    "owner": "fz3d",
    "sig": "void draw_view(Renderer ren, Mesh mesh, Mat4 view)",
-   "meaning": "caller already built (cam.view()).  Allocates nothing at all.",
+   "meaning": "",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
@@ -2227,6 +2227,17 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "fb_last",
+   "owner": "fz3d",
+   "sig": "int[] Renderer.fb_last",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "int[]",
    "args": []
   },
   {
@@ -2565,6 +2576,17 @@
    "owner": "fz3d",
    "sig": "bool is_ppm(string path)",
    "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "field",
+   "name": "keep_fb",
+   "owner": "fz3d",
+   "sig": "bool Renderer.keep_fb",
+   "meaning": "Costs one full-frame copy per flush, so it is off by default.",
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "bool",
@@ -3165,6 +3187,39 @@
    "args": []
   },
   {
+   "kind": "procedure",
+   "name": "paint_add",
+   "owner": "fz3d",
+   "sig": "void paint_add(Mesh mesh, Mat4 mv)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "paint_run",
+   "owner": "fz3d",
+   "sig": "void paint_run()",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "paint_setup",
+   "owner": "fz3d",
+   "sig": "void paint_setup()",
+   "meaning": "band pool.  paint_add() queues one entity, paint_run() flushes.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
    "kind": "field",
    "name": "pitch",
    "owner": "fz3d",
@@ -3316,6 +3371,28 @@
    "section": "fz3d",
    "file": "lib/fz3d.fz",
    "returns": "bool",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "queue",
+   "owner": "fz3d",
+   "sig": "void queue(Renderer ren, Mesh mesh, Camera3D cam)",
+   "meaning": "",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "queue_view",
+   "owner": "fz3d",
+   "sig": "void queue_view(Renderer ren, Mesh mesh, Mat4 view)",
+   "meaning": "of through the per-triangle loop here.",
+   "section": "fz3d",
+   "file": "lib/fz3d.fz",
+   "returns": "void",
    "args": []
   },
   {
@@ -5035,6 +5112,17 @@
    "args": []
   },
   {
+   "kind": "field",
+   "name": "direct_blit",
+   "owner": "fz3d2",
+   "sig": "bool World.direct_blit",
+   "meaning": "Default -1 = off.",
+   "section": "fz3d2",
+   "file": "lib/fz3d2.fz",
+   "returns": "bool",
+   "args": []
+  },
+  {
    "kind": "procedure",
    "name": "draw_box",
    "owner": "fz3d2",
@@ -5677,7 +5765,7 @@
    "name": "probe_x",
    "owner": "fz3d2",
    "sig": "int World.probe_x",
-   "meaning": "Default -1 = off.",
+   "meaning": "",
    "section": "fz3d2",
    "file": "lib/fz3d2.fz",
    "returns": "int",
@@ -8903,6 +8991,124 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_paint_add",
+   "owner": "global",
+   "sig": "void gfx_paint_add(float[], int[], int[], float[])",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float[]",
+    "int[]",
+    "int[]",
+    "float[]"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_paint_begin",
+   "owner": "global",
+   "sig": "void gfx_paint_begin()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_paint_cam",
+   "owner": "global",
+   "sig": "void gfx_paint_cam(int, int, float, float[])",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "int",
+    "float",
+    "float[]"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_paint_light",
+   "owner": "global",
+   "sig": "void gfx_paint_light(float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, int, float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "int",
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_paint_run",
+   "owner": "global",
+   "sig": "void gfx_paint_run(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_paint_shadow",
+   "owner": "global",
+   "sig": "void gfx_paint_shadow(int, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "int",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float",
+    "float"
+   ]
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_pixel",
    "owner": "global",
    "sig": "void gfx_pixel(int, int, int, int, int, int)",
@@ -9189,6 +9395,30 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_rt_dump",
+   "owner": "global",
+   "sig": "void gfx_rt_dump(string)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": [
+    "string"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_rt_hash",
+   "owner": "global",
+   "sig": "float gfx_rt_hash()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "float",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_shadow_add",
    "owner": "global",
    "sig": "void gfx_shadow_add(float[], int, float[], int[], int, float, float, float, float, float, float, float, float, float, float, float, float)",
@@ -9467,6 +9697,39 @@
   },
   {
    "kind": "procedure",
+   "name": "gfx_triq_worker_begin",
+   "owner": "global",
+   "sig": "int gfx_triq_worker_begin()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_triq_worker_end",
+   "owner": "global",
+   "sig": "void gfx_triq_worker_end()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gfx_us",
+   "owner": "global",
+   "sig": "int gfx_us()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": []
+  },
+  {
+   "kind": "procedure",
    "name": "gfx_width",
    "owner": "global",
    "sig": "int gfx_width()",
@@ -9496,6 +9759,17 @@
    "section": "",
    "file": "",
    "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_finish",
+   "owner": "global",
+   "sig": "void gpu_finish()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
    "args": []
   },
   {
@@ -9530,6 +9804,43 @@
    "file": "",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_prof_cnt",
+   "owner": "global",
+   "sig": "int gpu_prof_cnt(string)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "int",
+   "args": [
+    "string"
+   ]
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_prof_reset",
+   "owner": "global",
+   "sig": "void gpu_prof_reset()",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "void",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_prof_us",
+   "owner": "global",
+   "sig": "float gpu_prof_us(string)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "float",
+   "args": [
+    "string"
+   ]
   },
   {
    "kind": "procedure",
@@ -9607,6 +9918,30 @@
    "file": "",
    "returns": "",
    "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gpu_soup_shadow",
+   "owner": "global",
+   "sig": "gpu_soup_shadow(...)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "",
+   "args": []
+  },
+  {
+   "kind": "procedure",
+   "name": "gt_prof",
+   "owner": "global",
+   "sig": "float gt_prof(int)",
+   "meaning": "",
+   "section": "",
+   "file": "",
+   "returns": "float",
+   "args": [
+    "int"
+   ]
   },
   {
    "kind": "procedure",
@@ -16262,6 +16597,14 @@
     "gfx_tri3",
     "gfx_line",
     "gfx_now",
+    "gfx_us",
+    "gt_prof",
+    "gpu_prof_cnt",
+    "gfx_paint_cam",
+    "gfx_paint_light",
+    "gfx_paint_shadow",
+    "gfx_paint_run",
+    "gfx_triq_worker_begin",
     "gfx_delay",
     "gfx_key",
     "gfx_key_pressed",
@@ -16329,6 +16672,12 @@
   "float": {
    "desc": "64-bit floating point, fmod and friends",
    "members": [
+    "gfx_rt_hash",
+    "gt_prof",
+    "gpu_prof_us",
+    "gfx_paint_cam",
+    "gfx_paint_light",
+    "gfx_paint_shadow",
     "gfx_post_fb",
     "gfx_tri_tex",
     "gfx_shadow_setup",
@@ -16515,6 +16864,22 @@
     "gfx_line",
     "gfx_present",
     "gfx_now",
+    "gfx_us",
+    "gpu_prof_reset",
+    "gpu_finish",
+    "gfx_rt_hash",
+    "gfx_rt_dump",
+    "gt_prof",
+    "gpu_prof_us",
+    "gpu_prof_cnt",
+    "gfx_paint_cam",
+    "gfx_paint_light",
+    "gfx_paint_shadow",
+    "gfx_paint_begin",
+    "gfx_paint_add",
+    "gfx_paint_run",
+    "gfx_triq_worker_begin",
+    "gfx_triq_worker_end",
     "gfx_delay",
     "gfx_key",
     "gfx_key_pressed",
@@ -16634,6 +16999,7 @@
     "gpu_soup_mesh",
     "gpu_soup_count",
     "gpu_soup_box_yaw",
+    "gpu_soup_shadow",
     "gpu_available",
     "thaw",
     "thaw_int",
@@ -17002,7 +17368,12 @@
     "clip_and_draw_tri_tex",
     "render_transformed_tex",
     "fb_clear",
+    "paint_setup",
+    "paint_add",
+    "paint_run",
     "post_fx",
+    "keep_fb",
+    "fb_last",
     "fb_flush",
     "flush_tris",
     "push_light",
@@ -17046,6 +17417,8 @@
     "distance_to",
     "overlaps",
     "update_matrix",
+    "queue_view",
+    "queue",
     "draw_view",
     "model_matrix",
     "draw",
@@ -17153,6 +17526,7 @@
     "mouse_sens_x",
     "mouse_sens_y",
     "pitch_limit",
+    "direct_blit",
     "probe_x",
     "probe_y",
     "probe_rgb",
