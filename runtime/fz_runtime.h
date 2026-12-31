@@ -6860,6 +6860,140 @@ static void fz_gt_bin_fill_band(int band, int bands) {
     }
 }
 
+/* ---- tear watch ------------------------------------------------------
+   Per-tile bin counts, every frame, into a 4096-deep ring.  The signature
+   of a binning miss is a tile that had strips last frame and none this
+   frame while the camera barely moved.  On a hit the whole repro bundle
+   (soup, camera, strips, bin lists) is written to /dev/shm and the game
+   freezes on that frame. */
+#include <sys/stat.h>
+#define FZ_TW_RING 4096
+typedef struct {
+    int frame, nstri, nn, lost, gained, hit;
+    float yaw, pitch, x, z;
+} FzTwRec;
+
+static FzTwRec fz_tw_ring[FZ_TW_RING];
+static int fz_tw_wr = 0, fz_tw_frame = 0, fz_tw_hit = 0, fz_tw_events = 0;
+static int fz_tw_lost = 0, fz_tw_gained = 0, fz_tw_nstri = 0, fz_tw_nn = 0;
+static int fz_tw_ready = 0, fz_tw_ticked = 0, fz_tw_cap = 0;
+static int *fz_tw_prev = NULL, *fz_tw_now = NULL;
+static float fz_tw_yaw = 0.0f, fz_tw_pitch = 0.0f, fz_tw_px = 0.0f, fz_tw_pz = 0.0f;
+static float fz_tw_pyaw = 0.0f, fz_tw_ppitch = 0.0f, fz_tw_ppx = 0.0f, fz_tw_ppz = 0.0f;
+
+static void fz_tear_tick(double yaw, double pitch, double x, double z) {
+    if (fz_tw_ticked) {
+        fz_tw_pyaw = fz_tw_yaw; fz_tw_ppitch = fz_tw_pitch;
+        fz_tw_ppx = fz_tw_px; fz_tw_ppz = fz_tw_pz;
+    }
+    fz_tw_yaw = (float)yaw; fz_tw_pitch = (float)pitch;
+    fz_tw_px = (float)x; fz_tw_pz = (float)z;
+    fz_tw_ticked = 1;
+}
+static int  fz_tear_hit(void)    { return fz_tw_hit; }
+static int  fz_tear_lost(void)   { return fz_tw_lost; }
+static int  fz_tear_events(void) { return fz_tw_events; }
+static void fz_tear_reset(void)  { fz_tw_hit = 0; }
+
+static void fz_tw_blob(const char *dir, const char *name, const void *p, size_t n) {
+    char path[512]; FILE *f;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    f = fopen(path, "wb");
+    if (!f) return;
+    if (n) fwrite(p, 1, n, f);
+    fclose(f);
+}
+
+static void fz_tw_dump(const FzBin *b, const float *soup, int ntris,
+                       const float *cam, int w, int h, int gt, int gr, int nt)
+{
+    char dir[256], path[512]; FILE *f; int i, nn;
+    snprintf(dir, sizeof dir, "/dev/shm/fzring/event_%d", fz_tw_events);
+    mkdir("/dev/shm/fzring", 0755);
+    mkdir(dir, 0755);
+    fz_tw_blob(dir, "soup.bin", soup, sizeof(float) * 9 * (size_t)ntris);
+    fz_tw_blob(dir, "cam.bin", cam, sizeof(float) * 32);
+    fz_tw_blob(dir, "stri.bin", b->stri, sizeof(FzStri) * (size_t)(b->stri_n > 0 ? b->stri_n : 0));
+    fz_tw_blob(dir, "off.bin", b->off, sizeof(int) * (size_t)(nt + 1));
+    nn = b->off ? b->off[nt] : 0;
+    if (nn > 0) fz_tw_blob(dir, "lst.bin", b->lst, sizeof(int) * (size_t)nn);
+    fz_tw_blob(dir, "cnt_now.bin", fz_tw_now, sizeof(int) * (size_t)nt);
+    fz_tw_blob(dir, "cnt_prev.bin", fz_tw_prev, sizeof(int) * (size_t)nt);
+    snprintf(path, sizeof path, "%s/ring.txt", dir);
+    f = fopen(path, "w");
+    if (f) {
+        for (i = 0; i < FZ_TW_RING; i++) {
+            FzTwRec *r = &fz_tw_ring[(fz_tw_wr + i) % FZ_TW_RING];
+            if (!r->frame) continue;
+            fprintf(f, "%d nstri=%d nn=%d lost=%d gained=%d hit=%d yaw=%.5f pitch=%.5f x=%.3f z=%.3f\n",
+                    r->frame, r->nstri, r->nn, r->lost, r->gained, r->hit,
+                    r->yaw, r->pitch, r->x, r->z);
+        }
+        fclose(f);
+    }
+    snprintf(path, sizeof path, "%s/meta.txt", dir);
+    f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "frame=%d w=%d h=%d gt=%d gr=%d nt=%d ntris=%d nstri=%d nn=%d lost=%d gained=%d\n",
+                fz_tw_frame, w, h, gt, gr, nt, ntris, b->stri_n, nn, fz_tw_lost, fz_tw_gained);
+        fclose(f);
+    }
+    fprintf(stderr, "TEARWATCH hit event=%d frame=%d lost=%d gained=%d nstri=%d yaw=%.5f\n",
+            fz_tw_events, fz_tw_frame, fz_tw_lost, fz_tw_gained, b->stri_n, fz_tw_yaw);
+}
+
+static void fz_tw_sample(const FzBin *b, const float *soup, int ntris,
+                        const float *cam, int w, int h, int gt, int gr)
+{
+    int nt = gt * gr, i, lost = 0, gained = 0, nn = 0;
+    double dyaw, dpitch, dpos;
+    fz_tw_frame++;
+    if (nt <= 0) return;
+    if (nt > fz_tw_cap) {
+        int *pv = (int *)realloc(fz_tw_prev, sizeof(int) * (size_t)nt);
+        int *nw = (int *)realloc(fz_tw_now, sizeof(int) * (size_t)nt);
+        if (!pv || !nw) { fz_tw_cap = 0; fz_tw_ready = 0; return; }
+        fz_tw_prev = pv; fz_tw_now = nw;
+        memset(fz_tw_prev, 0, sizeof(int) * (size_t)nt);
+        memset(fz_tw_now, 0, sizeof(int) * (size_t)nt);
+        fz_tw_cap = nt; fz_tw_ready = 0;
+    }
+    nn = (b->stri_n > 0 && b->off) ? b->off[nt] : 0;
+    for (i = 0; i < nt; i++) {
+        int c = (b->stri_n > 0 && b->off) ? (b->off[i + 1] - b->off[i]) : 0;
+        fz_tw_now[i] = c;
+        if (fz_tw_ready) {
+            if (fz_tw_prev[i] > 0 && c == 0) lost++;
+            else if (fz_tw_prev[i] == 0 && c > 0) gained++;
+        }
+    }
+    fz_tw_lost = lost; fz_tw_gained = gained;
+    fz_tw_nstri = b->stri_n; fz_tw_nn = nn;
+    dyaw = fabs((double)fz_tw_yaw - (double)fz_tw_pyaw);
+    if (dyaw > 3.14159265) dyaw = 6.28318531 - dyaw;
+    dpitch = fabs((double)fz_tw_pitch - (double)fz_tw_ppitch);
+    dpos = sqrt(((double)fz_tw_px - fz_tw_ppx) * ((double)fz_tw_px - fz_tw_ppx) +
+                ((double)fz_tw_pz - fz_tw_ppz) * ((double)fz_tw_pz - fz_tw_ppz));
+    {   FzTwRec *r = &fz_tw_ring[fz_tw_wr % FZ_TW_RING];
+        r->frame = fz_tw_frame; r->nstri = b->stri_n; r->nn = nn;
+        r->lost = lost; r->gained = gained; r->hit = 0;
+        r->yaw = fz_tw_yaw; r->pitch = fz_tw_pitch;
+        r->x = fz_tw_px; r->z = fz_tw_pz;
+        fz_tw_wr++; }
+    if (fz_tw_ready && !fz_tw_hit && fz_tw_ticked && lost >= 6 &&
+        dyaw < 0.0122 && dpitch < 0.0122 && dpos < 0.35) {
+        fz_tw_events++;
+        fz_tw_hit = 1;
+        fz_tw_ring[(fz_tw_wr - 1) % FZ_TW_RING].hit = 1;
+        fz_tw_dump(b, soup, ntris, cam, w, h, gt, gr, nt);
+    }
+    if (getenv("FZ_TEARWATCH") && (fz_tw_frame % 120) == 0)
+        fprintf(stderr, "tw frame=%d nt=%d nstri=%d nn=%d lost=%d gained=%d dyaw=%.4f\n",
+                fz_tw_frame, nt, b->stri_n, nn, lost, gained, dyaw);
+    memcpy(fz_tw_prev, fz_tw_now, sizeof(int) * (size_t)nt);
+    fz_tw_ready = 1;
+}
+
 static int fz_gt_project(FzBin *b, const float *soup, int ntris,
                          const float *cam, int w, int h,
                          const float *lm, int ortho, int res) {
@@ -6922,7 +7056,7 @@ static int fz_gt_project(FzBin *b, const float *soup, int ntris,
     }
 
     b->stri_n = nstri;
-    if (nstri == 0) return 0;
+    if (nstri == 0) { if (b == &fz_gt_main) fz_tw_sample(b, soup, ntris, cam, w, h, j->gt, j->gr); return 0; }
 
     { double _tb = fz_us_now(); fz_gt_t[6] = 0.0;
 
@@ -6986,6 +7120,7 @@ static int fz_gt_project(FzBin *b, const float *soup, int ntris,
         }
     }
     fz_gt_t[6] = fz_us_now() - _tb; }
+    if (b == &fz_gt_main) fz_tw_sample(b, soup, ntris, cam, w, h, j->gt, j->gr);
     return nstri;
 }
 
