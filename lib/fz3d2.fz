@@ -300,6 +300,11 @@ overt skeleton World {
 		// window and a camera - no body, no gravity, no keys.
 		my.shadows = false;
 		my.ao = false;
+		// hard shadow edges by default: one texel, no PCF box.  A 3x3 box on
+		// a hard edge is what makes the checkerboard zigzag.  Set
+		// w.ren.shadow_soft = 1 for a 2x2 bilinear edge (straight but
+		// anti-aliased), or 2 for the old 3x3 box.
+		my.ren.shadow_soft = 0;
 		my.post_on = false;
 		my.post_vig = 0.25;
 		my.post_contrast = 1.05;
@@ -1140,7 +1145,8 @@ overt skeleton World {
 			my.gpu_fill_cam();
 			gpu_soup_cam(my.gcam);
 			gpu_shadow(my.shadows ? 1 : 0, my.ren.shadow_res,
-				my.ren.shadow_strength, my.ren.shadow_bias);
+				my.ren.shadow_strength, my.ren.shadow_bias,
+				my.ren.shadow_soft);
 			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius);
 			for (exists int gi = 0; gi < my.boxes.len; gi++) {
 				if (!my.boxes[gi].visible) { continue; }

@@ -1545,9 +1545,45 @@ overt skeleton Renderer {
 		exists float fres = to_float(res);
 		exists int ix = to_int((su * 0.5 + 0.5) * fres);
 		exists int iy = to_int((sv * 0.5 + 0.5) * fres);
-		exists int rad = my.shadow_soft;
-		if (rad < 0) { rad = 0; }
-		if (rad > 3) { rad = 3; }
+		exists int mode = my.shadow_soft;
+		if (mode < 0) { mode = 0; }
+		if (mode > 3) { mode = 3; }
+
+		// mode 0: one texel, hard edge.  mode 1: 2x2 bilinear - the edge is
+		// still a straight line, just anti-aliased, and a bilinear filter has
+		// no checkerboard like a box does.  mode 2/3: 3x3 / 5x5 box.
+		if (mode == 0) {
+			exists float thresh0 = sd + my.shadow_bias;
+			if (my.shadow_buf[iy * res + ix] > thresh0) { return 0.0; }
+			return 1.0;
+		}
+		if (mode == 1) {
+			// Bilinear: sample the four texels around the sub-texel position.
+			// Depth slack grows with the footprint so a sloped face does not
+			// shadow itself through its own neighbours.
+			exists float fx = (su * 0.5 + 0.5) * fres - 0.5;
+			exists float fy = (sv * 0.5 + 0.5) * fres - 0.5;
+			exists int bx = to_int(fx);
+			exists int by = to_int(fy);
+			exists float tx = fx - to_float(bx);
+			exists float ty = fy - to_float(by);
+			if (tx < 0.0) { tx = 0.0; }
+			if (ty < 0.0) { ty = 0.0; }
+			exists float wx0 = 1.0 - tx;
+			exists float wy0 = 1.0 - ty;
+			exists float thresh1 = sd + my.shadow_bias + my.sh_texel;
+			exists float lit = 0.0;
+			exists int sx0 = bx;      if (sx0 < 0) { sx0 = 0; } if (sx0 >= res) { sx0 = res - 1; }
+			exists int sx1 = bx + 1;  if (sx1 < 0) { sx1 = 0; } if (sx1 >= res) { sx1 = res - 1; }
+			exists int sy0 = by;      if (sy0 < 0) { sy0 = 0; } if (sy0 >= res) { sy0 = res - 1; }
+			exists int sy1 = by + 1;  if (sy1 < 0) { sy1 = 0; } if (sy1 >= res) { sy1 = res - 1; }
+			if (my.shadow_buf[sy0 * res + sx0] <= thresh1) { lit = lit + wx0 * wy0; }
+			if (my.shadow_buf[sy0 * res + sx1] <= thresh1) { lit = lit + tx * wy0; }
+			if (my.shadow_buf[sy1 * res + sx0] <= thresh1) { lit = lit + wx0 * ty; }
+			if (my.shadow_buf[sy1 * res + sx1] <= thresh1) { lit = lit + tx * ty; }
+			return lit;
+		}
+		exists int rad = mode - 1;
 
 		// A filtered lookup has to tolerate the filter radius in depth as well
 		// as the base bias, or the neighbouring texels of a sloped face read

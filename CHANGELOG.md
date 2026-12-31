@@ -1,3 +1,22 @@
+## 7.8.3
+
+* **`shadow_soft` did nothing on the GPU path, and its modes meant different
+  things on the two paths.** The OpenCL `fz_shadow()` hardcoded a 3x3 PCF box -
+  9 texel compares averaged - so every GPU shadow edge came out as a checkerboard
+  lattice instead of a line. The CPU `shadow_at()` treated `shadow_soft` as a
+  plain radius (`1` = 3x3, `2` = 5x5, `3` = 7x7) while the README claimed `1` was
+  a 4-tap bilinear.
+* `fz_shadow()` now takes a `soft` mode and both paths agree: **0 = one texel
+  (hard), 1 = 2x2 bilinear (4 taps), 2 = 3x3 box, 3 = 5x5 box.** `fz_gpu_shadow()`
+  takes it as a fifth argument; `gpu_shadow()` in flowerzzz accepts 4 or 5 args
+  (defaults to 2, so existing callers are unchanged). `fz3d2` passes
+  `w.ren.shadow_soft` through.
+* `fz3d2`'s `World` now defaults `shadow_soft` to `0`. Hard is one depth compare
+  instead of nine and is the straight, sharp edge; `1` if you want it
+  anti-aliased as well.
+* README: the `shadow_soft` row and the soft-shadow paragraph corrected, plus a
+  note that a zigzagged edge means a box filter.
+
 ## 7.8.2
 
 * **A `metal` or `bytes` field in a skeleton leaked when the skeleton was freed.**

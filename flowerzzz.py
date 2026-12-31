@@ -3194,9 +3194,10 @@ class Compiler:
             return ('', ('void',), None)
 
         if nm in ('gpu_shadow', 'gpu_ao'):
-            if nm == 'gpu_shadow' and len(args) != 4:
-                raise FzError('gpu_shadow takes on, res, strength and bias', ln,
-                              help='`gpu_shadow(1, 1024, 0.55, 0.0025)`')
+            if nm == 'gpu_shadow' and len(args) not in (4, 5):
+                raise FzError('gpu_shadow takes on, res, strength, bias and '
+                              'optionally soft', ln,
+                              help='`gpu_shadow(1, 1024, 0.55, 0.0025, 0)`')
             if nm == 'gpu_ao' and len(args) != 3:
                 raise FzError('gpu_ao takes on, strength and radius', ln,
                               help='`gpu_ao(1, 0.30, 1.0)`')
@@ -3206,8 +3207,9 @@ class Compiler:
                 self.need(c, a)
                 parts.append('(double)(%s)' % c)
             if nm == 'gpu_shadow':
-                self.emit('fz_gpu_shadow((int)(%s), (int)(%s), %s, %s);'
-                          % (parts[0], parts[1], parts[2], parts[3]))
+                soft = parts[4] if len(parts) > 4 else '2.0'
+                self.emit('fz_gpu_shadow((int)(%s), (int)(%s), %s, %s, %s);'
+                          % (parts[0], parts[1], parts[2], parts[3], soft))
             else:
                 self.emit('fz_gpu_ao((int)(%s), %s, %s);'
                           % (parts[0], parts[1], parts[2]))

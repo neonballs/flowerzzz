@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **7.8.2**.  See `CHANGELOG.md` for what landed when.
+Current version: **7.8.3**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -1758,7 +1758,7 @@ The knobs are on the renderer:
 | field | default | what |
 | --- | --- | --- |
 | `w.ren.shadow_res` | 512 | shadow map edge in texels |
-| `w.ren.shadow_soft` | 1 | 0 hard, 1 = bilinear 4-tap, 2 = 3x3, 3 = 5x5 |
+| `w.ren.shadow_soft` | 1 | 0 = 1 texel (hard), 1 = 2x2 bilinear (4 taps), 2 = 3x3 box (9 taps), 3 = 5x5 box (25 taps). Same meaning on the CPU and GPU paths |
 | `w.ren.shadow_bias` | 0.012 | depth slack, world units |
 | `w.ren.shadow_offset` | 0.0 | push the caster out along its normal, in texels |
 | `w.ren.shadow_strength` | 0.7 | how dark a full shadow gets |
@@ -1776,10 +1776,17 @@ shadowing itself, so `shadow_offset` is `0` by default. It is still there if a
 face keeps self-shadowing: each sample point is then pushed out along its own
 normal by `shadow_offset` texels.
 
-Soft shadows evaluate the map on a half-resolution grid and interpolate; with
-`shadow_soft = 0` the grid is skipped and the map is read per pixel in the same
-pass as the shading, so a hard shadow edge is one pixel wide instead of a 2x2
-block.
+`shadow_soft` picks the filter. On the CPU path a soft mode evaluates the map on
+a half-resolution grid and interpolates; with `shadow_soft = 0` the grid is
+skipped and the map is read per pixel in the same pass as the shading, so a hard
+shadow edge is one pixel wide instead of a 2x2 block. On the GPU path the kernel
+does the same four modes inline: 0 is a single depth compare, 1 is a 2x2
+bilinear, 2 and 3 are 3x3 and 5x5 box averages.
+
+**If a shadow edge looks zigzagged, you are on a box filter.** A 3x3 box over a
+hard edge gives a checkerboard lattice, not softness. `shadow_soft = 1` (bilinear)
+is a straight, anti-aliased edge for 4 taps; `0` is the cheapest and sharpest, one
+texel. `fz3d2`'s `World` defaults to `0`; a bare `Renderer` defaults to `1`.
 
 The map is rebuilt in `show()` from every visible box and prop, centred on the
 scene's bounding box, so a mesh added mid-run is shadowed on the next frame with

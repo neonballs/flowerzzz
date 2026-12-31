@@ -5243,7 +5243,7 @@ typedef struct {
 
 static FzBin fz_gt_main, fz_gt_shad;
 
-static int   fz_gt_sh_on = 0, fz_gt_sh_res = 1024;
+static int   fz_gt_sh_on = 0, fz_gt_sh_res = 1024, fz_gt_sh_soft = 2;
 static float fz_gt_sh_str = 0.55f, fz_gt_sh_bias = 0.0025f;
 static int   fz_gt_ao_on = 0;
 static float fz_gt_ao_str = 0.30f, fz_gt_ao_rad = 1.0f;
@@ -5298,23 +5298,51 @@ static const char *FZ_GT_SRC =
 "}\n"
 "static inline float fz_shadow(__global const float *shd, int shres,\n"
 "                            float wx, float wy, float wz,\n"
-"                            __global const float *LM, float bias)\n"
+"                            __global const float *LM, float bias, int soft)\n"
 "{\n"
 "    float sx = LM[0] * wx + LM[1] * wy + LM[2] * wz + LM[3];\n"
 "    float sy = LM[4] * wx + LM[5] * wy + LM[6] * wz + LM[7];\n"
 "    float sd = LM[8] * wx + LM[9] * wy + LM[10] * wz + LM[11];\n"
 "    if (sx <= 0.0f || sx >= 1.0f || sy <= 0.0f || sy >= 1.0f) return 1;\n"
+"    if (soft <= 0) {\n"
+"        int cx = (int)(sx * (float)shres);\n"
+"        int cy = (int)(sy * (float)shres);\n"
+"        if (cx < 0) cx = 0; if (cx >= shres) cx = shres - 1;\n"
+"        if (cy < 0) cy = 0; if (cy >= shres) cy = shres - 1;\n"
+"        return (sd - bias <= shd[cy * shres + cx]) ? 1.0f : 0.0f;\n"
+"    }\n"
+"    if (soft == 1) {\n"
+"        float fx = sx * (float)shres - 0.5f;\n"
+"        float fy = sy * (float)shres - 0.5f;\n"
+"        int x0 = (int)floor(fx), y0 = (int)floor(fy);\n"
+"        float tx = fx - (float)x0, ty = fy - (float)y0;\n"
+"        float wx0 = 1.0f - tx, wy0 = 1.0f - ty;\n"
+"        int x1 = x0 + 1, y1 = y0 + 1;\n"
+"        if (x0 < 0) x0 = 0; if (x0 >= shres) x0 = shres - 1;\n"
+"        if (x1 < 0) x1 = 0; if (x1 >= shres) x1 = shres - 1;\n"
+"        if (y0 < 0) y0 = 0; if (y0 >= shres) y0 = shres - 1;\n"
+"        if (y1 < 0) y1 = 0; if (y1 >= shres) y1 = shres - 1;\n"
+"        float lit = 0.0f;\n"
+"        if (sd - bias <= shd[y0 * shres + x0]) lit += wx0 * wy0;\n"
+"        if (sd - bias <= shd[y0 * shres + x1]) lit += tx * wy0;\n"
+"        if (sd - bias <= shd[y1 * shres + x0]) lit += wx0 * ty;\n"
+"        if (sd - bias <= shd[y1 * shres + x1]) lit += tx * ty;\n"
+"        return lit;\n"
+"    }\n"
+"    int rad = (soft > 3) ? 2 : soft - 1;\n"
 "    int cx = (int)(sx * (float)shres);\n"
 "    int cy = (int)(sy * (float)shres);\n"
 "    float lit = 0.0f;\n"
-"    for (int dy = -1; dy <= 1; dy++) {\n"
+"    float taps = 0.0f;\n"
+"    for (int dy = -rad; dy <= rad; dy++) {\n"
 "        int yy = cy + dy; if (yy < 0) yy = 0; if (yy >= shres) yy = shres - 1;\n"
-"        for (int dx = -1; dx <= 1; dx++) {\n"
+"        for (int dx = -rad; dx <= rad; dx++) {\n"
 "            int xx = cx + dx; if (xx < 0) xx = 0; if (xx >= shres) xx = shres - 1;\n"
 "            if (sd - bias <= shd[yy * shres + xx]) lit += 1.0f;\n"
+"            taps += 1.0f;\n"
 "        }\n"
 "    }\n"
-"    return lit * (1.0f / 9.0f);\n"
+"    return lit / taps;\n"
 "}\n"
 "__kernel void fz_tile_raster(__global const Stri *S,\n"
 "                             __global const int *off,\n"
@@ -5331,7 +5359,8 @@ static const char *FZ_GT_SRC =
 "                             float gndr, float gndg, float gndb,\n"
 "                             __global const float *shd,\n"
 "                             __global const float *LM,\n"
-"                             int shres, float shstr, float shbias, int shon)\n"
+"                             int shres, float shstr, float shbias, int shon,\n"
+"                             int shsoft)\n"
 "{\n"
 "    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
 "    if (px >= w || py >= h) return;\n"
@@ -5357,7 +5386,7 @@ static const char *FZ_GT_SRC =
 "            float wx = camx + rgx * (u * z) + upx * (v * z) + fwx * z;\n"
 "            float wy = camy + rgy * (u * z) + upy * (v * z) + fwy * z;\n"
 "            float wz = camz + rgz * (u * z) + upz * (v * z) + fwz * z;\n"
-"            float lit = fz_shadow(shd, shres, wx, wy, wz, LM, shbias);\n"
+"            float lit = fz_shadow(shd, shres, wx, wy, wz, LM, shbias, shsoft);\n"
 "            float k = 1.0f - shstr * (1.0f - lit);\n"
 "            r *= k; g *= k; b *= k;\n"
 "        }\n"
@@ -6094,6 +6123,8 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &shstr);
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &shbias);
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &shon);
+        { int shsoft = fz_gt_sh_soft;
+          fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &shsoft); }
 
         gsz[0] = (size_t)w; gsz[1] = (size_t)h;
         e = fz_cl_EnqueueNDRange(fz_cl_q, k, 2, NULL, gsz, NULL, 0, NULL, NULL);
@@ -6122,13 +6153,15 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
     }
 }
 
-static void fz_gpu_shadow(int on, int res, double strength, double bias) {
+static void fz_gpu_shadow(int on, int res, double strength, double bias,
+                         double soft) {
     fz_gt_sh_on = on ? 1 : 0;
     if (res < 64) res = 64;
     if (res > 4096) res = 4096;
     fz_gt_sh_res = res;
     fz_gt_sh_str = (float)strength;
     fz_gt_sh_bias = (float)bias;
+    fz_gt_sh_soft = soft < 0.0 ? 0 : (soft > 2.0 ? 2 : (int)soft);
 }
 
 static int fz_gpu_available(void) {
