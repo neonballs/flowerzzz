@@ -1,0 +1,91 @@
+// gpu3d_demo.fz - a GPU ray-cast scene you can walk around.
+//
+// fz3d draws triangles on the CPU.  This demo renders the same kind of scene
+// with fz3dgpu: one thread per pixel on the Arc, one kernel launch per frame.
+//
+//   fz examples/gpu3d_demo.fz --gfx --run
+//
+// Arrows or WASD: move.  Q / E: turn.  Space / Shift: up and down.  Esc: quit.
+
+use "fz3dgpu.fz";
+
+overt held(int code) : bool {
+	return gfx_key_down(code) != 0;
+}
+
+overt main() : void {
+	exists TriSoup soup = new TriSoup();
+	soup.add_floor(60.0, 1.0, 84, 92, 104);
+
+	// a grid of coloured pillars, each with a warm block on top
+	exists int i = 0;
+	while (i < 25) {
+		exists int gx = i % 5;
+		exists int gz = i / 5;
+		exists float x = to_float(gx - 2) * 3.2;
+		exists float z = to_float(gz - 2) * 3.2;
+		exists float h = 1.0 + to_float((i * 7) % 5) * 0.6;
+		soup.add_box(x, h * 0.5, z, 1.1, h, 1.1,
+		             70 + gx * 30, 90 + gz * 25, 150 - (gx + gz) * 14);
+		soup.add_box(x, h + 0.35, z, 0.55, 0.7, 0.55, 240, 200, 90);
+		i = i + 1;
+	}
+	// a low wall so the shadows have something to fall across
+	soup.add_box(0.0, 0.6, -9.0, 14.0, 1.2, 0.5, 190, 90, 80);
+	soup.add_box(-9.0, 0.6, 0.0, 0.5, 1.2, 14.0, 190, 90, 80);
+
+	exists GpuView view = new GpuView(960, 540, soup);
+	exists Camera3D cam = new Camera3D(0.0, 2.4, -11.0);
+	cam.yaw = 0.0;
+	cam.pitch = 0.12;
+	view.set_light(0.45, 0.80, -0.40);
+
+	if (view.open() == 0) {
+		print("could not open a window");
+		free(view);
+		return;
+	}
+
+	// optional: --frames N runs N frames and exits, for headless smoke tests
+	exists int limit = 0;
+	exists string[] av = args();
+	exists int ai = 0;
+	while (ai + 1 < av.len) {
+		if (av[ai] == "--frames") { limit = to_int(av[ai + 1]); }
+		ai = ai + 1;
+	}
+
+	exists int last = gfx_now();
+	exists int frame = 0;
+	exists float t = 0.0;
+	while (view.tick()) {
+		frame = frame + 1;
+		if (limit > 0 && frame > limit) { break; }
+		exists int now = gfx_now();
+		exists float dt = to_float(now - last) / 1000.0;
+		last = now;
+		if (dt > 0.1) { dt = 0.1; }
+		t = t + dt;
+
+		// --- movement: the same yaw/pitch the camera already uses
+		exists float sp = 6.0 * dt;
+		if (held(1073741904) || held(97)) { cam.yaw = cam.yaw - 1.8 * dt; }
+		if (held(1073741903) || held(100)) { cam.yaw = cam.yaw + 1.8 * dt; }
+		if (held(1073741906) || held(119)) {
+			cam.x = cam.x + sin(cam.yaw) * sp;
+			cam.z = cam.z + cos(cam.yaw) * sp;
+		}
+		if (held(1073741905) || held(115)) {
+			cam.x = cam.x - sin(cam.yaw) * sp;
+			cam.z = cam.z - cos(cam.yaw) * sp;
+		}
+		if (held(32)) { cam.y = cam.y + sp; }
+		if (held(1073742049)) { cam.y = cam.y - sp; }
+		if (cam.y < 0.4) { cam.y = 0.4; }
+
+		view.render(cam, 70.0);
+		view.blit();
+	}
+	view.close();
+	free(view);
+}

@@ -2233,7 +2233,9 @@ FSTDLIB = {
 
 # blacksmith: the GPU builtins. Kept out of STDLIB because forge() has to
 # generate a kernel from a procedure you wrote, which a C template cannot do.
-METAL_BUILTINS = ('metal_of', 'forge', 'thaw', 'thaw_int', 'thaw_i64',
+METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit',
+                  'gpu_frame',
+                  'thaw', 'thaw_int', 'thaw_i64',
                   'thaw_float', 'metal_len', 'metal_device')
 
 # task builtins: real builtins, but a task handle is a compiler-only type, so
@@ -2249,24 +2251,28 @@ TASK_BUILTINS = ('send_off', 'is_done', 'wait_any')
 # a kernel that reaches for one gets a compile error, not a build log.
 # 64-bit division is absent too - Intel's driver miscompiles it rather than
 # refusing it, so the compiler refuses on its behalf.
+# Each shim carries its own types.  They used to be templated on the kernel's
+# element type, which broke the moment a kernel returned int and still did
+# float arithmetic - the fz_fsqrt of an int kernel came out as
+# `int fz_fsqrt(int v) { return sqrt(v); }` and OpenCL has no sqrt(int).
 FZ_DEVICE_SHIMS = {
-    'fz_div': '%(T)s fz_div(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+    'fz_div': 'int fz_div(int a, int b, __constant char *f, int ln) {\n'
               '    (void)f; (void)ln;\n'
               '    return b == 0 ? 0 : a / b;   /* no panic mid-kernel */\n}',
-    'fz_mod': '%(T)s fz_mod(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+    'fz_mod': 'int fz_mod(int a, int b, __constant char *f, int ln) {\n'
               '    (void)f; (void)ln;\n'
-              '    return b == 0 ? 0 : a %% b;\n}',
-    'fz_fdiv': '%(T)s fz_fdiv(%(T)s a, %(T)s b, __constant char *f, int ln) {\n'
+              '    return b == 0 ? 0 : a % b;\n}',
+    'fz_fdiv': 'float fz_fdiv(float a, float b, __constant char *f, int ln) {\n'
                '    (void)f; (void)ln;\n'
                '    return b == 0.0f ? 0.0f : a / b;\n}',
-    'fz_fsqrt': '%(T)s fz_fsqrt(%(T)s v, __constant char *f, int ln) {\n'
+    'fz_fsqrt': 'float fz_fsqrt(float v, __constant char *f, int ln) {\n'
                 '    (void)f; (void)ln;\n'
                 '    return sqrt(v);\n}',
-    'fz_fpow': '%(T)s fz_fpow(%(T)s a, %(T)s b) { return pow(a, b); }',
-    'fz_fabs': '%(T)s fz_fabs(%(T)s v) { return v < 0.0f ? -v : v; }',
-    'fz_fmin': '%(T)s fz_fmin(%(T)s a, %(T)s b) { return a < b ? a : b; }',
-    'fz_fmax': '%(T)s fz_fmax(%(T)s a, %(T)s b) { return a > b ? a : b; }',
-    'fz_fclamp': '%(T)s fz_fclamp(%(T)s v, %(T)s lo, %(T)s hi) {\n'
+    'fz_fpow': 'float fz_fpow(float a, float b) { return pow(a, b); }',
+    'fz_fabs': 'float fz_fabs(float v) { return v < 0.0f ? -v : v; }',
+    'fz_fmin': 'float fz_fmin(float a, float b) { return a < b ? a : b; }',
+    'fz_fmax': 'float fz_fmax(float a, float b) { return a > b ? a : b; }',
+    'fz_fclamp': 'float fz_fclamp(float v, float lo, float hi) {\n'
                  '    if (v < lo) return lo;\n'
                  '    if (v > hi) return hi;\n'
                  '    return v;\n}',
@@ -2279,7 +2285,7 @@ FZ_DEVICE_SHIMS = {
     # toroidal guard: flow fields, wrap-around grids
     'fz_wrap_idx': 'int fz_wrap_idx(int i, int n) {\n'
                    '    if (n <= 0) return 0;\n'
-                   '    int r = i %% n;\n'
+                   '    int r = i % n;\n'
                    '    return r < 0 ? r + n : r;\n}',
 }
 
@@ -2916,12 +2922,80 @@ class Compiler:
                            kn, self.fn[pn]['cname'][3:], pt, kinds))))
         return out
 
+    def dev_gather(self, lines, n, pn, gnames):
+        """Rewrite one procedure's device C so gather arrays become plain
+        __global const pointers.
+
+        The host build spells an array parameter `FzFloatArr * v_tris` and every
+        read `v_tris->d[fz_check_index(i, v_tris->len, "f", 3)]`.  On the GPU
+        the parameter IS the buffer, so both collapse: the decl becomes
+        `__global const float * v_tris` and the read becomes `v_tris[i]`.  The
+        length is only in scope inside the kernel's own procedure, where the
+        runtime supplies it as fz_gN_len.
+        """
+        if not gnames:
+            return lines
+        out = []
+        for ln2 in lines:
+            for name, gidx in gnames:
+                if name + '->d[' in ln2 or name + '->len' in ln2:
+                    if n != pn and name + '->len' in ln2:
+                        raise FzError(
+                            "'%s' asks for the length of '%s' on the GPU, and only "
+                            "the kernel itself is told it" % (n, name[2:]),
+                            self.fn[n]['line'],
+                            help='pass the count as an int parameter, or do the '
+                                 'looping in the procedure you forge')
+                    ln2 = self._dev_unwrap(ln2, name)
+                    if name + '->len' in ln2:
+                        ln2 = ln2.replace(name + '->len', 'fz_g%d_len' % gidx)
+                    ln2 = ln2.replace(name + '->d[', name + '[')
+                for arr, t in (('FzFloatArr', 'float'), ('FzIntArr', 'int'),
+                               ('FzI64Arr', 'long long')):
+                    decl = '%s * %s' % (arr, name)
+                    if decl in ln2:
+                        ln2 = ln2.replace(decl, '__global const %s * %s' % (t, name))
+            out.append(ln2)
+        return out
+
+    @staticmethod
+    def _dev_unwrap(line, name):
+        """`name->d[fz_check_index(IDX, name->len, "file", 3)]` -> `name[IDX]`"""
+        key = name + '->d[fz_check_index('
+        out, i = [], 0
+        while True:
+            j = line.find(key, i)
+            if j < 0:
+                out.append(line[i:])
+                break
+            out.append(line[i:j])
+            k = j + len(key)
+            depth, first_end = 1, -1
+            while k < len(line):
+                ch = line[k]
+                if ch == '(':
+                    depth += 1
+                elif ch == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif ch == ',' and depth == 1 and first_end < 0:
+                    first_end = k
+                k += 1
+            idx = line[j + len(key):first_end if first_end > 0 else k].strip()
+            out.append('%s[%s]' % (name, idx))
+            i = k + 1
+            if i < len(line) and line[i] == ']':
+                i += 1
+        return ''.join(out)
+
     def kernel_source(self, kn, pn, pt, kinds):
         """The OpenCL C for one kernel: the procedure you wrote, verbatim, plus
         a __kernel that runs it once per element.
 
         kinds is one entry per parameter of the procedure:
           ('m',)          a metal - the kernel hands over one element of it
+          ('g', 'float')  a gather metal - the whole array, read by index
           ('s', 'float')  a scalar argument, passed as a kernel argument
           ('i',)          the element index fz_i - the procedure's own position
         """
@@ -2945,6 +3019,9 @@ class Compiler:
                 callee = full[3:]
                 if callee in self.proc_src:
                     walk(callee)
+                elif full == 'fz_check_index':
+                    pass    # the bounds check is host bookkeeping; a gather
+                            # parameter's read is rewritten to a bare subscript
                 elif full in FZ_DEVICE_SHIMS:
                     if full not in shims:
                         shims.append(full)
@@ -2967,18 +3044,32 @@ class Compiler:
 
         walk(pn)
         elemc = {'int': 'int', 'int64': 'long long', 'float': 'float'}[pt[0]]
+
+        # A gather parameter is a whole array handed to the kernel rather than
+        # one element of it.  On the host it is an Fz<Kind>Arr *; on the device
+        # it becomes a plain __global const pointer, and every checked index
+        # into it drops to a bare subscript.  The length arrives as fz_gN_len.
+        gnames = []
+        gi = 0
+        for idx, k in enumerate(kinds):
+            if k[0] == 'g':
+                gnames.append(('v_' + self.fn[pn]['params'][idx][1], gi))
+                gi += 1
+
         o = []
         for sh in shims:
-            o.append(FZ_DEVICE_SHIMS[sh] % {'T': elemc})
+            o.append(FZ_DEVICE_SHIMS[sh])
         for n in order:
             lines = list(self.proc_src[n])
             if lines[0].startswith('static '):
                 lines[0] = lines[0][7:]
-            if pt[0] == 'float':
-                # the host spells fz's float as C double; the device has no fp64,
-                # and every literal the host wrote as 3.5 is a double in OpenCL C
-                lines = [FZ_FLOAT_LIT.sub(r'\1f', re.sub(r'\bdouble\b', 'float', ln2))
-                         for ln2 in lines]
+            # the host spells fz's float as C double; the device has no fp64,
+            # and every literal the host wrote as 3.5 is a double in OpenCL C.
+            # This is not conditional on the return type: an int kernel that
+            # does any float arithmetic at all needs it just as much.
+            lines = [FZ_FLOAT_LIT.sub(r'\1f', re.sub(r'\bdouble\b', 'float', ln2))
+                     for ln2 in lines]
+            lines = self.dev_gather(lines, n, pn, gnames)
             o.extend(lines)
             o.append('')
         sigs, calls, mi, si = [], [], 0, 0
@@ -2986,6 +3077,12 @@ class Compiler:
             if k[0] == 'm':
                 sigs.append('__global const %s *fz_a%d' % (elemc, mi))
                 calls.append('fz_a%d[fz_i]' % mi)
+                mi += 1
+            elif k[0] == 'g':
+                gt = {'int': 'int', 'int64': 'long long', 'float': 'float'}[k[1]]
+                sigs.append('__global const %s *fz_g%d' % (gt, mi))
+                sigs.append('int fz_g%d_len' % mi)
+                calls.append('fz_g%d' % mi)
                 mi += 1
             elif k[0] == 's':
                 sc = {'int': 'int', 'int64': 'long long', 'float': 'float'}[k[1]]
@@ -3012,6 +3109,86 @@ class Compiler:
             if args:
                 raise FzError('metal_device() takes no arguments', ln)
             return self.hold('fz_metal_device_str()', ('string',))
+
+        if nm == 'metal_alloc':
+            if len(args) != 2:
+                raise FzError('metal_alloc takes a count and an element kind',
+                              ln, help='`metal_alloc(960 * 540, "int")`')
+            c, t, _ = self.expr(args[0], env)
+            self.need(c, args[0])
+            if t != ('int',):
+                raise FzError('metal_alloc wants an int count, not %s' % tname(t), ln)
+            if args[1].get('t') != 'Str':
+                raise FzError('metal_alloc wants "int", "int64" or "float" as its '
+                              'element kind', ln)
+            kind = args[1]['v']
+            if kind not in ('int', 'int64', 'float'):
+                raise FzError('metal_alloc wants "int", "int64" or "float", not '
+                              '"%s"' % kind, ln)
+            tv = self.newtmp('metal')
+            self.emit('FzMetal *%s = fz_metal_alloc(%s, %s);'
+                      % (tv, c, {'int': 'FZ_MT_INT', 'int64': 'FZ_MT_I64',
+                                 'float': 'FZ_MT_FLOAT'}[kind]))
+            self.add_temp(tv, ('metal',))
+            return (tv, ('metal',), tv)
+
+        if nm == 'metal_blit':
+            if len(args) != 3:
+                raise FzError('metal_blit takes a metal, a width and a height', ln,
+                              help='`metal_blit(fb, 960, 540)`')
+            m, mt, _ = self.expr(args[0], env)
+            self.need(m, args[0])
+            if mt != ('metal',):
+                raise FzError('metal_blit wants a metal, not %s' % tname(mt), ln)
+            w, wt, _ = self.expr(args[1], env)
+            self.need(w, args[1])
+            h, ht, _ = self.expr(args[2], env)
+            self.need(h, args[2])
+            if wt != ('int',) or ht != ('int',):
+                raise FzError('metal_blit wants int width and height', ln)
+            self.emit('fz_gfx_blit_metal(%s, %s, %s);' % (m, w, h))
+            return ('', ('void',), None)
+
+        if nm == 'gpu_frame':
+            if len(args) != 6:
+                raise FzError('gpu_frame takes a framebuffer metal, a float[] '
+                              'triangle soup, a triangle count, a width, a height '
+                              'and a cam[]', ln,
+                              help='`gpu_frame(fb, soup, ntris, 960, 540, cam)`',
+                              notes=['the soup is 12 floats a triangle: three '
+                                     'vertex positions then an rgb colour',
+                                     'cam[] is the 24 floats documented next to '
+                                     'fz_gpu_frame in fz_runtime.h'])
+            fb, fbt, _ = self.expr(args[0], env)
+            self.need(fb, args[0])
+            if fbt != ('metal',):
+                raise FzError('gpu_frame wants the framebuffer metal first, not %s'
+                              % tname(fbt), ln)
+            sp, spt, _ = self.expr(args[1], env)
+            self.need(sp, args[1])
+            if spt != ('array', ('float',)):
+                raise FzError('gpu_frame wants a float[] triangle soup, not %s'
+                              % tname(spt), ln,
+                              help='`exists float[] soup = [];` then push() into it')
+            nt, ntt, _ = self.expr(args[2], env)
+            self.need(nt, args[2])
+            if ntt != ('int',):
+                raise FzError('gpu_frame wants an int triangle count, not %s'
+                              % tname(ntt), ln)
+            w, wt, _ = self.expr(args[3], env)
+            self.need(w, args[3])
+            h, ht, _ = self.expr(args[4], env)
+            self.need(h, args[4])
+            if wt != ('int',) or ht != ('int',):
+                raise FzError('gpu_frame wants int width and height', ln)
+            cm, cmt, _ = self.expr(args[5], env)
+            self.need(cm, args[5])
+            if cmt != ('array', ('float',)):
+                raise FzError('gpu_frame wants a float[] cam of 24 floats, not %s'
+                              % tname(cmt), ln)
+            self.emit('fz_gpu_frame(%s, %s, %s, %s, %s, %s, "%s", %d);'
+                      % (fb, sp, nt, w, h, cm, self.srcname(), node['line']))
+            return ('', ('void',), None)
 
         if nm == 'metal_of':
             if len(args) != 1:
@@ -3085,24 +3262,71 @@ class Compiler:
         self.vis_ok(f, 'procedure', ln)
         if self.is_generic(f):
             raise FzError("'%s' is generic - forge needs a concrete procedure" % pn, ln)
+        into_c = None
+        if nm == 'forge_into':
+            if len(args) < 3:
+                raise FzError('forge_into takes the kernel, the metal to write '
+                              'into, then the arguments', ln,
+                              help='`forge_into(shade, fb, 960 * 540, tris, ...)`')
+            ic, it, _ = self.expr(args[1], env)
+            self.need(ic, args[1])
+            if it != ('metal',):
+                raise FzError('forge_into wants a metal to write into, not %s'
+                              % tname(it), ln)
+            into_c = ic
+            args = [args[0]] + args[2:]
         na, np = len(args) - 1, len(f['params'])
         pt = f['ret']
         if pt not in (('int',), ('int64',), ('float',)):
             raise FzError("a kernel works one number at a time, so '%s' must return "
                           "int, int64 or float - not %s" % (pn, tname(pt)), ln,
                           help='`proc square(int x) -> int`')
-        if na not in (np, np - 1):
+        # forge(proc, n, ...) names the work-item count itself.  It is the only
+        # way to run a kernel that has no map metal - a per-pixel renderer, say.
+        if na not in (np, np - 1, np + 1):
             raise FzError("'%s' takes %d parameter(s), so forge needs %d argument(s) "
                           "- or %d, leaving the last one to be the element index"
                           % (pn, np, np, np - 1), ln,
                           help='`forge(square, m)` for `proc square(int x) -> int`')
-        ms, ss, kinds = [], [], []
+        # The first argument decides whether a count is present: it can only be
+        # one when the procedure does not take an int first.
+        c0, t0, _ = self.expr(args[1], env)
+        self.need(c0, args[1])
+        counted = (na == np + 1) or (na == np and t0 == ('int',)
+                                     and f['params'][0][0] != ('int',))
+        if counted:
+            if t0 != ('int',):
+                raise FzError("forge takes the element count as an int, not %s"
+                              % tname(t0), ln,
+                              help='`forge(shade, 960 * 540, tris, ...)`')
+            nfixed = c0
+            na -= 1
+        else:
+            nfixed = '0'
+        ms, gathers, ss, kinds, kargs = [], [], [], [], []
         for i in range(na):
-            a = args[1 + i]
-            c, t, tmp = self.expr(a, env)
-            self.need(c, a)
+            if i == 0 and not counted:
+                c, t = c0, t0
+            else:
+                a = args[1 + (1 if counted else 0) + i]
+                c, t, tmp = self.expr(a, env)
+                self.need(c, a)
             pty = f['params'][i][0]
-            if t == ('metal',):
+            if pty[0] == 'array':
+                # the whole array, read by index from inside the kernel
+                if t != ('metal',):
+                    raise FzError("'%s' parameter %d is %s, and a gather parameter "
+                                  "wants that whole array on the GPU - hand it a "
+                                  "metal" % (pn, i + 1, tname(pty)), ln,
+                                  help='`forge(shade, metal_of(tris), ...)`')
+                if pty[1] not in (('int',), ('int64',), ('float',)):
+                    raise FzError("a gather parameter has to be int[], int64[] or "
+                                  "float[] - '%s' parameter %d is %s"
+                                  % (pn, i + 1, tname(pty)), ln)
+                kinds.append(('g', pty[1][0]))
+                gathers.append(c)
+                kargs.append('{ 1, %s, 0.0, 0 }' % c)
+            elif t == ('metal',):
                 if pty != pt:
                     raise FzError("'%s' parameter %d is %s, but forge was handed a "
                                   "metal, which only fits %s"
@@ -3111,6 +3335,7 @@ class Compiler:
                                          'element by element'])
                 kinds.append(('m',))
                 ms.append(c)
+                kargs.append('{ 0, %s, 0.0, 0 }' % c)
             elif t in (('int',), ('int64',), ('float',)):
                 if pty != t:
                     raise FzError("'%s' parameter %d is %s, but forge was handed %s"
@@ -3119,12 +3344,18 @@ class Compiler:
                                          'as a scalar, the same for every element'])
                 kinds.append(('s', t[0]))
                 ss.append((c, t[0]))
+                kargs.append('{ %d, 0, %s, %s }'
+                             % ({'int': 2, 'int64': 3, 'float': 4}[t[0]],
+                                '(double)(%s)' % c if t[0] == 'float' else '0.0',
+                                '0' if t[0] == 'float' else '(long long)(%s)' % c))
             else:
                 raise FzError('forge takes metals and numbers, not %s' % tname(t), ln,
                               help='put the array on the GPU first: `metal_of(xs)`')
-        if not ms:
+        if not ms and not counted:
             raise FzError("forge needs at least one metal to run over - '%s' was "
-                          "given only numbers" % pn, ln)
+                          "given only numbers" % pn, ln,
+                          help='to run over a count of your own, pass it first: '
+                               '`forge(%s, n, ...)`' % pn)
         if na == np - 1:
             if f['params'][na][0] != ('int',):
                 raise FzError("'%s' leaves parameter %d for the element index, so it "
@@ -3134,22 +3365,27 @@ class Compiler:
             kinds.append(('i',))
         kn = 'fz_k_%s_%s_%s' % (cname(pn), pt[0], ''.join(
             'm' if k[0] == 'm' else 'x' if k[0] == 'i'
+            else 'g' + {'int': 'i', 'int64': 'q', 'float': 'f'}[k[1]] if k[0] == 'g'
             else {'int': 'si', 'int64': 'sq', 'float': 'sf'}[k[1]] for k in kinds))
         self.ksrcs.append((kn, pn, pt, tuple(kinds)))
         tv = self.newtmp('metal')
-        self.emit('FzMetal *%s_a[%d] = { %s };' % (tv, len(ms), ', '.join(ms)))
-        if ss:
-            self.emit('FzScalar %s_s[%d] = { %s };' % (tv, len(ss), ', '.join(
-                '{ 2, 0, (double)(%s) }' % c if t == 'float'
-                else '{ %d, (long long)(%s), 0.0 }' % (0 if t == 'int' else 1, c)
-                for c, t in ss)))
-        self.emit('FzMetal *%s = fz_metal_forge_s(%s, fz_ksrc_%s, %s, %d, %s_a, '
-                  '%d, %s, %s, %d);'
-                  % (tv, cstr(kn), kn,
-                     {'int': 'FZ_MT_INT', 'int64': 'FZ_MT_I64',
-                      'float': 'FZ_MT_FLOAT'}[pt[0]],
-                     len(ms), tv, len(ss), tv + '_s' if ss else '0',
-                     cstr(self.srcname()), ln))
+        if kargs:
+            self.emit('FzKArg %s_a[%d] = { %s };'
+                      % (tv, len(kargs), ', '.join(kargs)))
+        call = ('fz_metal_forge_x(%s, fz_ksrc_%s, %s, %s, %d, %s, %s, %s, %d)'
+                % (cstr(kn), kn,
+                   {'int': 'FZ_MT_INT', 'int64': 'FZ_MT_I64',
+                    'float': 'FZ_MT_FLOAT'}[pt[0]],
+                   nfixed, len(kargs), tv + '_a' if kargs else '0',
+                   into_c if into_c else '0',
+                   cstr(self.srcname()), ln))
+        if into_c:
+            # forge_into hands the same metal back.  It must not become a
+            # temp: a temp is freed at the end of the scope, and freeing the
+            # caller's own framebuffer is not what writing to it means.
+            self.emit('(void)%s;' % call)
+            return (into_c, ('metal',), None)
+        self.emit('FzMetal *%s = %s;' % (tv, call))
         self.add_temp(tv, ('metal',))
         return (tv, ('metal',), tv)
 
@@ -7411,7 +7647,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '7.5.1'
+VERSION = '7.7.0'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

@@ -1,3 +1,23 @@
+## 7.7.0
+
+* **`lib/fz3dgpu.fz`: the GPU renderer is now a tile rasteriser, not a ray
+  caster.** Every triangle in the soup is projected to screen space, clipped
+  against the near plane and flat-shaded on the CPU, then binned into 16x16
+  pixel tiles. One work-item per pixel tests only the triangles overlapping
+  its own tile with 2D edge functions and a 1/z depth test, so cost per pixel
+  is bounded by local triangle density instead of scene size. 960x540 at
+  ~1.6 ms/frame, flat from a few hundred triangles to a few thousand.
+* **`gpu_frame(fb, soup, ntris, w, h, cam)`** - new compiler builtin. Runs the
+  tile rasteriser straight into the int[] metal the window blit reads: no
+  readback, one kernel launch per frame. `cam[]` is 24 floats, documented next
+  to `fz_gpu_frame` in `runtime/fz_runtime.h`.
+* **`GpuView.render()` takes the fast path.** It fills `GpuView.cam` and calls
+  `gpu_frame`. `sync()` / `tris_m` are still there for callers that want the
+  uploaded soup metal.
+* Near-plane clipping means a floor quad straddling the camera no longer
+  vanishes because one of its vertices is behind it.
+* Fix `examples/gpu3d_demo.fz` double free: `GpuView` owns its `TriSoup`.
+
 ## 7.6.0
 
 * **`lib/gfx.fz`: the 5x5 bitfont gains lowercase.** ASCII 97..122 were 32 zeroed

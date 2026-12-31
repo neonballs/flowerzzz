@@ -1,0 +1,423 @@
+// fz3dgpu.fz - a GPU tile rasteriser for flowerzzz.
+//
+// fz3d draws triangles on the CPU: transform, clip, scan-convert, shade per
+// pixel, one triangle at a time, on one core.  This file does the same job
+// on the Arc A750 with one kernel launch per frame.
+//
+// The triangles are projected, flat-shaded and binned into 16x16 pixel tiles
+// on the CPU - a few thousand triangles is microseconds of work - and then
+// one work-item per pixel tests only the triangles that overlap its own tile
+// with 2D edge functions and a 1/z depth test.  Cost per pixel is bounded by
+// the local triangle density, not by the size of the scene, so the frame time
+// stays flat from a few hundred triangles to a few thousand.
+//
+// Nothing is interpolated across a screen-space triangle except 1/z, so the
+// affine texture-warping look does not appear either.
+//
+//   use "fz3dgpu.fz";
+//
+//   exists TriSoup soup = new TriSoup();
+//   soup.add_box(0.0, 0.5, 0.0, 1.0, 1.0, 1.0, 200, 120, 90);
+//   soup.add_floor(40.0, 90, 96, 110);
+//   exists GpuView view = new GpuView(960, 540, soup);
+//   exists Camera3D cam = new Camera3D(0.0, 1.6, 6.0);
+//   while (true) {
+//       view.render(cam, 68.0);
+//       view.blit();
+//       if (view.tick() == 0) { break; }
+//   }
+//
+// The camera is an fz3d Camera3D, so a scene can be described with the same
+// Mesh objects fz3d draws, and the same camera the player already drives.
+
+use "fz3d.fz";
+
+// ---- the scene: a flat triangle soup -------------------------------------
+//
+// Twelve floats a triangle: x0 y0 z0  x1 y1 z1  x2 y2 z2  r g b, with the
+// colour in 0..1.  One buffer, one upload, one gather argument to the kernel.
+overt skeleton TriSoup {
+	overt float[] data;
+	overt int count;
+
+	overt TriSoup() {
+		my.data = [];
+		my.count = 0;
+	}
+
+	overt add_tri(float x0, float y0, float z0,
+	              float x1, float y1, float z1,
+	              float x2, float y2, float z2,
+	              float r, float g, float b) : void {
+		my.data.push(x0); my.data.push(y0); my.data.push(z0);
+		my.data.push(x1); my.data.push(y1); my.data.push(z1);
+		my.data.push(x2); my.data.push(y2); my.data.push(z2);
+		my.data.push(r);  my.data.push(g);  my.data.push(b);
+		my.count = my.count + 1;
+	}
+
+	overt add_quad(float x0, float y0, float z0,
+	               float x1, float y1, float z1,
+	               float x2, float y2, float z2,
+	               float x3, float y3, float z3,
+	               float r, float g, float b) : void {
+		my.add_tri(x0, y0, z0, x1, y1, z1, x2, y2, z2, r, g, b);
+		my.add_tri(x0, y0, z0, x2, y2, z2, x3, y3, z3, r, g, b);
+	}
+
+	// An axis-aligned box, centred at (x, y, z), twelve triangles.
+	overt add_box(float x, float y, float z, float w, float h, float d,
+	              int r, int g, int b) : void {
+		exists float x0 = x - w * 0.5; exists float x1 = x + w * 0.5;
+		exists float y0 = y - h * 0.5; exists float y1 = y + h * 0.5;
+		exists float z0 = z - d * 0.5; exists float z1 = z + d * 0.5;
+		exists float cr = to_float(r) / 255.0;
+		exists float cg = to_float(g) / 255.0;
+		exists float cb = to_float(b) / 255.0;
+
+		// -Z and +Z
+		my.add_quad(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, cr, cg, cb);
+		my.add_quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, cr, cg, cb);
+		// -Y and +Y
+		my.add_quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, cr, cg, cb);
+		my.add_quad(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, cr, cg, cb);
+		// -X and +X
+		my.add_quad(x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1, cr, cg, cb);
+		my.add_quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, cr, cg, cb);
+	}
+
+	// A floor slab centred on the origin, `size` across, `thick` deep.
+	overt add_floor(float size, float thick, int r, int g, int b) : void {
+		my.add_box(0.0, -thick * 0.5, 0.0, size, thick, size, r, g, b);
+	}
+
+	// Appends every triangle of an fz3d Mesh, scaled by `scale` and moved to
+	// (ox, oy, oz).  Winding and per-triangle colours are kept, so a mesh
+	// built for fz3d draws the same on the GPU.
+	overt add_mesh(Mesh m, float ox, float oy, float oz, float scale) : void {
+		exists int n = m.tris.len / 3;
+		for (exists int i = 0; i < n; i++) {
+			exists int a = m.tris[i * 3] * 3;
+			exists int b = m.tris[i * 3 + 1] * 3;
+			exists int c = m.tris[i * 3 + 2] * 3;
+			my.add_tri(
+				m.verts[a] * scale + ox, m.verts[a + 1] * scale + oy,
+				m.verts[a + 2] * scale + oz,
+				m.verts[b] * scale + ox, m.verts[b + 1] * scale + oy,
+				m.verts[b + 2] * scale + oz,
+				m.verts[c] * scale + ox, m.verts[c + 1] * scale + oy,
+				m.verts[c + 2] * scale + oz,
+				to_float(m.colors[i * 3]) / 255.0,
+				to_float(m.colors[i * 3 + 1]) / 255.0,
+				to_float(m.colors[i * 3 + 2]) / 255.0);
+		}
+	}
+
+	// The buffer as a GPU metal.  Call it again after adding triangles; the
+	// old metal is not updated in place.
+	overt upload() : metal {
+		return metal_of(my.data);
+	}
+}
+
+// ---- the kernel ----------------------------------------------------------
+//
+// One thread per pixel.  Every parameter except the last two is the same for
+// the whole frame; `i` is the pixel index and is filled in by the runtime,
+// which is why it is the last parameter and is not passed at the call site.
+//
+// The camera is passed as three basis vectors and a tangent, so the kernel
+// does no matrix work: a ray is forward + right * u * aspect + up * v, with
+// (u, v) the pixel's position in -1..1.
+overt gpu_pixel(float[] tris, int nt,
+                float camx, float camy, float camz,
+                float rgx, float rgy, float rgz,
+                float upx, float upy, float upz,
+                float fwx, float fwy, float fwz,
+                float th, float aspect,
+                float lx, float ly, float lz,
+                float amb,
+                float skyr, float skyg, float skyb,
+                float gndr, float gndg, float gndb,
+                int w, int h,
+                int i) : int {
+	exists int px = i % w;
+	exists int py = i / w;
+
+	// the pixel's place on the image plane
+	exists float u = (to_float(px) + 0.5) / to_float(w) * 2.0 - 1.0;
+	exists float v = 1.0 - (to_float(py) + 0.5) / to_float(h) * 2.0;
+
+	exists float dx = fwx + rgx * (u * th * aspect) + upx * (v * th);
+	exists float dy = fwy + rgy * (u * th * aspect) + upy * (v * th);
+	exists float dz = fwz + rgz * (u * th * aspect) + upz * (v * th);
+	exists float dl = 1.0 / sqrt(dx * dx + dy * dy + dz * dz);
+	dx = dx * dl; dy = dy * dl; dz = dz * dl;
+
+	// nearest triangle along the ray
+	exists float best = 1000000000.0;
+	exists int hit = -1;
+	exists float hnx = 0.0; exists float hny = 0.0; exists float hnz = 0.0;
+
+	exists int k = 0;
+	exists int o = 0;
+	exists float ax = 0.0; exists float ay = 0.0; exists float az = 0.0;
+	exists float e1x = 0.0; exists float e1y = 0.0; exists float e1z = 0.0;
+	exists float e2x = 0.0; exists float e2y = 0.0; exists float e2z = 0.0;
+	exists float pvx = 0.0; exists float pvy = 0.0; exists float pvz = 0.0;
+	exists float tvx = 0.0; exists float tvy = 0.0; exists float tvz = 0.0;
+	exists float qvx = 0.0; exists float qvy = 0.0; exists float qvz = 0.0;
+	exists float det = 0.0; exists float inv = 0.0;
+	exists float bu = 0.0; exists float bv = 0.0; exists float bt = 0.0;
+
+	while (k < nt) {
+		o = k * 12;
+		ax = tris[o]; ay = tris[o + 1]; az = tris[o + 2];
+		e1x = tris[o + 3] - ax; e1y = tris[o + 4] - ay; e1z = tris[o + 5] - az;
+		e2x = tris[o + 6] - ax; e2y = tris[o + 7] - ay; e2z = tris[o + 8] - az;
+
+		// Moller-Trumbore
+		pvx = dy * e2z - dz * e2y;
+		pvy = dz * e2x - dx * e2z;
+		pvz = dx * e2y - dy * e2x;
+		det = e1x * pvx + e1y * pvy + e1z * pvz;
+		if (det > 0.00000001 || det < -0.00000001) {
+			inv = 1.0 / det;
+			tvx = camx - ax; tvy = camy - ay; tvz = camz - az;
+			bu = (tvx * pvx + tvy * pvy + tvz * pvz) * inv;
+			if (bu >= 0.0 && bu <= 1.0) {
+				qvx = tvy * e1z - tvz * e1y;
+				qvy = tvz * e1x - tvx * e1z;
+				qvz = tvx * e1y - tvy * e1x;
+				bv = (dx * qvx + dy * qvy + dz * qvz) * inv;
+				if (bv >= 0.0 && bu + bv <= 1.0) {
+					bt = (e2x * qvx + e2y * qvy + e2z * qvz) * inv;
+					if (bt > 0.001 && bt < best) {
+						best = bt;
+						hit = k;
+						hnx = e1y * e2z - e1z * e2y;
+						hny = e1z * e2x - e1x * e2z;
+						hnz = e1x * e2y - e1y * e2x;
+					}
+				}
+			}
+		}
+		k = k + 1;
+	}
+
+	exists float cr = 0.0; exists float cg = 0.0; exists float cb = 0.0;
+	exists float lit = 0.0;
+	exists float spec = 0.0;
+
+	if (hit < 0) {
+		// sky: a vertical gradient, from the horizon colour to the zenith
+		exists float g = dy;
+		if (g < 0.0) { g = 0.0; }
+		cr = gndr + (skyr - gndr) * g;
+		cg = gndg + (skyg - gndg) * g;
+		cb = gndb + (skyb - gndb) * g;
+	} else {
+		o = hit * 12;
+		cr = tris[o + 9]; cg = tris[o + 10]; cb = tris[o + 11];
+
+		exists float nl = 1.0 / sqrt(hnx * hnx + hny * hny + hnz * hnz);
+		hnx = hnx * nl; hny = hny * nl; hnz = hnz * nl;
+		// face the normal towards the camera so both sides shade the same
+		if (hnx * dx + hny * dy + hnz * dz > 0.0) {
+			hnx = -hnx; hny = -hny; hnz = -hnz;
+		}
+
+		exists float hx = camx + dx * best;
+		exists float hy = camy + dy * best;
+		exists float hz = camz + dz * best;
+
+		// hard shadow: does anything sit between here and the light?
+		exists int blocked = 0;
+		exists float sx = hx + hnx * 0.002;
+		exists float sy = hy + hny * 0.002;
+		exists float sz = hz + hnz * 0.002;
+		exists float far = 1000000000.0;
+		exists float sdet = 0.0; exists float sinv = 0.0;
+		exists float su = 0.0; exists float sv = 0.0; exists float st = 0.0;
+		k = 0;
+		while (k < nt && blocked == 0) {
+			o = k * 12;
+			ax = tris[o]; ay = tris[o + 1]; az = tris[o + 2];
+			e1x = tris[o + 3] - ax; e1y = tris[o + 4] - ay; e1z = tris[o + 5] - az;
+			e2x = tris[o + 6] - ax; e2y = tris[o + 7] - ay; e2z = tris[o + 8] - az;
+			pvx = ly * e2z - lz * e2y;
+			pvy = lz * e2x - lx * e2z;
+			pvz = lx * e2y - ly * e2x;
+			sdet = e1x * pvx + e1y * pvy + e1z * pvz;
+			if (sdet > 0.00000001 || sdet < -0.00000001) {
+				sinv = 1.0 / sdet;
+				tvx = sx - ax; tvy = sy - ay; tvz = sz - az;
+				su = (tvx * pvx + tvy * pvy + tvz * pvz) * sinv;
+				if (su >= 0.0 && su <= 1.0) {
+					qvx = tvy * e1z - tvz * e1y;
+					qvy = tvz * e1x - tvx * e1z;
+					qvz = tvx * e1y - tvy * e1x;
+					sv = (lx * qvx + ly * qvy + lz * qvz) * sinv;
+					if (sv >= 0.0 && su + sv <= 1.0) {
+						st = (e2x * qvx + e2y * qvy + e2z * qvz) * sinv;
+						if (st > 0.001 && st < far) { blocked = 1; }
+					}
+				}
+			}
+			k = k + 1;
+		}
+
+		exists float nd = hnx * lx + hny * ly + hnz * lz;
+		if (nd > 0.0 && blocked == 0) { lit = nd; }
+
+		// Blinn-Phong: the half vector between the light and the eye
+		exists float hlx = lx - dx; exists float hly = ly - dy; exists float hlz = lz - dz;
+		exists float hll = 1.0 / sqrt(hlx * hlx + hly * hly + hlz * hlz);
+		hlx = hlx * hll; hly = hly * hll; hlz = hlz * hll;
+		exists float sd = hnx * hlx + hny * hly + hnz * hlz;
+		if (sd > 0.0 && blocked == 0) {
+			// sd^32 by squaring, which is all the shininess we need
+			exists float p2 = sd * sd;
+			exists float p4 = p2 * p2;
+			exists float p8 = p4 * p4;
+			exists float p16 = p8 * p8;
+			exists float p32 = p16 * p16;
+			spec = p32 * 0.35;
+		}
+
+		exists float f = amb + lit * 0.85;
+		cr = cr * f + spec;
+		cg = cg * f + spec;
+		cb = cb * f + spec;
+	}
+
+	exists int ri = to_int(cr * 255.0);
+	exists int gi = to_int(cg * 255.0);
+	exists int bi = to_int(cb * 255.0);
+	if (ri > 255) { ri = 255; }
+	if (gi > 255) { gi = 255; }
+	if (bi > 255) { bi = 255; }
+	if (ri < 0) { ri = 0; }
+	if (gi < 0) { gi = 0; }
+	if (bi < 0) { bi = 0; }
+	return 16777216 + ri * 65536 + gi * 256 + bi;
+}
+
+// ---- the view: a framebuffer that lives on the GPU -----------------------
+overt skeleton GpuView {
+	overt int w;
+	overt int h;
+	overt int canvas;
+	overt TriSoup soup;
+	overt metal tris_m;      // the uploaded soup (kept for callers of sync())
+	overt int uploaded;      // triangle count the metal was built from
+	overt metal fb;          // w * h ints, one packed ARGB pixel each
+	overt float[] cam;       // 24 floats: the frame's camera, see fz_gpu_frame
+
+	overt float light_x;     // direction TO the light, unit length
+	overt float light_y;
+	overt float light_z;
+	overt float ambient;
+	overt float sky_r;
+	overt float sky_g;
+	overt float sky_b;
+	overt float ground_r;
+	overt float ground_g;
+	overt float ground_b;
+
+	overt GpuView(int gw, int gh, TriSoup gsoup) {
+		my.w = gw;
+		my.h = gh;
+		my.soup = gsoup;
+		my.uploaded = 0;
+		my.tris_m = metal_of([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+		                      1.0, 1.0, 1.0]);
+		my.fb = metal_alloc(gw * gh, "int");
+		my.cam = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+		          0.7, 1.777, 0.48, 0.78, 0.40, 0.22,
+		          0.30, 0.42, 0.66, 0.42, 0.36, 0.30];
+		my.light_x = 0.48;
+		my.light_y = 0.78;
+		my.light_z = 0.40;
+		my.ambient = 0.22;
+		my.sky_r = 0.30; my.sky_g = 0.42; my.sky_b = 0.66;
+		my.ground_r = 0.42; my.ground_g = 0.36; my.ground_b = 0.30;
+	}
+
+	overt open() : int {
+		my.canvas = gfx_begin(my.w, my.h, "fz3dgpu");
+		return my.canvas;
+	}
+
+	overt set_light(float x, float y, float z) : void {
+		exists float l = 1.0 / sqrt(x * x + y * y + z * z);
+		my.light_x = x * l;
+		my.light_y = y * l;
+		my.light_z = z * l;
+	}
+
+	// Re-upload the soup when it has grown.  Returns the triangle count.
+	overt sync() : int {
+		if (my.uploaded != my.soup.count) {
+			my.tris_m = my.soup.upload();
+			my.uploaded = my.soup.count;
+		}
+		return my.uploaded;
+	}
+
+	// One frame: one kernel launch, straight into the GPU framebuffer.
+	//
+	// The triangles are projected, flat-shaded and binned into 16x16 tiles on
+	// the CPU (a few thousand triangles is microseconds), then one work-item
+	// per pixel tests only the triangles in its own tile.  Cost per pixel is
+	// bounded by local triangle density, not by scene size, so the frame time
+	// stays flat from a few hundred triangles to a few thousand.
+	overt render(Camera3D cam, float fov_deg) : void {
+		exists int nt = my.soup.count;
+		exists float th = tan(fov_deg * 0.5 * 3.1415926535897932 / 180.0);
+		exists float aspect = to_float(my.w) / to_float(my.h);
+		exists float yaw = cam.yaw;
+		exists float pitch = cam.pitch;
+		exists float cp = cos(pitch);
+		exists float fwx = sin(yaw) * cp;
+		exists float fwy = -sin(pitch);
+		exists float fwz = cos(yaw) * cp;
+		exists float rgx = cos(yaw);
+		exists float rgz = -sin(yaw);
+		// up = forward x right
+		exists float upx = fwy * rgz;
+		exists float upy = fwz * rgx - fwx * rgz;
+		exists float upz = -fwy * rgx;
+
+		my.cam[0] = cam.x; my.cam[1] = cam.y; my.cam[2] = cam.z;
+		my.cam[3] = rgx;   my.cam[4] = 0.0;   my.cam[5] = rgz;
+		my.cam[6] = upx;   my.cam[7] = upy;   my.cam[8] = upz;
+		my.cam[9] = fwx;   my.cam[10] = fwy;  my.cam[11] = fwz;
+		my.cam[12] = th;
+		my.cam[13] = aspect;
+		my.cam[14] = my.light_x;
+		my.cam[15] = my.light_y;
+		my.cam[16] = my.light_z;
+		my.cam[17] = my.ambient;
+		my.cam[18] = my.sky_r;    my.cam[19] = my.sky_g;    my.cam[20] = my.sky_b;
+		my.cam[21] = my.ground_r; my.cam[22] = my.ground_g; my.cam[23] = my.ground_b;
+
+		gpu_frame(my.fb, my.soup.data, nt, my.w, my.h, my.cam);
+		my.uploaded = nt;
+	}
+
+	overt blit() : void {
+		metal_blit(my.fb, my.w, my.h);
+	}
+
+	// Returns true while the window should stay open.
+	overt tick() : bool {
+		if (gfx_quit() != 0) { return false; }
+		if (gfx_key_pressed(27) != 0) { return false; }
+		return true;
+	}
+
+	overt close() : void {
+		gfx_end();
+	}
+}

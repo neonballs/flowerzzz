@@ -236,6 +236,13 @@ overt skeleton World {
 	overt Entity3D[] solids;  // one collider per box, same index, owned here
 	overt Mesh[] mesh_pool;   // one cube per distinct colour, built on demand
 	overt int[] mesh_rgb;     // the packed colour key for each pool entry
+	overt GpuMesh[] gpu_mesh_pool; // GpuMesh per mesh_pool entry, same index
+	overt GpuMesh[] gpu_meshes;    // GpuMesh per meshes[] entry, same index
+	overt float tile_size;    // largest box edge, in world units, that is drawn
+	                          // as a single quad. Bigger boxes are cut into a
+	                          // grid so the affine shadow lookup cannot bow.
+	                          // 0 disables tessellation entirely.
+	overt bool use_gpu;       // route box geometry through the OpenCL path
 	overt Box scratch;        // reused by draw_box(), so it allocates nothing
 	overt Mesh[] meshes;      // every mesh loaded by add_mesh()/add_model()
 	overt Prop[] props;       // every mesh instance added by add_prop()/add_model()
@@ -290,6 +297,16 @@ overt skeleton World {
 		my.solids = [];
 		my.mesh_pool = [];
 		my.mesh_rgb = [];
+		my.gpu_mesh_pool = [];
+		my.gpu_meshes = [];
+		my.tile_size = 4.0;
+		// Off by default: measured on this machine (960x540, 25 boxes +
+		// 40-unit floor) the OpenCL path costs ~35 ms/frame against ~2.8 ms
+		// for the CPU one.  forge() + thaw() launch three kernels and
+		// allocate a dozen arrays per draw call, which only pays off on
+		// meshes with thousands of vertices - a 24-vertex cube never
+		// recovers it.  Turn it on for make_torus_knot() and friends.
+		my.use_gpu = false;
 		my.meshes = [];
 		my.props = [];
 		my.prop_solids = [];
@@ -453,6 +470,31 @@ overt skeleton World {
 		return id;
 	}
 
+	// A ground plane built from fz3d's make_floor_grid() instead of one huge
+	// box: `tiles` cells a side over `size` world units, so every quad is
+	// size/tiles across and the affine shadow lookup stays flat.  Returns a
+	// prop id (hand to w.move_prop / w.paint_prop like any other prop), and
+	// registers a matching collider so you can still walk on it.
+	overt add_ground(float size, int tiles, int r, int g, int b) : int {
+		if (tiles < 1) { tiles = 1; }
+		exists float tile = size / to_float(tiles);
+		exists Mesh m = make_floor_grid(tiles, tile);
+		m.tint(r, g, b);
+		my.meshes.push(m);
+		my.gpu_meshes.push(new GpuMesh(m));
+		exists int mesh = my.meshes.len - 1;
+
+		exists Prop pr = new Prop(mesh, 0.0, -0.5, 0.0, 1.0);
+		pr.shadow_cast = false;          // the ground receives, never casts
+		pr.hw = size * 0.5;
+		pr.hh = 0.5;
+		pr.hd = size * 0.5;
+		pr.solid = true;
+		my.props.push(pr);
+		my.prop_solids.push(new Entity3D(0.0, -0.5, 0.0));
+		return my.props.len - 1;
+	}
+
 	// A wall standing on y = 0, centred at (x, z), w wide and h tall.
 	overt add_wall(float x, float z, float w, float h, int r, int g, int b) : int {
 		return my.add_box(x, h * 0.5, z, w, h, 0.5, r, g, b);
@@ -523,6 +565,7 @@ overt skeleton World {
 		exists Mesh m = md.take_mesh();
 		free(md);
 		my.meshes.push(m);
+		my.gpu_meshes.push(new GpuMesh(m));
 		return my.meshes.len - 1;
 	}
 
@@ -586,7 +629,11 @@ overt skeleton World {
 		my.scratch_e.sx = scale;
 		my.scratch_e.sy = scale;
 		my.scratch_e.sz = scale;
-		my.scratch_e.draw(my.ren, my.meshes[mesh], my.cam);
+		if (my.use_gpu) {
+			gpu_draw_entity(my.ren, my.scratch_e, my.meshes[mesh], my.gpu_meshes[mesh], my.cam);
+		} else {
+			my.scratch_e.draw(my.ren, my.meshes[mesh], my.cam);
+		}
 	}
 
 	overt paint_prop(int i) : void {
@@ -599,7 +646,12 @@ overt skeleton World {
 		my.scratch_e.sx = my.props[i].scale;
 		my.scratch_e.sy = my.props[i].scale;
 		my.scratch_e.sz = my.props[i].scale;
-		my.scratch_e.draw(my.ren, my.meshes[my.props[i].mesh], my.cam);
+		exists int mi = my.props[i].mesh;
+		if (my.use_gpu) {
+			gpu_draw_entity(my.ren, my.scratch_e, my.meshes[mi], my.gpu_meshes[mi], my.cam);
+		} else {
+			my.scratch_e.draw(my.ren, my.meshes[mi], my.cam);
+		}
 	}
 
 	// =======================================================================
@@ -639,23 +691,46 @@ overt skeleton World {
 	// Index into mesh_pool of the cached unit cube for one colour, built on
 	// first sight.  An index, not the Mesh: returning the Mesh would hand
 	// ownership to the caller and the pool's copy would be freed under it.
-	overt mesh_index(int r, int g, int b) : int {
-		exists int key = r * 65536 + g * 256 + b;
+	// How many grid cells per face a box of this size needs. The rasteriser
+	// interpolates the shadow lookup affinely, so one huge quad folds the
+	// gradient along its diagonal; keeping every cell at or below tile_size
+	// puts the error under a shadow texel.
+	overt segs_for(float w, float h, float d) : int {
+		if (my.tile_size <= 0.0) { return 1; }
+		exists float m = w;
+		if (h > m) { m = h; }
+		if (d > m) { m = d; }
+		exists float cells = m / my.tile_size;
+		exists int n = to_int(cells);
+		if (to_float(n) < cells) { n = n + 1; }
+		if (n < 1) { n = 1; }
+		if (n > 12) { n = 12; }
+		return n;
+	}
+
+	overt mesh_index(int r, int g, int b, int segs) : int {
+		if (segs < 1) { segs = 1; }
+		exists int key = segs * 16777216 + r * 65536 + g * 256 + b;
 		for (exists int i = 0; i < my.mesh_rgb.len; i++) {
 			if (my.mesh_rgb[i] == key) { return i; }
 		}
-		exists Mesh m = make_cube();
+		exists Mesh m = make_cube_grid(segs);
 		m.tint(r, g, b);
 		my.mesh_pool.push(m);
+		my.gpu_mesh_pool.push(new GpuMesh(m));
 		my.mesh_rgb.push(key);
 		return my.mesh_pool.len - 1;
 	}
 
-	overt paint_mesh(int r, int g, int b) : void {
+	overt paint_mesh(int r, int g, int b, int segs) : void {
 		// the index has to be computed first: the bounds check on the array
 		// happens before the subscript expression is evaluated
-		exists int mi = my.mesh_index(r, g, b);
-		my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
+		exists int mi = my.mesh_index(r, g, b, segs);
+		if (my.use_gpu) {
+			gpu_draw_entity(my.ren, my.scratch_e, my.mesh_pool[mi], my.gpu_mesh_pool[mi], my.cam);
+		} else {
+			my.scratch_e.draw(my.ren, my.mesh_pool[mi], my.cam);
+		}
 	}
 
 	// Renders the scene depth from the light's point of view.  Called by
@@ -758,7 +833,8 @@ overt skeleton World {
 			my.scratch_e.ry = 0.0;
 			my.scratch_e.rz = 0.0;
 			my.scratch_e.update_matrix();
-			exists int mi = my.mesh_index(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b);
+			exists int mi = my.mesh_index(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b,
+				my.segs_for(my.boxes[i].w, my.boxes[i].h, my.boxes[i].d));
 			my.ren.shadow_add(my.mesh_pool[mi], my.scratch_e.mat);
 		}
 		for (exists int i = 0; i < my.props.len; i++) {
@@ -790,7 +866,8 @@ overt skeleton World {
 		my.scratch_e.rx = 0.0;
 		my.scratch_e.ry = 0.0;
 		my.scratch_e.rz = 0.0;
-		my.paint_mesh(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b);
+		my.paint_mesh(my.boxes[i].r, my.boxes[i].g, my.boxes[i].b,
+			my.segs_for(my.boxes[i].w, my.boxes[i].h, my.boxes[i].d));
 	}
 
 	// Draws one box for THIS frame only: not added to the world, not solid.
@@ -806,7 +883,7 @@ overt skeleton World {
 		my.scratch_e.rx = 0.0;
 		my.scratch_e.ry = 0.0;
 		my.scratch_e.rz = 0.0;
-		my.paint_mesh(r, g, b);
+		my.paint_mesh(r, g, b, my.segs_for(w, h, d));
 	}
 
 	// Draws one box for this frame only, spun by `yaw` radians about +Y.
@@ -820,7 +897,7 @@ overt skeleton World {
 		my.scratch_e.rx = 0.0;
 		my.scratch_e.ry = yaw;
 		my.scratch_e.rz = 0.0;
-		my.paint_mesh(r, g, b);
+		my.paint_mesh(r, g, b, my.segs_for(w, h, d));
 	}
 
 	// A line of HUD text in screen pixels, drawn over everything.

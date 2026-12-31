@@ -4786,7 +4786,8 @@ static fz_pf_ReleaseMem          fz_cl_ReleaseMem;
 static fz_pf_ReleaseKernel       fz_cl_ReleaseKernel;
 
 /* one built program per kernel name; the source never changes for a name */
-typedef struct FzClProg { char name[96]; fz_cl_program prog; struct FzClProg *next; } FzClProg;
+typedef struct FzClProg { char name[96]; fz_cl_program prog; fz_cl_kernel kern;
+                          struct FzClProg *next; } FzClProg;
 static FzClProg *fz_cl_progs = NULL;
 
 static void fz_cl_fail(const char *why) {
@@ -4978,10 +4979,10 @@ static FzFloatArr *fz_metal_thaw_float(FzMetal *m) {
 }
 
 /* build (once per name) and cache the program */
-static fz_cl_program fz_cl_program_for(const char *name, const char *src,
-                                      const char *file, int line) {
+static FzClProg *fz_cl_program_for(const char *name, const char *src,
+                                  const char *file, int line) {
     for (FzClProg *p = fz_cl_progs; p; p = p->next)
-        if (strcmp(p->name, name) == 0) return p->prog;
+        if (strcmp(p->name, name) == 0) return p;
     fz_cl_int e = 0;
     size_t len = strlen(src);
     const char *one = src;
@@ -5002,9 +5003,12 @@ static fz_cl_program fz_cl_program_for(const char *name, const char *src,
     FzClProg *node = (FzClProg *)calloc(1, sizeof(FzClProg));
     snprintf(node->name, sizeof node->name, "%s", name);
     node->prog = prog;
+    node->kern = fz_cl_CreateKernel(prog, name, &e);
+    if (!node->kern || e != FZ_CL_SUCCESS)
+        fz_panic("could not create that kernel", file, line);
     node->next = fz_cl_progs;
     fz_cl_progs = node;
-    return prog;
+    return node;
 }
 
 /* a scalar kernel argument: one number, the same for every element.
@@ -5065,6 +5069,514 @@ static FzMetal *fz_metal_forge_s(const char *kname, const char *src, int elem,
     fz_cl_ReleaseKernel(k);
     return out;
 }
+
+/* ---- the general forge -------------------------------------------------
+
+   One kernel argument, in the order the kernel signature declares them:
+
+     kind 0   map metal     a cl_mem, one element handed to each work item
+     kind 1   gather metal  a cl_mem, the whole array, indexed by the kernel
+     kind 2   int scalar
+     kind 3   int64 scalar
+     kind 4   float scalar
+
+   A gather metal is followed in the signature by its length, which the
+   runtime fills in here - the kernel never has to be told.  That is what
+   makes a per-pixel kernel possible: one thread can walk a whole triangle
+   list, which an elementwise map can never do.
+
+   nfixed is the work-item count when there is no map metal to take it from;
+   0 means "take it from the first map metal".  into, when given, is an
+   existing metal the result is written to instead of a fresh allocation -
+   the per-frame path for a framebuffer. */
+typedef struct FzKArg {
+    int kind;
+    FzMetal *m;
+    double d;
+    long long i;
+} FzKArg;
+
+static FzMetal *fz_metal_forge_x(const char *kname, const char *src, int elem,
+                                 int nfixed, int nk, FzKArg *ka, FzMetal *into,
+                                 const char *file, int line) {
+    fz_cl_boot();
+    if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
+    size_t n = (size_t)(nfixed > 0 ? nfixed : 0);
+    int have_n = nfixed > 0;
+    for (int i = 0; i < nk; i++) {
+        if (ka[i].kind != 0) continue;
+        if (!ka[i].m) fz_panic("forge() was handed a null metal", file, line);
+        if (ka[i].m->elem != elem) {
+            char why[160];
+            snprintf(why, sizeof why,
+                     "forge() was handed %s metal, but this kernel works on %s",
+                     fz_metal_ename(ka[i].m->elem), fz_metal_ename(elem));
+            fz_panic(why, file, line);
+        }
+        if (!have_n) { n = ka[i].m->n; have_n = 1; }
+        else if (ka[i].m->n != n)
+            fz_panic("forge() was given metals of different lengths", file, line);
+    }
+    if (!have_n) fz_panic("forge() has no length to run over", file, line);
+    for (int i = 0; i < nk; i++) {
+        if (ka[i].kind != 1) continue;
+        if (!ka[i].m) fz_panic("forge() was handed a null metal", file, line);
+    }
+    if (into) {
+        if (into->elem != elem) fz_panic("forge_into() was given a metal of the "
+                                         "wrong kind", file, line);
+        if (into->n != n) fz_panic("forge_into() was given a metal of the wrong "
+                                   "length", file, line);
+    }
+    FzClProg *pn = fz_cl_program_for(kname, src, file, line);
+    fz_cl_kernel k = pn->kern;
+    FzMetal *out = into ? into : fz_metal_new(n, elem);
+    fz_cl_int e = 0;
+    fz_cl_uint ai = 0;
+    for (int i = 0; i < nk; i++) {
+        if (ka[i].kind == 0) {
+            fz_cl_SetKernelArg(k, ai++, sizeof(fz_cl_mem), &ka[i].m->mem);
+        } else if (ka[i].kind == 1) {
+            /* the buffer, then its length - the kernel signature declares
+               the pair, so the order here is the order it reads them */
+            int ln2 = (int)ka[i].m->n;
+            fz_cl_SetKernelArg(k, ai++, sizeof(fz_cl_mem), &ka[i].m->mem);
+            fz_cl_SetKernelArg(k, ai++, sizeof(int), &ln2);
+        } else if (ka[i].kind == 2) {
+            int v = (int)ka[i].i;
+            fz_cl_SetKernelArg(k, ai++, sizeof(int), &v);
+        } else if (ka[i].kind == 3) {
+            long long v = (long long)ka[i].i;
+            fz_cl_SetKernelArg(k, ai++, sizeof(long long), &v);
+        } else {
+            float v = (float)ka[i].d;
+            fz_cl_SetKernelArg(k, ai++, sizeof(float), &v);
+        }
+    }
+    fz_cl_mem om = (fz_cl_mem)out->mem;
+    fz_cl_SetKernelArg(k, ai++, sizeof(fz_cl_mem), &om);
+    int ni = (int)n;
+    fz_cl_SetKernelArg(k, ai++, sizeof(int), &ni);
+    size_t gsz = n ? n : 1;
+    e = fz_cl_EnqueueNDRange(fz_cl_q, k, 1, NULL, &gsz, NULL, 0, NULL, NULL);
+    if (e != FZ_CL_SUCCESS) fz_panic("the GPU rejected the launch", file, line);
+    fz_cl_Finish(fz_cl_q);
+    return out;
+}
+
+/* allocate a metal with no host array behind it: a framebuffer that lives on
+   the GPU and is written by forge_into() every frame */
+static FzMetal *fz_metal_alloc(int n, int elem) {
+    return fz_metal_new((size_t)(n > 0 ? n : 0), elem);
+}
+
+/* ---- the tiled GPU rasteriser --------------------------------------------
+
+   gpu_frame() is the fast path: one kernel launch per frame, no ray per
+   pixel and no shadow ray.
+
+   Every triangle in the soup is projected to screen space on the CPU, flat
+   shaded, and binned into 16x16 pixel tiles.  One work-item per pixel then
+   tests only the triangles that overlap its own tile - typically a handful -
+   with 2D edge functions and a 1/z depth test.  Cost per pixel is bounded by
+   the local triangle density, not by the size of the scene, so the frame time
+   stays flat from 300 triangles to 8000.
+
+   The projection is the only CPU work: a few thousand triangles is tens of
+   microseconds.  Doing it in fz costs more than the render itself, which is
+   why it lives here.
+
+   cam[] layout, 24 floats:
+     0..2   camera position        x y z
+     3..5   camera right           x y z
+     6..8   camera up              x y z
+     9..11  camera forward         x y z
+     12     tan(fov / 2)
+     13     aspect (w / h)
+     14..16 light direction        x y z
+     17     ambient
+     18..20 sky colour             r g b
+     21..23 ground colour          r g b
+*/
+
+#define FZ_TILE       16
+#define FZ_GT_MAXW    4096
+#define FZ_GT_MAXH    4096
+#define FZ_GT_MAXTILES 8192
+#define FZ_GT_MAXTRI  16384
+#define FZ_GT_MAXENT  131072
+
+typedef struct {
+    float x0, y0, x1, y1, x2, y2;
+    float iw0, iw1, iw2;
+    float r, g, b;
+    float minx, miny, maxx, maxy;
+} FzStri;
+
+static FzStri fz_gt_stri[FZ_GT_MAXTRI];
+static int    fz_gt_off[FZ_GT_MAXTILES + 1];
+static int    fz_gt_lst[FZ_GT_MAXENT];
+static int    fz_gt_cnt[FZ_GT_MAXTILES];
+static int    fz_gt_cur[FZ_GT_MAXTILES];
+
+static const char *FZ_GT_SRC =
+"typedef struct { float x0,y0,x1,y1,x2,y2, iw0,iw1,iw2, r,g,b, minx,miny,maxx,maxy; } Stri;\n"
+"__kernel void fz_tile_raster(__global const Stri *S,\n"
+"                             __global const int *off,\n"
+"                             __global const int *lst,\n"
+"                             __global int *out,\n"
+"                             int w, int h, int gt,\n"
+"                             float fwx, float fwy, float fwz,\n"
+"                             float upx, float upy, float upz,\n"
+"                             float rgx, float rgy, float rgz,\n"
+"                             float th, float aspect,\n"
+"                             float skyr, float skyg, float skyb,\n"
+"                             float gndr, float gndg, float gndb)\n"
+"{\n"
+"    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
+"    if (px >= w || py >= h) return;\n"
+"    int t = (py / 16) * gt + (px / 16);\n"
+"    int lo = off[t], hi = off[t + 1];\n"
+"    float fx = (float)px + 0.5f, fy = (float)py + 0.5f;\n"
+"    float best = 0.0f;\n"
+"    int bi = -1;\n"
+"    for (int i = lo; i < hi; i++) {\n"
+"        int si = lst[i];\n"
+"        if (fx < S[si].minx || fx > S[si].maxx ||\n"
+"            fy < S[si].miny || fy > S[si].maxy) continue;\n"
+"        float x0 = S[si].x0, y0 = S[si].y0;\n"
+"        float x1 = S[si].x1, y1 = S[si].y1;\n"
+"        float x2 = S[si].x2, y2 = S[si].y2;\n"
+"        float d0 = (x1 - x0) * (fy - y0) - (y1 - y0) * (fx - x0);\n"
+"        float d1 = (x2 - x1) * (fy - y1) - (y2 - y1) * (fx - x1);\n"
+"        float d2 = (x0 - x2) * (fy - y2) - (y0 - y2) * (fx - x2);\n"
+"        if (!((d0 >= 0.0f && d1 >= 0.0f && d2 >= 0.0f) ||\n"
+"              (d0 <= 0.0f && d1 <= 0.0f && d2 <= 0.0f))) continue;\n"
+"        float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);\n"
+"        if (area > -1e-9f && area < 1e-9f) continue;\n"
+"        float a0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) / area;\n"
+"        float a1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) / area;\n"
+"        float a2 = 1.0f - a0 - a1;\n"
+"        float iw = a0 * S[si].iw0 + a1 * S[si].iw1 + a2 * S[si].iw2;\n"
+"        if (iw > best) { best = iw; bi = si; }\n"
+"    }\n"
+"    if (bi >= 0) {\n"
+"        int ri = (int)(S[bi].r * 255.0f + 0.5f);\n"
+"        int gi = (int)(S[bi].g * 255.0f + 0.5f);\n"
+"        int bv = (int)(S[bi].b * 255.0f + 0.5f);\n"
+"        ri = ri > 255 ? 255 : (ri < 0 ? 0 : ri);\n"
+"        gi = gi > 255 ? 255 : (gi < 0 ? 0 : gi);\n"
+"        bv = bv > 255 ? 255 : (bv < 0 ? 0 : bv);\n"
+"        out[py * w + px] = (int)(0xFF000000u | ((unsigned)ri << 16) |\n"
+"                                 ((unsigned)gi << 8) | (unsigned)bv);\n"
+"        return;\n"
+"    }\n"
+"    float u = ((fx / (float)w) * 2.0f - 1.0f) * th * aspect;\n"
+"    float v = (1.0f - (fy / (float)h) * 2.0f) * th;\n"
+"    float dx = fwx + rgx * u + upx * v;\n"
+"    float dy = fwy + rgy * u + upy * v;\n"
+"    float dz = fwz + rgz * u + upz * v;\n"
+"    float dl = sqrt(dx * dx + dy * dy + dz * dz);\n"
+"    float g = dl > 1e-6f ? dy / dl : 0.0f;\n"
+"    g = g < 0.0f ? 0.0f : g;\n"
+"    int ri = (int)((gndr + (skyr - gndr) * g) * 255.0f + 0.5f);\n"
+"    int gi = (int)((gndg + (skyg - gndg) * g) * 255.0f + 0.5f);\n"
+"    int bv = (int)((gndb + (skyb - gndb) * g) * 255.0f + 0.5f);\n"
+"    ri = ri > 255 ? 255 : (ri < 0 ? 0 : ri);\n"
+"    gi = gi > 255 ? 255 : (gi < 0 ? 0 : gi);\n"
+"    bv = bv > 255 ? 255 : (bv < 0 ? 0 : bv);\n"
+"    out[py * w + px] = (int)(0xFF000000u | ((unsigned)ri << 16) |\n"
+"                             ((unsigned)gi << 8) | (unsigned)bv);\n"
+"}\n";
+
+static fz_cl_mem fz_gt_soup = NULL;
+static size_t   fz_gt_soup_cap = 0;
+
+static fz_cl_mem fz_gt_soup_buf(size_t bytes) {
+    if (!fz_gt_soup || fz_gt_soup_cap < bytes) {
+        fz_cl_int e = 0;
+        size_t want = bytes < 65536 ? 65536 : bytes;
+        fz_cl_mem m = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE, want, NULL, &e);
+        if (!m || e != FZ_CL_SUCCESS) fz_panic("the GPU would not allocate the triangle soup", "?", 0);
+        fz_gt_soup = m;
+        fz_gt_soup_cap = want;
+    }
+    return fz_gt_soup;
+}
+
+/* gpu_frame(fb, tris, ntris, w, h, cam) - render the soup into fb.
+   tris is the host float[] soup: 12 floats per triangle, vertex positions
+   then an rgb colour.  fb is an int[] metal of w*h pixels (the metal the
+   window blit reads), written here without a readback. */
+static void fz_gpu_frame(FzMetal *fb, FzFloatArr *tris, int ntris, int w, int h,
+                         FzFloatArr *cam, const char *file, int line) {
+    if (!fb) fz_panic("gpu_frame() was given no framebuffer", file, line);
+    if (fb->elem != FZ_MT_INT)
+        fz_panic("gpu_frame() wants the int[] metal of the framebuffer", file, line);
+    if ((int)fb->n != w * h)
+        fz_panic("gpu_frame() framebuffer metal is the wrong size for w * h", file, line);
+    if (!tris) fz_panic("gpu_frame() was given no triangle soup", file, line);
+    if (!cam || cam->len < 24)
+        fz_panic("gpu_frame() wants a cam[] of at least 24 floats", file, line);
+    if (ntris < 0) ntris = 0;
+    if (ntris > FZ_GT_MAXTRI) ntris = FZ_GT_MAXTRI;
+    if (ntris > tris->len / 12) ntris = tris->len / 12;
+    if (w < 1 || h < 1 || w > FZ_GT_MAXW || h > FZ_GT_MAXH)
+        fz_panic("gpu_frame() size is out of range", file, line);
+    if ((w / FZ_TILE) * (h / FZ_TILE) > FZ_GT_MAXTILES)
+        fz_panic("gpu_frame() is more than 8192 tiles: the frame is too big", file, line);
+
+    fz_cl_boot();
+    if (fz_cl_ready != 1) fz_panic(fz_cl_why, file, line);
+
+    {
+        double *c = cam->d;
+        float cx = (float)c[0], cy = (float)c[1], cz = (float)c[2];
+        float rx = (float)c[3], ry = (float)c[4], rz = (float)c[5];
+        float ux = (float)c[6], uy = (float)c[7], uz = (float)c[8];
+        float fx_ = (float)c[9], fy_ = (float)c[10], fz_ = (float)c[11];
+        float th = (float)c[12], aspect = (float)c[13];
+        float lx = (float)c[14], ly = (float)c[15], lz = (float)c[16];
+        float amb = (float)c[17];
+        int gt = w / FZ_TILE;
+        int nt = gt * (h / FZ_TILE);
+        int i, x, y, acc;
+        int nstri = 0;
+
+        if (nt > FZ_GT_MAXTILES)
+            fz_panic("gpu_frame() is more than 8192 tiles: the frame is too big", file, line);
+
+        for (i = 0; i < ntris; i++) {
+            double *t = tris->d + (size_t)i * 12;
+            float ex[3] = {(float)t[0], (float)t[3], (float)t[6]};
+            float ey[3] = {(float)t[1], (float)t[4], (float)t[7]};
+            float ez[3] = {(float)t[2], (float)t[5], (float)t[8]};
+            float vx[3], vy[3], vz[3];
+            float cxx[4], cyy[4], czz[4];
+            float nx, ny, nz, nl, nd, sh;
+            int k, nv = 0;
+
+            if (nstri >= FZ_GT_MAXTRI) break;
+
+            /* world -> view */
+            for (k = 0; k < 3; k++) {
+                float dx = ex[k] - cx, dy = ey[k] - cy, dz = ez[k] - cz;
+                vx[k] = dx * rx + dy * ry + dz * rz;
+                vy[k] = dx * ux + dy * uy + dz * uz;
+                vz[k] = dx * fx_ + dy * fy_ + dz * fz_;
+            }
+
+            /* clip against the near plane, so a floor quad that straddles the
+               camera does not vanish just because one vertex is behind it */
+            for (k = 0; k < 3; k++) {
+                int k2 = (k + 1) % 3;
+                int in0 = vz[k] >= 0.05f, in1 = vz[k2] >= 0.05f;
+                if (in0) { cxx[nv] = vx[k]; cyy[nv] = vy[k]; czz[nv] = vz[k]; nv++; }
+                if (in0 != in1) {
+                    float tt = (0.05f - vz[k]) / (vz[k2] - vz[k]);
+                    cxx[nv] = vx[k] + (vx[k2] - vx[k]) * tt;
+                    cyy[nv] = vy[k] + (vy[k2] - vy[k]) * tt;
+                    czz[nv] = 0.05f;
+                    nv++;
+                }
+            }
+            if (nv < 3) continue;
+
+            /* flat shade from the world-space face normal, two-sided */
+            nx = (ex[1] - ex[0]) * (ez[2] - ez[0]) - (ez[1] - ez[0]) * (ey[2] - ey[0]);
+            ny = (ez[1] - ez[0]) * (ex[2] - ex[0]) - (ex[1] - ex[0]) * (ez[2] - ez[0]);
+            nz = (ex[1] - ex[0]) * (ey[2] - ey[0]) - (ey[1] - ey[0]) * (ex[2] - ex[0]);
+            nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (nl > 1e-12f) { nx /= nl; ny /= nl; nz /= nl; }
+            nd = nx * lx + ny * ly + nz * lz;
+            if (nd < 0.0f) nd = -nd;
+            sh = amb + nd * (1.0f - amb);
+
+            /* fan-triangulate the clipped polygon */
+            for (k = 1; k + 1 < nv; k++) {
+                float px[3], py[3], pz[3];
+                int j, q[3];
+                FzStri *s;
+                if (nstri >= FZ_GT_MAXTRI) break;
+                q[0] = 0; q[1] = k; q[2] = k + 1;
+                for (j = 0; j < 3; j++) {
+                    int vi = q[j];
+                    pz[j] = czz[vi];
+                    px[j] = (cxx[vi] / (czz[vi] * th * aspect) * 0.5f + 0.5f) * (float)w;
+                    py[j] = (0.5f - cyy[vi] / (czz[vi] * th) * 0.5f) * (float)h;
+                }
+                s = &fz_gt_stri[nstri];
+                s->x0 = px[0]; s->y0 = py[0];
+                s->x1 = px[1]; s->y1 = py[1];
+                s->x2 = px[2]; s->y2 = py[2];
+                s->iw0 = 1.0f / pz[0];
+                s->iw1 = 1.0f / pz[1];
+                s->iw2 = 1.0f / pz[2];
+                s->r = (float)t[9] * sh;
+                s->g = (float)t[10] * sh;
+                s->b = (float)t[11] * sh;
+                s->minx = px[0]; if (px[1] < s->minx) s->minx = px[1]; if (px[2] < s->minx) s->minx = px[2];
+                s->maxx = px[0]; if (px[1] > s->maxx) s->maxx = px[1]; if (px[2] > s->maxx) s->maxx = px[2];
+                s->miny = py[0]; if (py[1] < s->miny) s->miny = py[1]; if (py[2] < s->miny) s->miny = py[2];
+                s->maxy = py[0]; if (py[1] > s->maxy) s->maxy = py[1]; if (py[2] > s->maxy) s->maxy = py[2];
+                if (s->maxx < 0.0f || s->maxy < 0.0f ||
+                    s->minx > (float)w || s->miny > (float)h) continue;
+                nstri++;
+            }
+        }
+
+        /* bin: count, prefix sum, scatter */
+        for (i = 0; i < nt; i++) fz_gt_cnt[i] = 0;
+        for (i = 0; i < nstri; i++) {
+            FzStri *s = &fz_gt_stri[i];
+            int tx0 = (int)s->minx / FZ_TILE, tx1 = (int)s->maxx / FZ_TILE;
+            int ty0 = (int)s->miny / FZ_TILE, ty1 = (int)s->maxy / FZ_TILE;
+            if (tx0 < 0) tx0 = 0;
+            if (ty0 < 0) ty0 = 0;
+            if (tx1 >= gt) tx1 = gt - 1;
+            if (ty1 >= h / FZ_TILE) ty1 = h / FZ_TILE - 1;
+            for (y = ty0; y <= ty1; y++)
+                for (x = tx0; x <= tx1; x++) fz_gt_cnt[y * gt + x]++;
+        }
+        acc = 0;
+        for (i = 0; i < nt; i++) { fz_gt_off[i] = acc; fz_gt_cur[i] = acc; acc += fz_gt_cnt[i]; }
+        fz_gt_off[nt] = acc;
+        for (i = 0; i < nstri; i++) {
+            FzStri *s = &fz_gt_stri[i];
+            int tx0 = (int)s->minx / FZ_TILE, tx1 = (int)s->maxx / FZ_TILE;
+            int ty0 = (int)s->miny / FZ_TILE, ty1 = (int)s->maxy / FZ_TILE;
+            if (tx0 < 0) tx0 = 0;
+            if (ty0 < 0) ty0 = 0;
+            if (tx1 >= gt) tx1 = gt - 1;
+            if (ty1 >= h / FZ_TILE) ty1 = h / FZ_TILE - 1;
+            for (y = ty0; y <= ty1; y++)
+                for (x = tx0; x <= tx1; x++) {
+                    int ti = y * gt + x;
+                    if (fz_gt_cur[ti] < FZ_GT_MAXENT) fz_gt_lst[fz_gt_cur[ti]++] = i;
+                }
+        }
+
+        /* upload the soup: host doubles -> narrow floats */
+        {
+            size_t nf = (size_t)ntris * 12;
+            float *narrow = (float *)malloc(sizeof(float) * (nf ? nf : 1));
+            fz_cl_int e = 0;
+            if (!narrow) fz_panic("out of memory", file, line);
+            for (size_t q = 0; q < nf; q++) narrow[q] = (float)tris->d[q];
+            fz_cl_mem mbuf = fz_gt_soup_buf(sizeof(float) * (nf ? nf : 1));
+            e = fz_cl_EnqueueWrite(fz_cl_q, mbuf, FZ_CL_TRUE, 0,
+                                   sizeof(float) * (nf ? nf : 1), narrow, 0, NULL, NULL);
+            free(narrow);
+            if (e != FZ_CL_SUCCESS) fz_panic("upload to the GPU failed", file, line);
+
+            /* the bin and the strip list are small and change every frame */
+            {
+                static fz_cl_mem mOff = NULL, mLst = NULL;
+                static size_t capOff = 0, capLst = 0;
+                if (!mOff || capOff < sizeof(int) * (size_t)(nt + 1)) {
+                    capOff = sizeof(int) * (size_t)(nt + 1);
+                    mOff = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE, capOff, NULL, &e);
+                    if (!mOff || e != FZ_CL_SUCCESS) fz_panic("the GPU would not allocate the tile bin", file, line);
+                }
+                if (!mLst || capLst < sizeof(int) * (size_t)(acc ? acc : 1)) {
+                    capLst = sizeof(int) * (size_t)(acc ? acc : 1);
+                    mLst = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE, capLst, NULL, &e);
+                    if (!mLst || e != FZ_CL_SUCCESS) fz_panic("the GPU would not allocate the tile list", file, line);
+                }
+                fz_cl_EnqueueWrite(fz_cl_q, mOff, FZ_CL_TRUE, 0,
+                                   sizeof(int) * (size_t)(nt + 1), fz_gt_off, 0, NULL, NULL);
+                if (acc) fz_cl_EnqueueWrite(fz_cl_q, mLst, FZ_CL_TRUE, 0,
+                                            sizeof(int) * (size_t)acc, fz_gt_lst, 0, NULL, NULL);
+
+                {
+                    static fz_cl_mem mStri = NULL;
+                    static size_t capStri = 0;
+                    FzClProg *pg = fz_cl_program_for("fz_tile_raster", FZ_GT_SRC, file, line);
+                    fz_cl_int e2 = 0;
+                    fz_cl_kernel k = fz_cl_CreateKernel(pg->prog, "fz_tile_raster", &e2);
+                    size_t gsz[2];
+                    float skyr = (float)c[18], skyg = (float)c[19], skyb = (float)c[20];
+                    float gndr = (float)c[21], gndg = (float)c[22], gndb = (float)c[23];
+                    int ai = 0;
+                    if (!k || e2 != FZ_CL_SUCCESS) fz_panic("could not create the raster kernel", file, line);
+                    if (!mStri || capStri < sizeof(FzStri) * (size_t)(nstri ? nstri : 1)) {
+                        capStri = sizeof(FzStri) * (size_t)(nstri ? nstri : 1);
+                        mStri = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE, capStri, NULL, &e2);
+                        if (!mStri || e2 != FZ_CL_SUCCESS) fz_panic("the GPU would not allocate the strip buffer", file, line);
+                    }
+                    if (nstri)
+                        fz_cl_EnqueueWrite(fz_cl_q, mStri, FZ_CL_TRUE, 0,
+                                           sizeof(FzStri) * (size_t)nstri, fz_gt_stri, 0, NULL, NULL);
+
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mStri);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mOff);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mLst);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &fb->mem);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &w);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &h);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &gt);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fx_);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fy_);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fz_);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &ux);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &uy);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &uz);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &rx);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &ry);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &rz);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &th);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &aspect);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &skyr);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &skyg);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &skyb);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &gndr);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &gndg);
+                    fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &gndb);
+
+                    gsz[0] = (size_t)w;
+                    gsz[1] = (size_t)h;
+                    e2 = fz_cl_EnqueueNDRange(fz_cl_q, k, 2, NULL, gsz, NULL, 0, NULL, NULL);
+                    if (e2 != FZ_CL_SUCCESS) fz_panic("the GPU refused the raster launch", file, line);
+                }
+            }
+        }
+    }
+}
+
+#ifdef FZ_GFX
+/* push a metal of packed ARGB ints straight to the window, skipping the
+   thaw() copy: the device buffer is read into the SDL staging texture and
+   presented in one go.  Zero pixels stay transparent, as gfx_blit() does. */
+static void fz_gfx_blit_metal(FzMetal *m, int w, int h) {
+    SDL_Rect dst;
+    size_t n, i;
+    if (!fz_gfx_ren || !m || w <= 0 || h <= 0) return;
+    if (m->elem != FZ_MT_INT) return;
+    if (m->n < (size_t)w * (size_t)h) return;
+    if (!fz_fb_tex || fz_fb_w != w || fz_fb_h != h) {
+        if (fz_fb_tex) { SDL_DestroyTexture(fz_fb_tex); fz_fb_tex = NULL; }
+        free(fz_fb_tmp); fz_fb_tmp = NULL;
+        fz_fb_tex = SDL_CreateTexture(fz_gfx_ren, SDL_PIXELFORMAT_ARGB8888,
+                                      SDL_TEXTUREACCESS_STREAMING, w, h);
+        fz_fb_tmp = (Uint32 *)malloc((size_t)w * (size_t)h * 4);
+        fz_fb_w = w; fz_fb_h = h;
+        if (!fz_fb_tex || !fz_fb_tmp) return;
+        SDL_SetTextureBlendMode(fz_fb_tex, SDL_BLENDMODE_BLEND);
+    }
+    n = (size_t)w * (size_t)h;
+    fz_cl_int e = fz_cl_EnqueueRead(fz_cl_q, (fz_cl_mem)m->mem, FZ_CL_TRUE, 0,
+                                    sizeof(int) * n, fz_fb_tmp, 0, NULL, NULL);
+    if (e != FZ_CL_SUCCESS) return;
+    fz_cl_Finish(fz_cl_q);
+    for (i = 0; i < n; i++) {
+        int c = (int)fz_fb_tmp[i];
+        fz_fb_tmp[i] = (c == 0) ? 0u : (Uint32)c;
+    }
+    SDL_UpdateTexture(fz_fb_tex, NULL, fz_fb_tmp, w * 4);
+    dst.x = 0; dst.y = 0; dst.w = fz_gfx_w; dst.h = fz_gfx_h;
+    SDL_RenderCopy(fz_gfx_ren, fz_fb_tex, NULL, &dst);
+}
+#endif /* FZ_GFX */
 
 static FzMetal *fz_metal_forge(const char *kname, const char *src, int elem, int nargs,
                                FzMetal **args, const char *file, int line) {

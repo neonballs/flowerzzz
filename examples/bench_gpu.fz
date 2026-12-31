@@ -1,0 +1,34 @@
+use "../lib/fz3d2.fz";
+
+overt run(bool gpu, float tile, int frames) : float {
+	exists World w = new World(960, 540, "bench");
+	w.use_gpu = gpu;
+	w.tile_size = tile;
+	w.set_sky(28, 34, 52);
+	w.set_light(0.4, 1.0, 0.3);
+	w.add_floor(40.0, 70, 74, 86);
+	for (exists int i = 0; i < 24; i++) {
+		w.add_box(to_float(i % 6) * 2.0 - 5.0, 0.5, to_float(i / 6) * 2.0 + 3.0,
+			1.2, 1.0, 1.2, 100 + i * 5, 120, 160);
+	}
+	exists int t0 = w.cv.now();
+	for (exists int f = 0; f < frames; f++) {
+		if (!w.tick()) { break; }
+		w.show();
+	}
+	exists int t1 = w.cv.now();
+	w.close();
+	free(w);
+	return to_float(t1 - t0) / to_float(frames);
+}
+
+overt main() : void {
+	exists float a = run(false, 0.0, 30);   // CPU, no tessellation
+	exists float b = run(false, 4.0, 30);   // CPU, tessellated
+	exists float c = run(true, 0.0, 30);    // GPU, no tessellation
+	exists float d = run(true, 4.0, 30);    // GPU, tessellated
+	print("cpu flat  ms/frame: " + a);
+	print("cpu tile4 ms/frame: " + b);
+	print("gpu flat  ms/frame: " + c);
+	print("gpu tile4 ms/frame: " + d);
+}
