@@ -7750,7 +7750,10 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
     int gt = (w + FZ_TILE - 1) / FZ_TILE;
     int gr = (h + FZ_TILE - 1) / FZ_TILE;
     int nt = gt * gr;
-    float lm[16];
+    /* static, not stack: the light matrix is uploaded with a non-blocking
+       clEnqueueWrite, and the driver copies the host pointer at flush time.
+       A stack array here is dead by then and the kernel reads zeros. */
+    static float lm[16];
     int ai, i;
     size_t gsz[2];
 
@@ -7767,8 +7770,12 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         fz_cl_int e = 0;
         fz_cl_mem mShd = fz_gt_buf(&fz_gt_m_shd, sizeof(float) * (size_t)sres * (size_t)sres,
                                    "the GPU would not allocate the shadow map");
-        const float *shsoup = fz_shsoup_n ? fz_shsoup : soup;
-        int shntris = fz_shsoup_n ? fz_shsoup_n : ntris;
+        /* Analytic shadow casters own the box shadows outright.  If any
+           exist, the map must carry the prop soup alone - never fall back to
+           the full soup, or the same box is shadowed twice (once exactly,
+           once through a texel grid) and the edge zigzags. */
+        const float *shsoup = fz_shsoup_n ? fz_shsoup : (fz_shbox_n ? NULL : soup);
+        int shntris = fz_shsoup_n ? fz_shsoup_n : (fz_shbox_n ? 0 : ntris);
         fz_gt_light_matrix_vis(cam, soup, ntris, shsoup, shntris, lm);
         { double _tsp = fz_us_now();
         ns = fz_gt_project(&fz_gt_shad, shsoup, shntris, cam, sres, sres, lm, 1, sres);
@@ -7829,6 +7836,23 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         int ts = FZ_TILE;
         int shon = fz_gt_sh_on ? 1 : 0;
         float shstr = fz_gt_sh_str, shbias = fz_gt_sh_bias;
+        /* shadow_bias is documented in WORLD units - that is what the CPU
+           map (fz3d.fz) compares against, because its depth is world-space.
+           The GPU map is normalised to the light frustum, so the same
+           constant would be ~1 world unit of slack there and would erase
+           every shadow.  Convert: depth per world unit is |grad sd|. */
+        {
+            float g = sqrtf(lm[8] * lm[8] + lm[9] * lm[9] + lm[10] * lm[10]);
+            if (fz_gt_sh_on && g > 0.0f) {
+                /* plus one shadow texel of world-space slack, the same term
+                   the CPU map adds (fz3d.fz: sh_texel * slope). */
+                float su = sqrtf(lm[0] * lm[0] + lm[1] * lm[1] + lm[2] * lm[2]);
+                float sv = sqrtf(lm[4] * lm[4] + lm[5] * lm[5] + lm[6] * lm[6]);
+                float smin = su < sv ? su : sv;
+                float texel = smin > 0.0f ? 1.0f / (smin * (float)fz_gt_sh_res) : 0.0f;
+                shbias = (shbias + texel) * g;
+            }
+        }
         int sres = fz_gt_sh_res;
         int nn = ns > 0 ? fz_gt_main.off[nt] : 0;
 
