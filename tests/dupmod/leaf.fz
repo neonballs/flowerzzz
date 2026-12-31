@@ -1,0 +1,9 @@
+// Regression fixture: a module that defines a skeleton, so including it twice
+// is a hard error (FZ0002 "skeleton 'Leaf' is defined twice").
+overt skeleton Leaf {
+	overt int v;
+
+	overt Leaf(int vv) {
+		my.v = vv;
+	}
+}

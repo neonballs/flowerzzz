@@ -464,6 +464,7 @@ check t_cname_reserved $'5\n10\n6\n4'
 
 check t_field_empty $'0\n3\n0\n2'
 check t_taskarr_decl $'4\npool 0'
+check t_use_dup $'21\n42'
 
 # pool_threads(): env FZ_THREADS beats the baked --threads default, which beats
 # one-per-core. Probe all three rungs against a fixed expectation.

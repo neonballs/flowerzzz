@@ -1,3 +1,19 @@
+## 8.5.1
+
+* **Fix: a module reached through two paths is now included once.** `use`
+  deduplicated on the resolved absolute path, so the same library found twice
+  under two different roots was spliced twice and its skeletons were defined
+  twice — `error[FZ0002]: skeleton 'Vec3' is defined twice` when a project-local
+  `fz3d.fz` sat beside a copy reached through `lib/`. `expand_uses()` now keys
+  module identity on the file name (the first resolution still wins, so the
+  documented "the including file's own directory always wins" shadowing rule is
+  unchanged) and warns when two same-named files have different contents rather
+  than silently dropping one. No API change; nothing was removed.
+
+* **Test:** `tests/t_use_dup.fz` + `tests/dupmod/` — two byte-identical copies
+  of a module with a skeleton, reached by different paths. Fails with FZ0002
+  before the fix, prints `21\n42` after.
+
 ## 8.5.0
 
 * **Skip the CPU depth-buffer clear on the GPU path.** `Renderer.clear()` filled

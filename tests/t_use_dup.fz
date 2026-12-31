@@ -1,0 +1,13 @@
+// t_use_dup - the same module reached through two different paths must be
+// spliced once.  Here `dupmod/leaf.fz` and `dupmod/sub/leaf.fz` are byte-
+// identical copies of the same module; before the fix both were expanded and
+// the skeleton was defined twice (FZ0002 "skeleton 'Leaf' is defined twice").
+use "dupmod/leaf.fz";
+use "dupmod/sub/mid.fz";
+
+overt main() : void {
+	exists Leaf a = new Leaf(21);
+	println(to_string(a.v));
+	println(to_string(leaf_twice(21)));
+	free(a);
+}

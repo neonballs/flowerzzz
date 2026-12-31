@@ -7464,10 +7464,20 @@ class Compiler:
         raise FzError('unknown expression %r' % k, node.get('line', 0))
 
 
-def expand_uses(items, fname, seen=None, stack=None):
-    """splice every use'd file's items in place, once, with cycle detection."""
+def expand_uses(items, fname, seen=None, stack=None, mods=None):
+    """splice every use'd file's items in place, once, with cycle detection.
+
+    A module's identity is its file name, not its absolute path: the same
+    library reached through two different roots (a project-local copy and the
+    installed `lib/`, say) is one module and is spliced once. The first
+    resolution wins, which keeps the documented "the including file's own
+    directory always wins" shadowing rule. Two same-named files with different
+    contents are reported, since silently dropping the second one would hide a
+    stale copy.
+    """
     seen = set() if seen is None else seen
     stack = [] if stack is None else stack
+    mods = {} if mods is None else mods
     out = []
     for it in items:
         if it['t'] != 'Use':
@@ -7491,7 +7501,19 @@ def expand_uses(items, fname, seen=None, stack=None):
         if path in stack:
             chain = ' -> '.join(os.path.basename(p) for p in stack + [path])
             raise FzError('use cycle: %s' % chain, it['line'])
-        if path in seen:
+        mod = os.path.basename(path)
+        if path in seen or mod in mods:
+            first = mods.get(mod)
+            if first and first != path:
+                try:
+                    same = (open(first, 'rb').read() == open(path, 'rb').read())
+                except OSError:
+                    same = True
+                if not same:
+                    sys.stderr.write(
+                        "fz: warning: module '%s' is already included from %s; "
+                        "ignoring %s (the two copies differ)\n"
+                        % (mod, first, path))
             continue
         if not os.path.exists(path):
             raise FzError("use cannot find '%s'" % it['path'], it['line'])
@@ -7500,8 +7522,9 @@ def expand_uses(items, fname, seen=None, stack=None):
         except OSError as e:
             raise FzError("use cannot read '%s': %s" % (it['path'], e.strerror), it['line'])
         seen.add(path)
+        mods[mod] = path
         sub = Parser(lex(src, path), path).parse_program()
-        out.extend(expand_uses(sub, path, seen, stack + [path]))
+        out.extend(expand_uses(sub, path, seen, stack + [path], mods))
     return out
 
 
@@ -7873,7 +7896,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '8.5.0'
+VERSION = '8.5.1'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

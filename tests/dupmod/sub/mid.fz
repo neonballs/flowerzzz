@@ -1,0 +1,9 @@
+// Regression fixture: reaches the same module name by a different path.
+use "leaf.fz";
+
+overt leaf_twice(int v) : int {
+	exists Leaf a = new Leaf(v);
+	exists int r = a.v * 2;
+	free(a);
+	return r;
+}

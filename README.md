@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **8.5.0**.  See `CHANGELOG.md` for what landed when.
+Current version: **8.5.1**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -79,7 +79,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
-- [What's not in v8.5.0](#whats-not-in-v850)
+- [What's not in v8.5.1](#whats-not-in-v851)
 - [Repository Layout](#repository-layout)
 
 ## Formatting: `fz fmt`
@@ -2563,7 +2563,7 @@ name it. Keep try blocks small, or free what you allocate before you fail.
 
 ## Modules, Traits & Sum Types
 
-* **Modules (`use "file.fz";`):** Resolved relative to the including file, then the compiler/install `lib/` directories, then `$FZPATH`. Circular imports are detected and rejected.
+* **Modules (`use "file.fz";`):** Resolved relative to the including file, then the compiler/install `lib/` directories, then `$FZPATH`. Circular imports are detected and rejected. A module is identified by its file name, so the same library reached through two different roots is included **once** — the first resolution wins (the including file's own directory, as above). If two same-named files differ in content, the second is skipped with a warning.
 * **Traits (`trait`):** Structural interfaces monomorphised at compile time into static C functions (`fz_fn__Skeleton`) with zero dynamic dispatch.
 * **Sum Types (`choice` & `match`):** Tagged unions compiled to C `struct` + `union` values. `match` is checked for exhaustiveness at compile time.
 * **Nested traits & choices (3.8.5):** A `trait` or `choice` may be declared *inside* a skeleton body, where it is encapsulated. It must be `hermetic`, and only that skeleton's own methods can name it — the outside world has no syntax to reach it. This is how a skeleton keeps a private sum type or a private interface for its internals:
@@ -2934,7 +2934,7 @@ timestamp, a count and a short SHA-256 per package. `import` skips anything
 already installed or colliding with a shipped name, and validates each file
 before keeping it — so re-running it is safe.
 
-## What's not in v8.5.0
+## What's not in v8.5.1
 
 * No inheritance or vtables (`trait` monomorphisation and composition only).
 * No user-defined generic *types* (`Box<T>`) or closures. Generic *procedures*
