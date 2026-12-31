@@ -3,6 +3,9 @@ use "fz3d2.fz";
 // it and leave the open floor alone, and both switches must be off by default.
 overt main() : void {
 	exists World w = new World(320, 200, "shadow");
+	// shadow_at() reads the CPU shadow map; the GPU path does not build one
+	// unless asked, so this test asks.
+	w.cpu_shadow = true;
 	if (!w.alive) { println("NO WINDOW"); return; }
 	w.add_floor(40.0, 70, 74, 86);
 	w.add_box(0.0, 2.0, 0.0, 2.0, 4.0, 2.0, 200, 90, 60);

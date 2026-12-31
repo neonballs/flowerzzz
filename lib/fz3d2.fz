@@ -251,9 +251,10 @@ overt skeleton World {
 	overt metal gfb;         // the GPU framebuffer metal (null when on CPU)
 	overt float[] gcam;      // the 24-float camera the GPU path reads
 	overt bool gpu_fast;     // true = blit the metal straight, skip the readback
-	// The GPU path builds its shadow map on the GPU.  The CPU shadow map is
-	// still built when shadows/ao are on so shadow_at()/ao_at() keep answering
-	// - set this false if you never query them and want the CPU time back.
+	// The GPU path builds its own shadow map on the GPU, so the CPU one is
+	// pure overhead unless somebody calls shadow_at()/ao_at().  It is off by
+	// default when use_gpu is on; set it true if you want those queries to
+	// answer (they cost a full CPU shadow map per frame).
 	overt bool cpu_shadow;
 	overt Box scratch;        // reused by draw_box(), so it allocates nothing
 	overt Mesh[] meshes;      // every mesh loaded by add_mesh()/add_model()
@@ -319,10 +320,10 @@ overt skeleton World {
 		// meshes with thousands of vertices - a 24-vertex cube never
 		// recovers it.  Turn it on for make_torus_knot() and friends.
 		my.gpu_fast = false;
-		my.cpu_shadow = true;
 		my.gcam = [];
 		for (exists int gi = 0; gi < 24; gi++) { my.gcam.push(0.0); }
 		my.use_gpu = (gpu_available() == 1);
+		my.cpu_shadow = !my.use_gpu;
 		if (my.use_gpu) {
 			my.gfb = metal_alloc(w * h, "int");
 		}

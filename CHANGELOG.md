@@ -26,6 +26,12 @@
 * **`metal_read_into(m, dst)`** - `thaw_int()` without the allocation, for
   per-frame readback into an `int[]` you already own.
 * **`gpu_available()`** - whether the device came up.
+* **`cpu_shadow` now defaults to off when `use_gpu` is on.** The GPU path builds
+  its own shadow map, so the CPU one was pure overhead - ~14.6 ms/frame on the
+  arena at 2048px. Set `w.cpu_shadow = true` if you call `shadow_at()`/`ao_at()`.
+* **Measured on NEON ARENA (1920x1080, 400 frames, software SDL, offscreen):**
+  CPU path 52.9 ms/frame (18.9 fps) -> GPU path 31.4 ms/frame (31.9 fps).
+  1.69x faster, 40.7% of frame time gone, 21.5 ms/frame saved.
 * Tests: `tests/t_fz3d2_gpu.fz` (GPU path end to end: sky, floor, box, shadow
   darkening, AO, CPU fallback) and `tests/t_gpu_soup.fz` (soup, shadow, AO and
   post with no window at all).
