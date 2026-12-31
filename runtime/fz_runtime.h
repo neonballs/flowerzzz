@@ -7155,6 +7155,8 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         mShd = fz_gt_buf(&fz_gt_m_shd, sizeof(float) * (size_t)sres * (size_t)sres, "shadow map");
         mLm = fz_gt_buf(&fz_gt_m_lm, sizeof(float) * 16, "light matrix");
 
+        { const char *dbg = getenv("FZ_GT_DBG");
+          if (dbg) fprintf(stderr, "GTLINE ns=%d nn=%d nt=%d\n", ns, nn, nt); }
         double _tu0 = fz_us_now();
         if (ns > 0) {
             fz_cl_wr("main_upload", mS, sizeof(FzStri) * (size_t)ns, fz_gt_main.stri);
