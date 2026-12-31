@@ -4721,6 +4721,7 @@ typedef fz_cl_handle fz_cl_platform_id, fz_cl_device_id, fz_cl_context,
 #define FZ_CL_MEM_READ_ONLY       4u
 #define FZ_CL_MEM_COPY_HOST_PTR   32u
 #define FZ_CL_TRUE                1u
+#define FZ_CL_FALSE               0u
 #define FZ_CL_PROGRAM_BUILD_LOG   0x1183u
 
 typedef fz_cl_int (*fz_pf_GetPlatformIDs)(fz_cl_uint, fz_cl_platform_id *, fz_cl_uint *);
@@ -6144,12 +6145,12 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_mem mL = fz_gt_buf(&fz_gt_s_lst, sizeof(int) * (size_t)(fz_gt_shad.off[sgt * sgt] + 1), "shadow list");
             int nn = fz_gt_shad.off[sgt * sgt];
             if (!ks || e != FZ_CL_SUCCESS) fz_panic("no shadow kernel", file, line);
-            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_TRUE, 0, sizeof(FzStri) * (size_t)ns,
+            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_FALSE, 0, sizeof(FzStri) * (size_t)ns,
                                fz_gt_shad.stri, 0, NULL, NULL);
-            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_TRUE, 0, sizeof(int) * (size_t)(sgt * sgt + 1),
+            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_FALSE, 0, sizeof(int) * (size_t)(sgt * sgt + 1),
                                fz_gt_shad.off, 0, NULL, NULL);
             if (nn > 0)
-                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_TRUE, 0, sizeof(int) * (size_t)nn,
+                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_FALSE, 0, sizeof(int) * (size_t)nn,
                                    fz_gt_shad.lst, 0, NULL, NULL);
             ai = 0;
             fz_cl_SetKernelArg(ks, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mS);
@@ -6189,15 +6190,15 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
         mLm = fz_gt_buf(&fz_gt_m_lm, sizeof(float) * 16, "light matrix");
 
         if (ns > 0) {
-            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_TRUE, 0, sizeof(FzStri) * (size_t)ns,
+            fz_cl_EnqueueWrite(fz_cl_q, mS, FZ_CL_FALSE, 0, sizeof(FzStri) * (size_t)ns,
                                fz_gt_main.stri, 0, NULL, NULL);
-            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_TRUE, 0, sizeof(int) * (size_t)(nt + 1),
+            fz_cl_EnqueueWrite(fz_cl_q, mO, FZ_CL_FALSE, 0, sizeof(int) * (size_t)(nt + 1),
                                fz_gt_main.off, 0, NULL, NULL);
             if (nn > 0)
-                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_TRUE, 0, sizeof(int) * (size_t)nn,
+                fz_cl_EnqueueWrite(fz_cl_q, mL, FZ_CL_FALSE, 0, sizeof(int) * (size_t)nn,
                                    fz_gt_main.lst, 0, NULL, NULL);
         }
-        fz_cl_EnqueueWrite(fz_cl_q, mLm, FZ_CL_TRUE, 0, sizeof(float) * 16, lm, 0, NULL, NULL);
+        fz_cl_EnqueueWrite(fz_cl_q, mLm, FZ_CL_FALSE, 0, sizeof(float) * 16, lm, 0, NULL, NULL);
 
         ai = 0;
         fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(fz_cl_mem), &mS);
