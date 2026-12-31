@@ -2269,7 +2269,7 @@ FSTDLIB = {
 # generate a kernel from a procedure you wrote, which a C template cannot do.
 METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit',
                   'gpu_frame', 'gpu_frame_soup', 'gpu_post',
-                  'gpu_shadow', 'gpu_ao',
+                  'gpu_shadow', 'gpu_ao', 'gpu_fog',
                   'gpu_shadow_box', 'gpu_shadow_box_clear',
                   'gpu_soup_clear', 'gpu_soup_cam', 'gpu_soup_box',
                   'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw',
@@ -3229,14 +3229,18 @@ class Compiler:
                       % (fb, sp, nt, w, h, cm, self.srcname(), node['line']))
             return ('', ('void',), None)
 
-        if nm in ('gpu_shadow', 'gpu_ao'):
+        if nm in ('gpu_shadow', 'gpu_ao', 'gpu_fog'):
             if nm == 'gpu_shadow' and len(args) not in (4, 5):
                 raise FzError('gpu_shadow takes on, res, strength, bias and '
                               'optionally soft', ln,
                               help='`gpu_shadow(1, 1024, 0.55, 0.0025, 0)`')
-            if nm == 'gpu_ao' and len(args) != 3:
-                raise FzError('gpu_ao takes on, strength and radius', ln,
-                              help='`gpu_ao(1, 0.30, 1.0)`')
+            if nm == 'gpu_ao' and len(args) not in (3, 7):
+                raise FzError('gpu_ao takes on, strength, radius and '
+                              'optionally curve, r, g, b', ln,
+                              help='`gpu_ao(1, 0.30, 1.0, 1.0, 0.0, 0.0, 0.0)`')
+            if nm == 'gpu_fog' and len(args) != 6:
+                raise FzError('gpu_fog takes on, r, g, b, density and start', ln,
+                              help='`gpu_fog(1, 0.62, 0.70, 0.80, 0.02, 8.0)`')
             parts = []
             for a in args:
                 c, t, tmp = self.expr(a, env)
@@ -3246,9 +3250,14 @@ class Compiler:
                 soft = parts[4] if len(parts) > 4 else '2.0'
                 self.emit('fz_gpu_shadow((int)(%s), (int)(%s), %s, %s, %s);'
                           % (parts[0], parts[1], parts[2], parts[3], soft))
+            elif nm == 'gpu_ao':
+                extra = (parts[3], parts[4], parts[5], parts[6]) \
+                    if len(parts) == 7 else ('1.0', '0.0', '0.0', '0.0')
+                self.emit('fz_gpu_ao((int)(%s), %s, %s, %s, %s, %s, %s);'
+                          % ((parts[0], parts[1], parts[2]) + extra))
             else:
-                self.emit('fz_gpu_ao((int)(%s), %s, %s);'
-                          % (parts[0], parts[1], parts[2]))
+                self.emit('fz_gpu_fog((int)(%s), %s, %s, %s, %s, %s);'
+                          % tuple(parts))
             return ('', ('void',), None)
 
         if nm == 'gpu_shadow_box':

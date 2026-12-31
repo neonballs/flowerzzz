@@ -6149,8 +6149,18 @@ static FzMetal *fz_metal_alloc(int n, int elem) {
                                           projected from the light into an
                                           ortho depth buffer and sampled with
                                           a 3x3 PCF in the raster kernel.
-     gpu_ao(on, strength, radius)         screen-space ambient occlusion over
+     gpu_ao(on, strength, radius, curve, r, g, b)
+                                          screen-space ambient occlusion over
                                           the depth buffer the raster writes.
+                                          curve reshapes the falloff (1 linear,
+                                          >1 tight contact core, <1 wide skirt);
+                                          (r, g, b) is where the occlusion goes
+                                          - black darkens, a colour tints it.
+     gpu_fog(on, r, g, b, density, start)
+                                          exponential distance haze blended
+                                          toward (r, g, b).  The sky is at
+                                          infinity and becomes the fog colour
+                                          itself, so the horizon has no seam.
      gpu_post(fb, w, h, vig, contrast, sat, bloom)
                                           the post_fx chain as a kernel, so a
                                           GPU frame keeps its vignette.
@@ -6222,6 +6232,11 @@ static int   fz_gt_sh_on = 0, fz_gt_sh_res = 1024, fz_gt_sh_soft = 2;
 static float fz_gt_sh_str = 0.55f, fz_gt_sh_bias = 0.0025f;
 static int   fz_gt_ao_on = 0;
 static float fz_gt_ao_str = 0.30f, fz_gt_ao_rad = 1.0f;
+static float fz_gt_ao_curve = 1.0f;
+static float fz_gt_ao_r = 0.0f, fz_gt_ao_g = 0.0f, fz_gt_ao_b = 0.0f;
+static int   fz_gt_fog_on = 0;
+static float fz_gt_fog_r = 0.62f, fz_gt_fog_g = 0.70f, fz_gt_fog_b = 0.80f;
+static float fz_gt_fog_den = 0.02f, fz_gt_fog_start = 8.0f;
 
 static void *fz_gt_realloc(void *p, size_t bytes, const char *what) {
     void *q = realloc(p, bytes ? bytes : 1);
@@ -6374,7 +6389,9 @@ static const char *FZ_GT_SRC =
 "                             int shres, float shstr, float shbias, int shon,\n"
 "                             int shsoft,\n"
 "                             __global const float *B, int nbox,\n"
-"                             float ldx, float ldy, float ldz)\n"
+"                             float ldx, float ldy, float ldz,\n"
+"                             float fogden, float fogstart,\n"
+"                             float fogr, float fogg, float fogb, int fogon)\n"
 "{\n"
 "    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
 "    if (px >= w || py >= h) return;\n"
@@ -6394,17 +6411,30 @@ static const char *FZ_GT_SRC =
 "        float r = S[bi].r, g = S[bi].g, b = S[bi].b;\n"
 "        float z = 1.0f / best;\n"
 "        dep[py * w + px] = z;\n"
+"        float u = ((fx / (float)w) * 2.0f - 1.0f) * th * aspect;\n"
+"        float v = (1.0f - (fy / (float)h) * 2.0f) * th;\n"
+"        float wx = camx + rgx * (u * z) + upx * (v * z) + fwx * z;\n"
+"        float wy = camy + rgy * (u * z) + upy * (v * z) + fwy * z;\n"
+"        float wz = camz + rgz * (u * z) + upz * (v * z) + fwz * z;\n"
 "        if (shon) {\n"
-"            float u = ((fx / (float)w) * 2.0f - 1.0f) * th * aspect;\n"
-"            float v = (1.0f - (fy / (float)h) * 2.0f) * th;\n"
-"            float wx = camx + rgx * (u * z) + upx * (v * z) + fwx * z;\n"
-"            float wy = camy + rgy * (u * z) + upy * (v * z) + fwy * z;\n"
-"            float wz = camz + rgz * (u * z) + upz * (v * z) + fwz * z;\n"
 "            float lit = fz_shadow(shd, shres, wx, wy, wz, LM, shbias, shsoft);\n"
 "            /* boxes are exact; the map is left with the props alone */\n"
 "            if (nbox > 0) { lit *= fz_shadow_box(B, nbox, wx, wy, wz, ldx, ldy, ldz); }\n"
 "            float k = 1.0f - shstr * (1.0f - lit);\n"
 "            r *= k; g *= k; b *= k;\n"
+"        }\n"
+"        if (fogon && fogden > 0.0f) {\n"
+"            /* distance to the eye is |ray dir| * z, not z: the ray is not\n"
+"               axis-aligned off-centre, and z alone bends the fog by angle */\n"
+"            float ddx = fwx + rgx * u + upx * v;\n"
+"            float ddy = fwy + rgy * u + upy * v;\n"
+"            float ddz = fwz + rgz * u + upz * v;\n"
+"            float d = sqrt(ddx * ddx + ddy * ddy + ddz * ddz) * z;\n"
+"            float f = 1.0f - exp(-fogden * (d > fogstart ? d - fogstart : 0.0f));\n"
+"            if (f > 1.0f) f = 1.0f;\n"
+"            r = r + (fogr - r) * f;\n"
+"            g = g + (fogg - g) * f;\n"
+"            b = b + (fogb - b) * f;\n"
 "        }\n"
 "        int ri = (int)(r * 255.0f + 0.5f);\n"
 "        int gi = (int)(g * 255.0f + 0.5f);\n"
@@ -6417,6 +6447,18 @@ static const char *FZ_GT_SRC =
 "        return;\n"
 "    }\n"
 "    dep[py * w + px] = 0.0f;\n"
+"    if (fogon && fogden > 0.0f) {\n"
+"        /* sky is at infinity: it IS the fog, so the horizon has no seam */\n"
+"        int sr = (int)(fogr * 255.0f + 0.5f);\n"
+"        int sg = (int)(fogg * 255.0f + 0.5f);\n"
+"        int sb = (int)(fogb * 255.0f + 0.5f);\n"
+"        sr = sr > 255 ? 255 : (sr < 0 ? 0 : sr);\n"
+"        sg = sg > 255 ? 255 : (sg < 0 ? 0 : sg);\n"
+"        sb = sb > 255 ? 255 : (sb < 0 ? 0 : sb);\n"
+"        out[py * w + px] = (int)(0xFF000000u | ((unsigned)sr << 16) |\n"
+"                                 ((unsigned)sg << 8) | (unsigned)sb);\n"
+"        return;\n"
+"    }\n"
 "    float u = ((fx / (float)w) * 2.0f - 1.0f) * th * aspect;\n"
 "    float v = (1.0f - (fy / (float)h) * 2.0f) * th;\n"
 "    float dx = fwx + rgx * u + upx * v;\n"
@@ -6455,7 +6497,8 @@ static const char *FZ_GT_SRC =
 "}\n"
 "__kernel void fz_ao_pass(__global int *img, __global const float *dep,\n"
 "                         int w, int h, float th, float aspect,\n"
-"                         float strength, float radius)\n"
+"                         float strength, float radius,\n"
+"                         float curve, float aor, float aog, float aob)\n"
 "{\n"
 "    int px = (int)get_global_id(0), py = (int)get_global_id(1);\n"
 "    if (px >= w || py >= h) return;\n"
@@ -6484,10 +6527,18 @@ static const char *FZ_GT_SRC =
 "    }\n"
 "    occ = occ * 0.125f * strength;\n"
 "    if (occ > 0.85f) occ = 0.85f;\n"
+"    /* curve shapes the falloff: 1 is linear, >1 keeps the dark core\n"
+"       tight to the contact and lets the skirt fade, <1 widens it */\n"
+"    if (curve > 0.0f && curve != 1.0f) occ = pow(occ, curve);\n"
+"    if (occ > 1.0f) occ = 1.0f;\n"
 "    int c = img[idx];\n"
 "    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;\n"
-"    float k = 1.0f - occ;\n"
-"    r = (int)(r * k); g = (int)(g * k); b = (int)(b * k);\n"
+"    /* ao colour is where the shadow goes: black at (0,0,0), a tint\n"
+"       otherwise.  occ = 1 lands exactly on the colour. */\n"
+"    float kr = 1.0f - occ * (1.0f - aor);\n"
+"    float kg = 1.0f - occ * (1.0f - aog);\n"
+"    float kb = 1.0f - occ * (1.0f - aob);\n"
+"    r = (int)(r * kr); g = (int)(g * kg); b = (int)(b * kb);\n"
 "    img[idx] = (int)(0xFF000000u | ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)b);\n"
 "}\n"
 "__kernel void fz_post_pass(__global int *img, int w, int h,\n"
@@ -7944,6 +7995,17 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &bdy);
             fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &bdz);
         }
+        {
+            float fden = fz_gt_fog_den, fstart = fz_gt_fog_start;
+            float fr = fz_gt_fog_r, fg = fz_gt_fog_g, fb2 = fz_gt_fog_b;
+            int fon = fz_gt_fog_on;
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fden);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fstart);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fr);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fg);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(float), &fb2);
+            fz_cl_SetKernelArg(k, (fz_cl_uint)ai++, sizeof(int), &fon);
+        }
 
         gsz[0] = (size_t)w; gsz[1] = (size_t)h;
         e = fz_cl_nd("tile_raster", k, 2, gsz);
@@ -7966,6 +8028,12 @@ static void fz_gt_render(FzMetal *fb, int w, int h, const float *cam,
             fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &aspect);
             fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &str);
             fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &rad);
+            float acur = fz_gt_ao_curve;
+            float ar = fz_gt_ao_r, ag = fz_gt_ao_g, ab = fz_gt_ao_b;
+            fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &acur);
+            fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &ar);
+            fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &ag);
+            fz_cl_SetKernelArg(ka, (fz_cl_uint)ai++, sizeof(float), &ab);
             gsz[0] = (size_t)w; gsz[1] = (size_t)h;
             e = fz_cl_nd("ao", ka, 2, gsz);
             if (e != FZ_CL_SUCCESS) fz_panic("the GPU refused the AO launch", file, line);
@@ -8006,10 +8074,25 @@ static void fz_gpu_shadow_box(double x, double y, double z,
 
 static void fz_gpu_shadow_box_clear(void) { fz_shbox_n = 0; }
 
-static void fz_gpu_ao(int on, double strength, double radius) {
+static void fz_gpu_ao(int on, double strength, double radius,
+                      double curve, double ar, double ag, double ab) {
     fz_gt_ao_on = on ? 1 : 0;
     fz_gt_ao_str = (float)strength;
     fz_gt_ao_rad = (float)radius;
+    fz_gt_ao_curve = curve > 0.0 ? (float)curve : 1.0f;
+    fz_gt_ao_r = (float)ar;
+    fz_gt_ao_g = (float)ag;
+    fz_gt_ao_b = (float)ab;
+}
+
+static void fz_gpu_fog(int on, double r, double g, double b,
+                       double density, double start) {
+    fz_gt_fog_on = on ? 1 : 0;
+    fz_gt_fog_r = (float)r;
+    fz_gt_fog_g = (float)g;
+    fz_gt_fog_b = (float)b;
+    fz_gt_fog_den = (float)density;
+    fz_gt_fog_start = (float)start;
 }
 
 static void fz_gpu_post(FzMetal *fb, int w, int h, double vig, double contrast,

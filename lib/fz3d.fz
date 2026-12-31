@@ -938,11 +938,29 @@ overt skeleton Renderer {
 	overt float shadow_strength;  // 0..1, how dark a full shadow gets
 	overt float ao_strength;      // 0..1
 	overt float ao_radius;        // how far away geometry still occludes
+	overt float ao_curve;         // reshapes the occlusion falloff: 1 is
+	                              // linear, >1 keeps a tight dark core at the
+	                              // contact and lets the skirt fade, <1 widens
+	                              // the soft halo (default 1.0)
+	overt float ao_r;             // the colour occlusion goes to. 0,0,0 just
+	overt float ao_g;             // darkens; anything else tints the shadow
+	overt float ao_b;             // (a warm 0.35, 0.18, 0.10 reads like dusk)
 	overt float ao_bias;          // depth slack for the occlusion test - the
 	                              // surface must not occlude itself, and a
 	                              // sloped floor reads as nearer on one side
 	                              // of the kernel than the other
 	overt int  ao_taps;           // occlusion kernel radius in texels
+
+	// Distance haze.  Exponential, in world units: density is the rate the
+	// scene disappears at, fog_start is how far away it begins.  The colour
+	// is also what the sky becomes - sky sits at infinity, so it is fully
+	// fogged, and the horizon has no seam.  Turn fog off to get the sky back.
+	overt bool  fog;
+	overt float fog_r;
+	overt float fog_g;
+	overt float fog_b;
+	overt float fog_density;      // 1/units, ~0.005 thin, ~0.05 thick
+	overt float fog_start;        // world units before the haze kicks in
 
 	overt int  threads;           // rasteriser bands; 0 = one per core
 
@@ -1046,8 +1064,18 @@ overt skeleton Renderer {
 		my.shadow_strength = 0.7;
 		my.ao_strength = 0.55;
 		my.ao_radius = 1.2;
+		my.ao_curve = 1.0;
+		my.ao_r = 0.0;
+		my.ao_g = 0.0;
+		my.ao_b = 0.0;
 		my.ao_bias = 0.25;
 		my.ao_taps = 1;
+		my.fog = false;
+		my.fog_r = 0.62;
+		my.fog_g = 0.70;
+		my.fog_b = 0.80;
+		my.fog_density = 0.02;
+		my.fog_start = 8.0;
 		my.shadow_ready = false;
 		my.shadow_buf = [];
 		my.inv_view = new Mat4();

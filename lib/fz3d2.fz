@@ -1151,7 +1151,10 @@ overt skeleton World {
 			gpu_shadow(my.shadows ? 1 : 0, my.ren.shadow_res,
 				my.ren.shadow_strength, my.ren.shadow_bias,
 				my.ren.shadow_soft);
-			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius);
+			gpu_ao(my.ao ? 1 : 0, my.ren.ao_strength, my.ren.ao_radius,
+				my.ren.ao_curve, my.ren.ao_r, my.ren.ao_g, my.ren.ao_b);
+			gpu_fog(my.ren.fog ? 1 : 0, my.ren.fog_r, my.ren.fog_g,
+				my.ren.fog_b, my.ren.fog_density, my.ren.fog_start);
 			// Shadow casters go into their own soup, unculled: the light
 			// matrix and the shadow map are fitted to every caster in the
 			// world, not to what the camera happens to be looking at. Cull
