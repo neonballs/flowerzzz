@@ -2272,7 +2272,7 @@ METAL_BUILTINS = ('metal_of', 'forge', 'forge_into', 'metal_alloc', 'metal_blit'
                   'gpu_shadow', 'gpu_ao', 'gpu_fog',
                   'gpu_shadow_box', 'gpu_shadow_box_clear',
                   'gpu_soup_clear', 'gpu_soup_cam', 'gpu_soup_box',
-                  'gpu_soup_mesh', 'gpu_soup_count', 'gpu_soup_box_yaw',
+                  'gpu_soup_mesh', 'gpu_soup_mesh_rot', 'gpu_soup_count', 'gpu_soup_box_yaw',
                   'gpu_soup_shadow', 'gpu_available',
                   'thaw', 'thaw_int', 'thaw_i64', 'metal_read_into',
                   'thaw_float', 'metal_len', 'metal_device')
@@ -3392,10 +3392,12 @@ class Compiler:
             self.emit('fz_gpu_soup_box(%s);' % ', '.join(parts))
             return ('', ('void',), None)
 
-        if nm == 'gpu_soup_mesh':
-            if len(args) != 11:
-                raise FzError('gpu_soup_mesh takes verts, tris, colors, x, y, z, '
-                              'yaw, scale, r, g, b', ln,
+        if nm in ('gpu_soup_mesh', 'gpu_soup_mesh_rot'):
+            rot = nm == 'gpu_soup_mesh_rot'
+            if len(args) != (13 if rot else 11):
+                raise FzError('%s takes verts, tris, colors, x, y, z, %s, '
+                              'scale, r, g, b'
+                              % (nm, 'rx, ry, rz' if rot else 'yaw'), ln,
                               help='`gpu_soup_mesh(m.verts, m.tris, m.colors, x, y, z, yaw, 1.0, 1.0, 1.0, 1.0)`',
                               notes=['colors may be an empty int[] to use the '
                                      'tint alone',
@@ -3421,8 +3423,9 @@ class Compiler:
                 c, t, tmp = self.expr(a, env)
                 self.need(c, a)
                 parts.append('(float)(%s)' % c)
-            self.emit('fz_gpu_soup_mesh(%s, %s, %s, %s);'
-                      % (vc, tc, cc, ', '.join(parts)))
+            self.emit('%s(%s, %s, %s, %s);'
+                      % ('fz_gpu_soup_mesh_ex' if rot else 'fz_gpu_soup_mesh',
+                         vc, tc, cc, ', '.join(parts)))
             return ('', ('void',), None)
 
         if nm == 'metal_of':
@@ -7925,7 +7928,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '8.5.5'
+VERSION = '8.5.6'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

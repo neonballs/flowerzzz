@@ -1,0 +1,45 @@
+// t_fz3d2_mesh_rot - draw_mesh_rot: three Euler angles on a loaded mesh.
+// Runs with SDL_VIDEODRIVER=offscreen, fixed frame count, no input needed.
+
+use "../lib/fz3d2.fz";
+
+overt main() : void {
+	exists World w = new World(320, 200, "t_fz3d2_mesh_rot");
+	if (!w.alive) { println("NO WINDOW"); return; }
+
+	exists int crate = w.add_mesh("tests/assets/crate.obj", 190, 140, 90);
+	w.teleport(0.0, 2.0, 6.0);
+
+	// --- CPU path: the angles must match a prop drawn with the same ones ----
+	w.use_gpu = false;
+	w.tick();
+	w.draw_mesh_rot(crate, 0.0, 1.0, 0.0, 1.0, 0.5, 0.7, 0.3);
+	w.show();
+	w.tick();
+	exists int id = w.add_prop(crate, 0.0, 1.0, 0.0, 1.0);
+	w.props[id].rx = 0.5;
+	w.props[id].ry = 0.7;
+	w.props[id].rz = 0.3;
+	w.show();
+
+	// --- out of range is a no-op, like draw_mesh ---------------------------
+	w.draw_mesh_rot(-1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+	w.draw_mesh_rot(999, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+
+	// --- GPU path: full euler through the soup cache ------------------------
+	w.use_gpu = true;
+	exists int n = 0;
+	while (w.tick()) {
+		w.draw_mesh_rot(crate, 0.0, 1.0, 0.0, 1.0, 0.5, 0.7, 0.3);
+		w.draw_mesh_rot(crate, 2.0, 1.0, 0.0, 0.5, 1.2, 0.0, 0.0);
+		w.draw_mesh_rot(crate, -2.0, 1.0, 0.0, 0.5, 0.0, 0.0, 1.2);
+		w.draw_mesh_rot(crate, 0.0, 1.0, -2.0, 0.5, 0.0, 0.9, 0.0);
+		w.show();
+		n++;
+		if (n >= 30) { break; }
+	}
+	println(to_string(n));
+	w.close();
+	free(w);
+	println("done");
+}

@@ -1,3 +1,15 @@
+## 8.5.6
+
+* **`World.draw_mesh_rot(mesh, x, y, z, scale, rx, ry, rz)`.** `draw_mesh` only
+  spins about Y; this one takes all three Euler angles, applied in the same
+  order a prop's `rx`/`ry`/`rz` use (Rz * Ry * Rx). For tumbling coins, spinning
+  debris, a leaning sign.
+* **`gpu_soup_mesh_rot(verts, tris, colors, x, y, z, rx, ry, rz, scale, r, g, b)`**
+  in the runtime, so the GPU path gets full rotation too instead of silently
+  dropping pitch and roll. The mesh cache is keyed on all three angles now
+  (it was keyed on `yaw` alone), and `gpu_soup_mesh` is a thin wrapper that
+  passes `rx = rz = 0`.
+
 ## 8.5.5
 
 * **GPU buffer leak fixed.** `fz_gt_buf` overwrote `b->m` when a cached buffer

@@ -702,6 +702,29 @@ overt skeleton World {
 		}
 	}
 
+	// Same as draw_mesh, but with all three Euler angles: rx (pitch), ry
+	// (yaw), rz (roll), applied in that order - identical to what a prop's
+	// rx/ry/rz do. For tumbling coins, spinning debris, a leaning sign.
+	overt draw_mesh_rot(int mesh, float x, float y, float z, float scale, float rx, float ry, float rz) : void {
+		if (mesh < 0 || mesh >= my.meshes.len) { return; }
+		my.scratch_e.x = x;
+		my.scratch_e.y = y;
+		my.scratch_e.z = z;
+		my.scratch_e.rx = rx;
+		my.scratch_e.ry = ry;
+		my.scratch_e.rz = rz;
+		my.scratch_e.sx = scale;
+		my.scratch_e.sy = scale;
+		my.scratch_e.sz = scale;
+		if (my.use_gpu) {
+			gpu_soup_mesh_rot(my.meshes[mesh].verts, my.meshes[mesh].tris,
+				my.meshes[mesh].colors, x, y, z, rx, ry, rz, scale,
+				1.0, 1.0, 1.0);
+		} else {
+			my.scratch_e.draw(my.ren, my.meshes[mesh], my.cam);
+		}
+	}
+
 	overt paint_prop(int i) : void {
 		my.scratch_e.x = my.props[i].x;
 		my.scratch_e.y = my.props[i].y;

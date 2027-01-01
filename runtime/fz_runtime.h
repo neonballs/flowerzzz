@@ -6934,7 +6934,7 @@ static void fz_gpu_soup_box_old(float x, float y, float z, float w, float h, flo
 #define FZ_MC_N 1024
 typedef struct {
     const void *verts, *tris, *colors;
-    float ox, oy, oz, yaw, scale, tr, tg, tb;
+    float ox, oy, oz, rx, ry, rz, scale, tr, tg, tb;
     float x0, y0, z0, x1, y1, z1;
     int nt;
     unsigned long long sig;
@@ -6966,12 +6966,14 @@ static unsigned long long fz_mc_sig(FzFloatArr *verts, FzIntArr *tris, FzIntArr 
     return h;
 }
 
-static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors,
-                             float ox, float oy, float oz,
-                             float yaw, float scale,
-                             float tr, float tg, float tb) {
+static void fz_gpu_soup_mesh_ex(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors,
+                                float ox, float oy, float oz,
+                                float rx, float ry, float rz, float scale,
+                                float tr, float tg, float tb) {
     int nt, nv, i, slot = -1, worst = 0;
-    float cy, sy, x0, y0, z0, x1, y1, z1;
+    float cy, sy, cx, sx, cz, sz;
+    float m00, m01, m02, m10, m11, m12, m20, m21, m22;
+    float x0, y0, z0, x1, y1, z1;
     unsigned long long sig;
     FzMeshCache *e;
     if (!verts || !tris) return;
@@ -6986,7 +6988,7 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
         if (e->verts == (const void *)verts && e->tris == (const void *)tris &&
             e->colors == (const void *)colors && e->sig == sig &&
             e->ox == ox && e->oy == oy && e->oz == oz &&
-            e->yaw == yaw && e->scale == scale &&
+            e->rx == rx && e->ry == ry && e->rz == rz && e->scale == scale &&
             e->tr == tr && e->tg == tg && e->tb == tb && e->buf) {
             slot = i;
             break;
@@ -7004,16 +7006,22 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
         return;
     }
 
-    cy = (float)cos((double)yaw);
-    sy = (float)sin((double)yaw);
+    cy = (float)cos((double)ry); sy = (float)sin((double)ry);
+    cx = (float)cos((double)rx); sx = (float)sin((double)rx);
+    cz = (float)cos((double)rz); sz = (float)sin((double)rz);
+    /* Rz * Ry * Rx - the same order Entity3D.model_matrix() builds, so a mesh
+       drawn here lands exactly where the CPU path would put it. */
+    m00 = cz * cy; m01 = cz * sy * sx - sz * cx; m02 = cz * sy * cx + sz * sx;
+    m10 = sz * cy; m11 = sz * sy * sx + cz * cx; m12 = sz * sy * cx - cz * sx;
+    m20 = -sy;     m21 = cy * sx;                m22 = cy * cx;
     x0 = y0 = z0 = 1e30f; x1 = y1 = z1 = -1e30f;
     for (i = 0; i < nv; i++) {
         float vx = (float)verts->d[i * 3] * scale;
         float vy = (float)verts->d[i * 3 + 1] * scale;
         float vz = (float)verts->d[i * 3 + 2] * scale;
-        float wx = vx * cy + vz * sy + ox;
-        float wz = -vx * sy + vz * cy + oz;
-        float wy = vy + oy;
+        float wx = m00 * vx + m01 * vy + m02 * vz + ox;
+        float wy = m10 * vx + m11 * vy + m12 * vz + oy;
+        float wz = m20 * vx + m21 * vy + m22 * vz + oz;
         if (wx < x0) x0 = wx; if (wx > x1) x1 = wx;
         if (wy < y0) y0 = wy; if (wy > y1) y1 = wy;
         if (wz < z0) z0 = wz; if (wz > z1) z1 = wz;
@@ -7024,7 +7032,7 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
     if (getenv("FZ_MC_DBG") && fz_mc_miss < 12)
         fprintf(stderr, "MC miss %p %p %p nt=%d o=(%g,%g,%g) yaw=%g sc=%g tint=(%g,%g,%g)\n",
                 (const void *)verts, (const void *)tris, (const void *)colors, nt,
-                ox, oy, oz, yaw, scale, tr, tg, tb);
+                ox, oy, oz, ry, scale, tr, tg, tb);
     /* pick a cache slot: free one, or the least recently used */
     if (fz_mc_used < FZ_MC_N) slot = fz_mc_used++;
     else {
@@ -7068,9 +7076,9 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
                     float vx = (float)verts->d[vi * 3] * scale;
                     float vy = (float)verts->d[vi * 3 + 1] * scale;
                     float vz = (float)verts->d[vi * 3 + 2] * scale;
-                    t[q * 3]     = vx * cy + vz * sy + ox;
-                    t[q * 3 + 1] = vy + oy;
-                    t[q * 3 + 2] = -vx * sy + vz * cy + oz;
+                    t[q * 3]     = m00 * vx + m01 * vy + m02 * vz + ox;
+                    t[q * 3 + 1] = m10 * vx + m11 * vy + m12 * vz + oy;
+                    t[q * 3 + 2] = m20 * vx + m21 * vy + m22 * vz + oz;
                 }
             }
             t[9] = cr; t[10] = cg; t[11] = cb;
@@ -7080,10 +7088,18 @@ static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors
     }
     e->verts = verts; e->tris = tris; e->colors = colors;
     e->ox = ox; e->oy = oy; e->oz = oz;
-    e->yaw = yaw; e->scale = scale;
+    e->rx = rx; e->ry = ry; e->rz = rz; e->scale = scale;
     e->tr = tr; e->tg = tg; e->tb = tb;
     e->x0 = x0; e->y0 = y0; e->z0 = z0; e->x1 = x1; e->y1 = y1; e->z1 = z1;
     e->nt = nt; e->sig = sig; e->last = fz_mc_clock;
+}
+
+static void fz_gpu_soup_mesh(FzFloatArr *verts, FzIntArr *tris, FzIntArr *colors,
+                             float ox, float oy, float oz,
+                             float yaw, float scale,
+                             float tr, float tg, float tb) {
+    fz_gpu_soup_mesh_ex(verts, tris, colors, ox, oy, oz,
+                        0.0f, yaw, 0.0f, scale, tr, tg, tb);
 }
 
 static int fz_gpu_soup_count(void) { return fz_soup_n; }
