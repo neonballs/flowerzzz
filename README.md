@@ -76,6 +76,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Generics (`4.5.0`)](#generics-450)
 - [Debugging the generated C (`4.5.0`)](#debugging-the-generated-c-450)
 - [Fast builds: `--opt 3 --native` (6.9.0)](#fast-builds---opt-3---native-690)
+- [Parallel builds: `-j N` (8.5.7)](#parallel-builds--j-n-857)
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
@@ -2652,6 +2653,43 @@ with no `-march`, which is portable; `--opt 3 --native` is the fast build.
 The binary then runs **on this CPU only** — do not copy it to an older machine.
 `--tcc` ignores the flag (with a note on stderr): tcc has no code generator to
 tune. `fz build` targets forward it like any other flag.
+
+## Parallel builds: `-j N` (8.5.7)
+
+gcc spends ~90% of a build in optimisation and code generation, spread thin
+across every pass — there is no one pass to blame and nothing for a second core
+to do. The only real speedup is compiling more than one translation unit at
+once, so `-j N` slices the generated program into N files and compiles them in
+parallel, then links:
+
+```
+$ fz main.fz --gfx --opt 3 --native -j 8
+```
+
+A 13k-line generated program, `-O3 -march=native`:
+
+| flag     | wall time |
+| -------- | --------- |
+| `-j 0`   | 3.84s     |
+| `-j 4`   | 2.75s     |
+| `-j 8`   | 2.01s     |
+| `-j 16`  | 1.94s     |
+
+Diminishing returns past `-j 8` — the remaining serial work is parsing and the
+link step.
+
+**What it has to do to be correct.** The generated program is one translation
+unit with every procedure `static`, so procedures lose `static` and gain
+prototypes to move into separate files. More importantly, the runtime header
+holds 223 file-scope `static` objects — the alloc registry, the triangle-soup
+buffer, the work queue, the rng. Included in N files, each would get its own
+copy, and the program segfaults the moment one file allocates and another
+frees. So the runtime is emitted twice: once with `static` dropped (the one TU
+that owns the definitions) and once with `extern` (what the part files
+include). `-j 0`, the default, is byte-for-byte the old single-unit build.
+
+`--asan` and `--tcc` ignore `-j`: the sanitiser needs the whole unit, and tcc
+compiles too fast for the split to pay for itself.
 
 ## Servers (`4.5.0`)
 
