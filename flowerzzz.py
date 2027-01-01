@@ -7928,7 +7928,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '8.5.6'
+VERSION = '8.5.7'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 
@@ -7958,6 +7958,10 @@ usage: fz FILE [options]
   -W, --no-warn       silence every warning
       --release       compile require/ensure out (contracts vanish)
       --opt LEVEL     gcc optimisation: 0, 1, 2, 3 or s (default: 2)
+      -j N            compile N translation units in parallel (default 0 =
+                      one unit). The generated program is sliced into N
+                      files and compiled at once, so a big project builds
+                      in a fraction of the wall time on a multi-core box.
       --native        pass -march=native: tune for this exact CPU
                       (best with --opt 3; the binary runs here, not elsewhere)
       --asan          build with address/UB sanitisers (debugging)
@@ -8128,6 +8132,313 @@ def dump_ast(items):
     return '\n'.join(lines)
 
 
+
+# ---------------------------------------------------------------------------
+# parallel compilation (-j N)
+#
+# The generated program is a single translation unit: every procedure is
+# `static`, and gcc spends ~90% of its time in opt/codegen with no single
+# dominant pass, so there is nothing for a second core to do.  To get a real
+# speedup the unit is sliced into N files and compiled at once.
+#
+# That needs two things done carefully:
+#
+#   1. the program's procedures lose `static` and gain prototypes, so they can
+#      live in different TUs;
+#   2. the runtime header's file-scope static *state* (223 objects: the alloc
+#      registry, the triangle-soup buffer, the queue, the rng) has to become
+#      one shared copy.  Left alone, every TU would get its own allocator
+#      buckets and the program segfaults within a second.  So the runtime is
+#      emitted twice: once with the `static` dropped (the state TU, which owns
+#      the definitions) and once with `extern` (what the part TUs include).
+#
+# Everything else - typedefs, structs, choice/skel helpers, job trampolines -
+# stays in the shared header, unchanged.
+# ---------------------------------------------------------------------------
+
+_PART_PROTO = re.compile(r'^static\s+(.+?)\b([A-Za-z_]\w*)\s*\(([^;]*)\)\s*;$')
+_PART_DATA = re.compile(r'^static\s+(.+?)\b([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=.*)?;$')
+_PART_FNDEF = re.compile(r'^[\w\s\*]+?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*\{')
+_PART_DECL = re.compile(r'^(.*?[\s\*])([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=.*)?$')
+_PART_MORE = re.compile(r'^\s*\**\s*([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=.*)?$')
+
+
+def _c_clean(line, state=0):
+    """Blank out string/char literals and comments, so braces can be counted."""
+    out = []; i = 0; n = len(line)
+    while i < n:
+        if state == 1:
+            j = line.find('*/', i)
+            if j < 0:
+                return ''.join(out), 1
+            i = j + 2; state = 0; continue
+        c = line[i]
+        if c == '/' and i + 1 < n and line[i + 1] == '*':
+            state = 1; i += 2; continue
+        if c == '/' and i + 1 < n and line[i + 1] == '/':
+            break
+        if c in '"\'':
+            q = c; i += 1
+            while i < n:
+                if line[i] == '\\':
+                    i += 2; continue
+                if line[i] == q:
+                    i += 1; break
+                i += 1
+            out.append(' '); continue
+        out.append(c); i += 1
+    return ''.join(out), state
+
+
+def _c_stmt_end(s):
+    """Index of the ';' that ends this declaration, ignoring inner ones."""
+    depth = 0; i = 0; n = len(s)
+    while i < n:
+        c = s[i]
+        if c in '"\'':
+            q = c; i += 1
+            while i < n:
+                if s[i] == '\\':
+                    i += 2; continue
+                if s[i] == q:
+                    i += 1; break
+                i += 1
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        elif c == ';' and depth == 0:
+            return i
+        i += 1
+    return n
+
+
+def _c_split_commas(stmt):
+    """Split a declarator list at top-level commas."""
+    out = []; cur = []; depth = 0; i = 0; n = len(stmt)
+    while i < n:
+        c = stmt[i]
+        if c in '"\'':
+            q = c; cur.append(c); i += 1
+            while i < n:
+                cur.append(stmt[i])
+                if stmt[i] == '\\':
+                    i += 1
+                    if i < n:
+                        cur.append(stmt[i])
+                elif stmt[i] == q:
+                    i += 1; break
+                i += 1
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        if c == ',' and depth == 0:
+            out.append(''.join(cur)); cur = []; i += 1; continue
+        cur.append(c); i += 1
+    out.append(''.join(cur))
+    return out
+
+
+def _is_fn_def(first):
+    clean = _c_clean(first)[0].strip()
+    return bool(_PART_FNDEF.match(clean)) and ';' not in clean.split('{')[0]
+
+
+def _split_program(src, nparts):
+    """Slice a generated program into (header, data, [part, ...])."""
+    lines = src.split('\n')
+    items = []; cur = []; depth = 0; st = 0
+    for ln in lines:
+        cl, st = _c_clean(ln, st)
+        if depth == 0 and ln.strip() and not ln[0].isspace():
+            if cur:
+                items.append(cur)
+            cur = []
+        cur.append(ln)
+        depth += cl.count('{') - cl.count('}')
+    if cur:
+        items.append(cur)
+
+    protos = set()
+    for it in items:
+        m = _PART_PROTO.match(_c_clean(it[0])[0].strip())
+        if m and not _is_fn_def(it[0]):
+            protos.add(m.group(2))
+
+    header = []; body = []; data = []
+    for it in items:
+        clean = _c_clean(it[0])[0].strip()
+        if _is_fn_def(it[0]):
+            txt = list(it)
+            if txt[0].startswith('static '):
+                txt[0] = txt[0][7:]
+            body.append(txt)
+            m = _PART_FNDEF.match(clean)
+            if m and m.group(1) not in protos:
+                sig = txt[0]
+                header.append([sig[:sig.index('{')].rstrip() + ';'])
+            continue
+        m = _PART_PROTO.match(clean)
+        if m:
+            header.append([re.sub(r'^static\s+', '', it[0])])
+            continue
+        m = _PART_DATA.match(clean)
+        if m and '(' not in clean.split(';')[0]:
+            decl = clean[len('static '):].rstrip()
+            if '=' in decl:
+                decl = decl[:decl.index('=')].rstrip()
+            if decl.endswith(';'):
+                decl = decl[:-1].rstrip()
+            header.append(['extern ' + decl + ';'])
+            d = list(it)
+            d[0] = re.sub(r'^static\s+', '', d[0])
+            data.append(d)
+            continue
+        header.append(it)
+
+    body.sort(key=lambda x: -len(x))
+    parts = [[] for _ in range(nparts)]
+    loads = [0] * nparts
+    for it in body:
+        k = loads.index(min(loads))
+        parts[k].append(it)
+        loads[k] += len(it)
+
+    flat = lambda lst: '\n'.join('\n'.join(x) for x in lst)
+    return flat(header), flat(data), [flat(p) for p in parts]
+
+
+def _split_runtime(src):
+    """-> (state_src, extern_src) for the runtime header.
+
+    state_src keeps the file-scope static data as external definitions, so one
+    TU owns them; extern_src declares the same names for every other TU.
+    Functions, prototypes and typedefs are left exactly as they are.
+    """
+    lines = src.split('\n')
+    state = []; ext = []
+    i = 0; n = len(lines)
+    while i < n:
+        ln = lines[i]
+        clean = _c_clean(ln)[0].strip()
+        m = None
+        if ln.startswith('static ') and not _is_fn_def(ln):
+            m = _PART_DATA.match(clean)
+            if m and '(' in clean.split(';')[0]:
+                m = None
+        if not m:
+            state.append(ln); ext.append(ln); i += 1; continue
+
+        block = [ln]; j = i; bd = 0
+        while True:
+            cl = _c_clean(block[-1])[0]
+            bd += cl.count('{') - cl.count('}')
+            if bd == 0 and ';' in cl:
+                break
+            if j + 1 >= n:
+                break
+            j += 1; block.append(lines[j])
+        stmt = ' '.join(block)
+        stmt = stmt[stmt.index('static ') + 7:]
+        stmt = stmt[:_c_stmt_end(stmt)].strip()
+
+        decls = _c_split_commas(stmt)
+        d0 = _PART_DECL.match(decls[0])
+        if not d0:
+            state.append(ln); ext.append(ln); i = j + 1; continue
+        prefix = d0.group(1)
+        names = [(d0.group(2), d0.group(3) or '')]
+        for d in decls[1:]:
+            dm = _PART_MORE.match(d)
+            if dm:
+                names.append((dm.group(1), dm.group(2) or ''))
+        for nm, dims in names:
+            ext.append('extern %s%s%s;' % (prefix, nm, dims))
+        state.append(re.sub(r'^static\s+', '', block[0]))
+        state.extend(block[1:])
+        i = j + 1
+    return '\n'.join(state), '\n'.join(ext)
+
+
+def compile_parallel(ccargs, cpath, csrc, jobs):
+    """Compile csrc as `jobs` translation units at once, then link.
+
+    ccargs is the single-TU command line; the compile flags are lifted from it
+    and the link step reuses the same flags minus the source.
+    """
+    d = os.path.dirname(os.path.abspath(cpath))
+    stem = os.path.splitext(os.path.basename(cpath))[0]
+    rpath = os.path.join(d, 'fz_runtime.h')
+    if not os.path.exists(rpath):
+        rpath = RUNTIME
+    hdr, data, parts = _split_program(csrc, jobs)
+    state_src, ext_src = _split_runtime(open(rpath).read())
+
+    files = []
+    def w(name, text):
+        p = os.path.join(d, name)
+        with open(p, 'w') as fh:
+            fh.write(text)
+        files.append(p)
+        return p
+
+    w('fz_runtime_split.h', ext_src)
+    w('fz_runtime_state.h', state_src)
+    hpath = w(stem + '.h',
+              '#pragma once\n' + hdr.replace('"fz_runtime.h"',
+                                              '"fz_runtime_split.h"') + '\n')
+    srcs = [w(stem + '_state.c', '#include "fz_runtime_state.h"\n'),
+            w(stem + '_data.c', '#include "%s.h"\n%s\n' % (stem, data))]
+    for k, p in enumerate(parts):
+        srcs.append(w('%s_p%d.c' % (stem, k),
+                      '#include "%s.h"\n%s\n' % (stem, p)))
+
+    # compile flags: everything in ccargs except the source, the -o and the
+    # link-only bits
+    flags = []
+    drop_next = False
+    for a in ccargs[1:]:
+        if drop_next:
+            drop_next = False
+            continue
+        if a in ('-o', '-Wl,-dynamic-linker'):
+            drop_next = True
+            continue
+        if a == cpath or a.startswith('-l'):
+            continue
+        flags.append(a)
+
+    objs = []
+    procs = []
+    for s in srcs:
+        o = s[:-2] + '.o'
+        objs.append(o)
+        procs.append(subprocess.Popen([ccargs[0]] + flags + ['-c', s, '-o', o],
+                                      stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True))
+    err = ''
+    for p in procs:
+        out, e = p.communicate()
+        err += e
+    if any(p.returncode != 0 for p in procs):
+        return 1, err
+
+    link = [ccargs[0], '-o', ccargs[ccargs.index('-o') + 1]] + objs + \
+           [a for a in ccargs[1:] if a.startswith('-l') or a.startswith('-Wl,')]
+    r = subprocess.run(link, capture_output=True, text=True)
+    if r.returncode != 0:
+        return 1, r.stderr
+    for f in files + objs:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return 0, err
+
+
 def main():
     argv = sys.argv[1:]
     if not argv or argv[0] in ('-h', '--help'):
@@ -8168,6 +8479,9 @@ def main():
     ap.add_argument('--include', action='append', default=[], metavar='DIR',
                     help='add DIR to the `use` search path (repeatable)')
     ap.add_argument('--release', action='store_true', help='compile contracts out')
+    ap.add_argument('-j', '--jobs', type=int, default=0, metavar='N',
+                    help='compile N translation units in parallel '
+                         '(0 = one unit, the default)')
     ap.add_argument('--threads', type=int, default=0,
                     help='cap the horseback worker pool (default: one per core)')
     ap.add_argument('--gfx', action='store_true',
@@ -8412,10 +8726,23 @@ def main():
                    '-I', os.path.dirname(RUNTIME),
                    '-o', binp, cpath, '-lm'] + gfxflags + netflags
                   + dbgflags + asanflags)
-    r = subprocess.run(ccargs, capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
-        return 1
+    if a.jobs > 1 and not a.asan and not a.tcc and cc.endswith(('gcc', 'cc', 'clang')):
+        rc, cerr = compile_parallel(ccargs, cpath, csrc, a.jobs)
+        if rc != 0:
+            sys.stderr.write('fz: the C backend refused this\n' + cerr)
+            return 1
+        if cerr.strip():
+            seen = set()
+            for ln in cerr.splitlines():
+                if ln not in seen:
+                    seen.add(ln)
+                    sys.stderr.write(ln + '\n')
+        r = None
+    else:
+        r = subprocess.run(ccargs, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.stderr.write('fz: the C backend refused this\n' + r.stderr)
+            return 1
     if a.run:
         return subprocess.run([binp] + progargs).returncode
     print(binp)

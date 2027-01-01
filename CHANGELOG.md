@@ -1,3 +1,23 @@
+## 8.5.7
+
+* **`fz -j N`** - compile the generated program as N translation units at once.
+  gcc spends ~90% of a build in opt/codegen with no single dominant pass, so
+  the only real speedup is more than one TU. A 13k-line program goes from
+  3.9s to 2.0s with `-j 8`.
+
+  Two things had to change for that to be correct:
+
+  * the generated procedures lose `static` and get prototypes, so they can
+    live in different files;
+  * the runtime header's file-scope static *state* (223 objects: the alloc
+    registry, the triangle-soup buffer, the work queue, the rng) is emitted
+    twice - once with `static` dropped, for the one TU that owns the
+    definitions, and once with `extern`, for everything else. Left alone each
+    TU gets its own allocator buckets and the program segfaults.
+
+  Default is 0 (one unit), which is byte-for-byte the old behaviour.
+  `--asan` and `--tcc` ignore `-j`.
+
 ## 8.5.6
 
 * **`World.draw_mesh_rot(mesh, x, y, z, scale, rx, ry, rz)`.** `draw_mesh` only
