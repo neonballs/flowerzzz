@@ -4,7 +4,7 @@ A small statically-typed language that compiles to **plain readable C**.
 No templates, no destructors, no hidden control flow. You own what you allocate,
 and the compiler tells you when you're wrong.
 
-Current version: **8.5.7**.  See `CHANGELOG.md` for what landed when.
+Current version: **8.5.8**.  See `CHANGELOG.md` for what landed when.
 
 ```bash
 fz examples/dog.fz --run          # compile + run
@@ -77,6 +77,7 @@ cp man/fz.1 ~/.local/share/man/man1/ && cp man/fzlib.7 ~/.local/share/man/man7/ 
 - [Debugging the generated C (`4.5.0`)](#debugging-the-generated-c-450)
 - [Fast builds: `--opt 3 --native` (6.9.0)](#fast-builds---opt-3---native-690)
 - [Parallel builds: `-j N` (8.5.7)](#parallel-builds--j-n-857)
+- [Reading stdin: `eof()` and `read_all()` (8.5.8)](#reading-stdin-eof-and-read_all-858)
 - [Servers (`4.5.0`)](#servers-450)
 - [Standard Libraries (`lib/`)](#standard-libraries-lib)
 - [Your own libraries: `fz pkg`](#your-own-libraries-fz-pkg)
@@ -2653,6 +2654,67 @@ with no `-march`, which is portable; `--opt 3 --native` is the fast build.
 The binary then runs **on this CPU only** — do not copy it to an older machine.
 `--tcc` ignores the flag (with a note on stderr): tcc has no code generator to
 tune. `fz build` targets forward it like any other flag.
+
+## Reading stdin: `eof()` and `read_all()` (8.5.8)
+
+`read_line()` returns the empty string both at end of file and for a blank
+line, and cannot tell you which. So a filter written the obvious way
+
+```fz
+while (true) {
+	exists string line = read_line();
+	if (line == "") { free(line); break; }
+	...
+}
+```
+
+drops everything after the first blank line of its input.
+
+Two builtins fix it:
+
+```fz
+bool   eof()       // true once a read has actually hit the end of stdin
+string read_all()  // everything left on stdin, owned - free() it
+```
+
+The correct loop tests the two together:
+
+```fz
+while (true) {
+	exists string line = read_line();
+	if (line == "" && eof()) { free(line); break; }
+	if (line.contains(pat)) { println(line); }
+	free(line);
+}
+```
+
+`eof()` alone is wrong in both directions - it is *false* on a blank line in
+the middle of a file, and *true* on a last line with no trailing newline, which
+is real data.
+
+A complete filter (`fz fz_util.fz --opt 3 --native`, then
+`cat file.txt | ./fz_util -k rat`):
+
+```fz
+use "flagx.fz";
+
+overt main() : void {
+	exists Flags f = parse_flags(args(), ["k"]);
+	if (!f.ok()) { println("fz_util: " + f.error()); free(f); exit(2); }
+	exists string pat = f.get("k", "");
+	while (true) {
+		exists string line = read_line();
+		if (line == "" && eof()) { free(line); break; }
+		if (line.contains(pat)) { println(line); }
+		free(line);
+	}
+	free(pat);
+	free(f);
+}
+```
+
+`main()` returns `void`, so a bad flag exits with `exit(2)`. `args()` is the
+arguments without the program name; `contains` is a method on `string`.
 
 ## Parallel builds: `-j N` (8.5.7)
 

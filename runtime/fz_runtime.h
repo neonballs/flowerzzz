@@ -973,6 +973,33 @@ static int fz_read_int(void) {
     return v;
 }
 
+/* eof() -> true once stdin has run out. read_line() returns "" both at end of
+ * file and for a blank line, so a filter that must survive blank lines checks
+ * this after each read instead of testing the string. */
+static int fz_eof(void) {
+    return feof(stdin) != 0;
+}
+
+/* read_all() -> owned string of everything left on stdin, "" at once. */
+static FzString *fz_read_all(void) {
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)fz_alloc(cap, "string.body");
+    size_t n;
+    while ((n = fread(buf + len, 1, cap - len, stdin)) > 0) {
+        len += n;
+        if (len == cap) {
+            char *nb = (char *)fz_alloc(cap * 2, "string.body");
+            memcpy(nb, buf, len);
+            fz_untrack(buf); free(buf);
+            buf = nb; cap *= 2;
+        }
+    }
+    buf[len] = 0;
+    FzString *r = (FzString *)fz_alloc(sizeof(FzString), "string");
+    r->data = buf; r->len = (int)len; r->owned = 1;
+    return r;
+}
+
 
 /* ---------------- float ---------------- */
 

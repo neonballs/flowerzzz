@@ -1837,6 +1837,8 @@ DOC = {
     ('global', 'min_of'): 'smallest element; aborts on an empty array',
     ('global', 'max_of'): 'largest element; aborts on an empty array',
     ('global', 'read_line'): 'one line from stdin, owned',
+    ('global', 'read_all'): 'everything left on stdin, owned',
+    ('global', 'eof'): 'true once stdin has run out',
     ('global', 'read_int'): 'one int from stdin, 0 if it is not one',
     ('global', 'exec'): 'run through /bin/sh, return stdout and stderr merged',
     ('global', 'status'): 'exit status of the last exec',
@@ -2181,6 +2183,8 @@ STDLIB = {
 
     'read_line':{'args': [], 'ret': ('string',), 'tmpl': 'fz_read_line()'},
     'read_int': {'args': [], 'ret': ('int',), 'tmpl': 'fz_read_int()'},
+    'read_all': {'args': [], 'ret': ('string',), 'tmpl': 'fz_read_all()'},
+    'eof':      {'args': [], 'ret': ('bool',), 'tmpl': 'fz_eof()'},
     'flush':    {'args': [], 'ret': ('void',), 'tmpl': 'fz_flush()'},
 
     # ---- process and file ----
@@ -7569,7 +7573,7 @@ class Auditor:
     """
 
     OWNING = {'split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line',
-              'to_string', 'concat'}
+              'read_all', 'to_string', 'concat'}
 
     def __init__(self, items, fname):
         self.items, self.fname = items, fname
@@ -7843,7 +7847,7 @@ class Auditor:
 
     # free functions that hand back memory you have to free
     OWNS_CALL = {'split', 'join', 'replace', 'pad_left', 'pad_right', 'read_line',
-                 'to_string', 'concat'}
+                 'read_all', 'to_string', 'concat'}
     # procedures that hand back memory you have to free
     OWNS_METHOD = {'substr', 'upper', 'lower', 'trim', 'repeat', 'copy',
                    'replace', 'replace_first', 'strip_prefix', 'strip_suffix',
@@ -7928,7 +7932,7 @@ def compile_source(src, fname):
     return Compiler(items, fname).generate()
 
 
-VERSION = '8.5.7'
+VERSION = '8.5.8'
 
 USAGE = """flowerzzz %s - a small static language that compiles to readable C
 

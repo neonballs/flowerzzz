@@ -1,3 +1,25 @@
+## 8.5.8
+
+* **`eof()` and `read_all()`** - stdin was a one-way door: `read_line()` returns
+  the empty string both at end of file and for a blank line, and there was no
+  way to tell them apart or to get at the rest of the input in one go. So a
+  filter like `cat file | fz_util -k rat` silently dropped every line after the
+  first blank one.
+
+  `bool eof()` is true once a read has actually hit the end of stdin.
+  `string read_all()` returns everything left on stdin as one owned string.
+  Together with `read_line()` the loop is:
+
+      while (true) {
+          exists string line = read_line();
+          if (line == "" && eof()) { free(line); break; }
+          ...
+      }
+
+  Test the two together, not `eof()` alone: `eof()` is false on a blank line in
+  the middle of a file, and true on a last line with no trailing newline, which
+  is real data.
+
 ## 8.5.7
 
 * **`fz -j N`** - compile the generated program as N translation units at once.

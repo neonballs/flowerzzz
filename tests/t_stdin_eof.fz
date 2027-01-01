@@ -1,0 +1,13 @@
+// eof() tells a blank line from the end of the file, and read_all() slurps
+// whatever is left. A last line with no trailing newline is real data.
+exists int kept = 0;
+while (true) {
+	exists string line = read_line();
+	if (line == "" && eof()) { free(line); break; }
+	if (line != "") { kept = kept + 1; println("line:" + line); }
+	free(line);
+}
+println("kept " + to_string(kept));
+exists string rest = read_all();
+println("rest " + to_string(rest.len));
+free(rest);

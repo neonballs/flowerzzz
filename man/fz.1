@@ -190,7 +190,8 @@ declared further out, owned results
 .BR replace ,
 .BR pad_left ,
 .BR pad_right ,
-.BR read_line )
+.BR read_line ,
+.BR read_all )
 whose value is discarded without being freed, and hermetic procedures that no
 other member of their skeleton calls. Warnings never fail a build.
 .TP
@@ -858,10 +859,38 @@ Name	Signature	Meaning
 _
 read_line	string read_line()	one line, without the newline
 read_int	int read_int()	one integer; 0 if none could be read
+read_all	string read_all()	everything left on stdin, owned
+eof	bool eof()	true once stdin has run out
 .TE
 .PP
 .B read_line
-returns an owned string you must free.
+returns an owned string you must free. It returns the empty string both at end
+of file and for a blank line, and it cannot tell you which, so a filter that
+must survive blank lines tests
+.B eof()
+after each read:
+.PP
+.RS 4
+.EX
+while (true) {
+	exists string line = read_line();
+	if (line == "" && eof()) { free(line); break; }   // empty AND at the end
+	if (line.contains(pat)) { println(line); }
+	free(line);
+}
+.EE
+.RE
+.PP
+.B eof()
+is only true after a read has actually hit the end. Testing it alone is wrong
+in both directions: it is false on a blank line in the middle of the file, and
+it is true on a last line with no trailing newline, which is real data. Test
+the empty string and
+.B eof()
+together - an empty string that is not at the end is a blank line.
+.B read_all()
+slurps the rest of standard input in one call and returns an owned string -
+handy when the whole file is wanted, but it holds it all in memory.
 .SS Results
 .B lib/result.fz
 gives a failure you have to look at. There are no exceptions: a bad index
