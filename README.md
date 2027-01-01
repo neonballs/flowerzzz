@@ -2674,9 +2674,11 @@ A 13k-line generated program, `-O3 -march=native`:
 | `-j 4`   | 2.75s     |
 | `-j 8`   | 2.01s     |
 | `-j 16`  | 1.94s     |
+| `-j 20`  | 2.08s     |
 
-Diminishing returns past `-j 8` — the remaining serial work is parsing and the
-link step.
+Flat from about `-j 8` — the remaining serial work is the front end, the link
+step, and re-parsing the runtime header once per part, which is why 20 parts
+is no faster than 8.
 
 **What it has to do to be correct.** The generated program is one translation
 unit with every procedure `static`, so procedures lose `static` and gain
@@ -2690,6 +2692,11 @@ include). `-j 0`, the default, is byte-for-byte the old single-unit build.
 
 `--asan` and `--tcc` ignore `-j`: the sanitiser needs the whole unit, and tcc
 compiles too fast for the split to pay for itself.
+
+gcc's diagnostics are captured, not printed, on a clean build — same as the
+single-unit path. That matters more here: a warning in the runtime header
+would otherwise arrive once per part, so a 20-part build would print the same
+125 `-Wunused-label` notes 20 times over.
 
 ## Servers (`4.5.0`)
 

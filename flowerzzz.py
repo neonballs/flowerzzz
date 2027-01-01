@@ -8731,12 +8731,9 @@ def main():
         if rc != 0:
             sys.stderr.write('fz: the C backend refused this\n' + cerr)
             return 1
-        if cerr.strip():
-            seen = set()
-            for ln in cerr.splitlines():
-                if ln not in seen:
-                    seen.add(ln)
-                    sys.stderr.write(ln + '\n')
+        # gcc's diagnostics are captured, not shown, on a clean build - same as
+        # the single-unit path. With N parts the same header warning would
+        # otherwise arrive N times over.
         r = None
     else:
         r = subprocess.run(ccargs, capture_output=True, text=True)

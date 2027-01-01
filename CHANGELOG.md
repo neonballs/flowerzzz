@@ -18,6 +18,9 @@
   Default is 0 (one unit), which is byte-for-byte the old behaviour.
   `--asan` and `--tcc` ignore `-j`.
 
+  gcc's diagnostics stay captured on a clean build, as in the single-unit
+  path - otherwise a header warning would be repeated once per part.
+
 ## 8.5.6
 
 * **`World.draw_mesh_rot(mesh, x, y, z, scale, rx, ry, rz)`.** `draw_mesh` only
