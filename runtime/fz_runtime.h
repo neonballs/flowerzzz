@@ -5564,6 +5564,9 @@ typedef fz_cl_int (*fz_pf_ReleaseMem)(fz_cl_mem);
 typedef fz_cl_int (*fz_pf_ReleaseKernel)(fz_cl_kernel);
 typedef fz_cl_int (*fz_pf_GetEventProfilingInfo)(fz_cl_event, fz_cl_uint, size_t, void *, size_t *);
 typedef fz_cl_int (*fz_pf_ReleaseEvent)(fz_cl_event);
+typedef fz_cl_int (*fz_pf_ReleaseContext)(fz_cl_context);
+typedef fz_cl_int (*fz_pf_ReleaseQueue)(fz_cl_command_queue);
+typedef fz_cl_int (*fz_pf_ReleaseProgram)(fz_cl_program);
 
 static void *fz_cl_lib = NULL;
 static fz_cl_platform_id fz_cl_plat;
@@ -5609,6 +5612,9 @@ static fz_pf_ReleaseMem          fz_cl_ReleaseMem;
 static fz_pf_ReleaseKernel       fz_cl_ReleaseKernel;
 static fz_pf_GetEventProfilingInfo fz_cl_GetEventProfilingInfo;
 static fz_pf_ReleaseEvent        fz_cl_ReleaseEvent;
+static fz_pf_ReleaseContext      fz_cl_ReleaseContext;
+static fz_pf_ReleaseQueue        fz_cl_ReleaseQueue;
+static fz_pf_ReleaseProgram      fz_cl_ReleaseProgram;
 
 /* one built program per kernel name; the source never changes for a name */
 typedef struct FzClProg { char name[96]; fz_cl_program prog; fz_cl_kernel kern;
@@ -5622,6 +5628,8 @@ static void fz_cl_fail(const char *why) {
 
 /* Bring the device up once. Every failure is remembered, never fatal: the
    error is only raised if the program actually asks to forge. */
+static void fz_gt_teardown(void);   /* frees the cached GPU buffers at exit */
+
 static void fz_cl_boot(void) {
     if (fz_cl_ready) return;
     const char *names[] = { "libOpenCL.so.1", "libOpenCL.so", "libOpenCL.so.2" };
@@ -5655,6 +5663,9 @@ static void fz_cl_boot(void) {
     FZ_CL_SYM(fz_cl_Finish, fz_pf_Finish, "clFinish")
     FZ_CL_SYM(fz_cl_ReleaseMem, fz_pf_ReleaseMem, "clReleaseMemObject")
     FZ_CL_SYM(fz_cl_ReleaseKernel, fz_pf_ReleaseKernel, "clReleaseKernel")
+    FZ_CL_SYM(fz_cl_ReleaseContext, fz_pf_ReleaseContext, "clReleaseContext")
+    FZ_CL_SYM(fz_cl_ReleaseQueue, fz_pf_ReleaseQueue, "clReleaseCommandQueue")
+    FZ_CL_SYM(fz_cl_ReleaseProgram, fz_pf_ReleaseProgram, "clReleaseProgram")
 #undef FZ_CL_SYM
     /* optional: only present in a driver with event profiling */
     fz_cl_GetEventProfilingInfo = (fz_pf_GetEventProfilingInfo)dlsym(fz_cl_lib, "clGetEventProfilingInfo");
@@ -5702,6 +5713,7 @@ static void fz_cl_boot(void) {
         fprintf(stderr, "fz: OpenCL device: %s%s\n", fz_cl_name,
                 fz_prof_on ? "  [event profiling on]" : "");
     fz_cl_ready = 1;
+    atexit(fz_gt_teardown);
 }
 
 
@@ -6720,6 +6732,11 @@ static fz_cl_mem fz_gt_buf(FzGtBuf *b, size_t bytes, const char *what) {
         size_t want = bytes < 4096 ? 4096 : bytes;
         fz_cl_mem m = fz_cl_CreateBuffer(fz_cl_ctx, FZ_CL_MEM_READ_WRITE, want, NULL, &e);
         if (!m || e != FZ_CL_SUCCESS) fz_panic(what, "?", 0);
+        /* The old handle is replaced, so it has to go: clReleaseMemObject
+           only drops the reference, any command still queued against it
+           keeps it alive until it completes.  Without this every growth
+           step orphans a buffer for the life of the process. */
+        if (b->m && fz_cl_ReleaseMem) fz_cl_ReleaseMem(b->m);
         b->m = m; b->cap = want;
     }
     return b->m;
@@ -8285,6 +8302,46 @@ static void fz_blit_stage_free(void) {
     if (fz_stg_mem && fz_cl_ReleaseMem) fz_cl_ReleaseMem(fz_stg_mem);
     fz_stg_mem = NULL; fz_stg_map = NULL;
     fz_stg_w = 0; fz_stg_h = 0;
+}
+/* ---- exit teardown ------------------------------------------------------
+   The tile buffers are cached across frames on purpose - growing one is a
+   clCreateBuffer and a re-upload, so they are allocated once and kept.  That
+   makes them reachable for the whole run and then still alive when main
+   returns, which is what LeakSanitizer reports as a direct leak: the cl_mem
+   handle sits in a static and the driver's own object is never unreffed.
+   Drop every reference here, once, at exit. */
+static void fz_gt_buf_free(FzGtBuf *b) {
+    if (b->m && fz_cl_ReleaseMem) fz_cl_ReleaseMem(b->m);
+    b->m = NULL; b->cap = 0;
+}
+static void fz_gt_teardown(void) {
+    if (fz_cl_q) fz_cl_Finish(fz_cl_q);
+    fz_gt_buf_free(&fz_gt_m_off);  fz_gt_buf_free(&fz_gt_m_lst);
+    fz_gt_buf_free(&fz_gt_m_stri); fz_gt_buf_free(&fz_gt_m_dep);
+    fz_gt_buf_free(&fz_gt_m_shd);  fz_gt_buf_free(&fz_gt_m_aa);
+    fz_gt_buf_free(&fz_gt_s_off);  fz_gt_buf_free(&fz_gt_s_lst);
+    fz_gt_buf_free(&fz_gt_s_stri); fz_gt_buf_free(&fz_gt_m_lm);
+    fz_gt_buf_free(&fz_gt_m_shbox);
+    fz_blit_stage_free();
+    /* The buffers above are only half of it: igdrcl keeps its own
+       allocation bookkeeping alive until the context is destroyed, so
+       without this the driver's blocks are still on the heap at exit and
+       LeakSanitizer counts every one of them.  Drop the kernels and
+       programs, then the queue, then the context - that is the only order
+       the driver is happy with. */
+    for (FzClProg *p = fz_cl_progs; p; p = p->next) {
+        if (p->kern && fz_cl_ReleaseKernel) fz_cl_ReleaseKernel(p->kern);
+        if (p->prog && fz_cl_ReleaseProgram) fz_cl_ReleaseProgram(p->prog);
+        p->kern = NULL; p->prog = NULL;
+    }
+    if (fz_cl_q && fz_cl_ReleaseQueue) { fz_cl_ReleaseQueue(fz_cl_q); fz_cl_q = NULL; }
+    if (fz_cl_ctx && fz_cl_ReleaseContext) { fz_cl_ReleaseContext(fz_cl_ctx); fz_cl_ctx = NULL; }
+    fz_cl_ready = 0;
+    /* the soup arrays are plain malloc and are freed with the process, but
+       releasing them here keeps the teardown honest under a sanitizer */
+    free(fz_soup);    fz_soup = NULL;    fz_soup_n = fz_soup_cap = 0;
+    free(fz_shsoup);  fz_shsoup = NULL;  fz_shsoup_n = fz_shsoup_cap = 0;
+    free(fz_shbox);   fz_shbox = NULL;   fz_shbox_n = fz_shbox_cap = 0;
 }
 /* returns the host pointer to read the frame from, or NULL to fall back */
 static void *fz_blit_stage_frame(FzMetal *m, int w, int h, size_t bytes) {
