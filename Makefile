@@ -67,7 +67,10 @@ install:
 	install -d $(DESTDIR)$(DATADIR)/examples
 	install -m 0644 examples/editor.fz    $(DESTDIR)$(DATADIR)/examples/editor.fz
 	@if [ -f editor/fzide ]; then install -m 0755 editor/fzide $(DESTDIR)$(BINDIR)/fzide; fi
-	@echo "done. 'fz --version' should print $(VERSION)"
+	@echo "done. 'fz --version' should print $(VERSION)  [$(shell git rev-parse --short HEAD 2>/dev/null || echo no-git)]"
+	@cmp -s flowerzzz.py $(DESTDIR)$(DATADIR)/flowerzzz.py || { echo "install: flowerzzz.py is stale in $(DATADIR)"; exit 1; }
+	@cmp -s runtime/fz_runtime.h $(DESTDIR)$(DATADIR)/fz_runtime.h || { echo "install: fz_runtime.h is stale in $(DATADIR)"; exit 1; }
+	@echo "verified $(DATADIR): flowerzzz.py and fz_runtime.h match this checkout"
 	@echo "libraries installed to $(DATADIR)/lib, found by 'use' automatically"
 	@echo "'fz gfxview' opens the 3D box editor"
 	@if [ -f editor/fzide ]; then echo "'fzide' installed to $(BINDIR) - a modal editor for .fz files"; fi

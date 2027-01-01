@@ -1,3 +1,28 @@
+## 8.5.5
+
+* **GPU buffer leak fixed.** `fz_gt_buf` overwrote `b->m` when a cached buffer
+  grew without releasing the old `cl_mem`, orphaning a driver object per growth
+  step for the life of the process. `fz_gt_teardown` (atexit) now also drops
+  the CL context, command queue, programs and kernels in the order the driver
+  wants them.
+
+## 8.5.4
+
+* **AO curve and colour.** `ren.ao_curve` reshapes the occlusion falloff
+  (1 linear, >1 tight dark core, <1 wide soft halo); `ren.ao_r/g/b` tints the
+  occlusion instead of only darkening it.
+* **Distance fog.** `ren.fog`, `fog_r/g/b`, `fog_density`, `fog_start` —
+  exponential haze in world units, blended per pixel from `|ray| * z`. The sky
+  becomes the fog colour, so the horizon has no seam.
+
+## 8.5.3
+
+* **GPU shadows actually draw.** The light matrix was uploaded from a dead
+  stack array via a non-blocking enqueue, `shadow_bias` was a world-space
+  constant compared against a normalised light frustum, and boxes with
+  analytic shadows were also rasterised into the shadow map. All three fixed;
+  boxes own box shadows, the map carries props only.
+
 ## 8.5.2
 
 * **Box shadows are now exact, not sampled.** The GPU path traced them through
